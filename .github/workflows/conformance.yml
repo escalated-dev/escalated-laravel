@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload the application log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: laravel-log
           path: ${{ runner.temp }}/logs
