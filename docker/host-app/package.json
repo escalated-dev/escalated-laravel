@@ -6,17 +6,17 @@
         "build": "vite build"
     },
     "dependencies": {
-        "@escalated-dev/escalated": "^0.12.10"
+        "@escalated-dev/escalated": "^0.12.13"
     },
     "devDependencies": {
         "@inertiajs/vue3": "^3.11.0",
         "@tailwindcss/postcss": "^4.3.5",
-        "@vitejs/plugin-vue": "^6.0.11",
-        "axios": "^1.21.1",
+        "@vitejs/plugin-vue": "^6.1.1",
+        "axios": "^1.22.0",
         "laravel-vite-plugin": "^3.2.1",
-        "postcss": "^8.5.33",
+        "postcss": "^8.5.34",
         "tailwindcss": "^4.3.5",
-        "vite": "^8.3.8",
-        "vue": "^3.5.45"
+        "vite": "^8.4.1",
+        "vue": "^3.5.47"
     }
 }
