@@ -18,9 +18,9 @@ jobs:
       ESCALATED_API_ENABLED: "true"
       COMPOSE_FILE: docker/compose.yml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
 
@@ -90,7 +90,7 @@ jobs:
 
       - name: Upload the application log
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: laravel-log
           path: ${{ runner.temp }}/logs
