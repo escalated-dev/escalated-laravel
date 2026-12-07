@@ -685,6 +685,22 @@ it('processes mail that is explicitly not auto-submitted', function () {
         ->and(Ticket::count())->toBe(1);
 });
 
+it('opens a ticket for a person writing through a mailing list', function () {
+    // Google Groups and list forwarders add Precedence: list to every message.
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order question',
+        bodyText: 'Where is my order?',
+        bodyHtml: null,
+        headers: ['Precedence' => 'list', 'List-Id' => '<support.example.com>'],
+    ), 'mailgun');
+
+    expect($inbound->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(1);
+});
+
 it('skips a provider retry of a message that is still being processed', function () {
     $message = new InboundMessage(
         fromEmail: 'customer@example.net',

@@ -235,9 +235,11 @@ class InboundEmailService
      * Whether the message was sent automatically rather than by a person.
      *
      * Checks Auto-Submitted (RFC 3834: anything but "no"), Precedence
-     * (bulk, junk, list, auto_reply) and the X-Autoreply / X-Autorespond
+     * (bulk, junk, auto_reply) and the X-Autoreply / X-Autorespond
      * headers older autoresponders set instead. Header names are matched
-     * case-insensitively.
+     * case-insensitively. Precedence: list is not enough on its own:
+     * Google Groups and list forwarders add it to every message, so a
+     * support address behind one would drop real tickets.
      */
     protected function isAutoReply(InboundMessage $message): bool
     {
@@ -249,7 +251,7 @@ class InboundEmailService
             return true;
         }
 
-        if (in_array($header('precedence'), ['bulk', 'junk', 'list', 'auto_reply'], true)) {
+        if (in_array($header('precedence'), ['bulk', 'junk', 'auto_reply'], true)) {
             return true;
         }
 

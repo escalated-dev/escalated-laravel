@@ -61,6 +61,48 @@ class NotificationThreadingIntegrationTest extends TestCase
         );
     }
 
+    public function test_agent_reply_notification_is_not_marked_auto_generated(): void
+    {
+        $ticket = Ticket::factory()->create();
+        $agent = $this->createAgent();
+        $reply = Reply::factory()->create([
+            'ticket_id' => $ticket->id,
+            'author_type' => $agent->getMorphClass(),
+            'author_id' => $agent->id,
+        ]);
+        $email = new Email;
+
+        $this->runCallbacksOn($email, (new TicketReplyNotification($reply))->toMail($this->createTestUser()));
+
+        $this->assertNull($email->getHeaders()->get('Auto-Submitted'));
+    }
+
+    public function test_workflow_reply_notification_is_marked_auto_generated(): void
+    {
+        $ticket = Ticket::factory()->create();
+        $reply = Reply::factory()->create([
+            'ticket_id' => $ticket->id,
+            'author_type' => null,
+            'author_id' => null,
+            'metadata' => ['workflow_id' => 7],
+        ]);
+        $email = new Email;
+
+        $this->runCallbacksOn($email, (new TicketReplyNotification($reply))->toMail($this->createTestUser()));
+
+        $this->assertSame('auto-generated', $email->getHeaders()->getHeaderBody('Auto-Submitted'));
+    }
+
+    public function test_status_change_notification_is_marked_auto_generated(): void
+    {
+        $ticket = Ticket::factory()->create();
+        $email = new Email;
+
+        $this->runCallbacksOn($email, (new TicketStatusChangedNotification($ticket, TicketStatus::Open, TicketStatus::Resolved))->toMail($this->createTestUser()));
+
+        $this->assertSame('auto-generated', $email->getHeaders()->getHeaderBody('Auto-Submitted'));
+    }
+
     public function test_ticket_reply_notification_sets_reply_message_id_and_thread_headers(): void
     {
         $ticket = Ticket::factory()->create();
