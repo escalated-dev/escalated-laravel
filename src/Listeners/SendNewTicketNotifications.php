@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Listeners;
 use Escalated\Laravel\Events\TicketCreated;
 use Escalated\Laravel\Notifications\NewTicketNotification;
 use Escalated\Laravel\Support\ImportContext;
+use Illuminate\Support\Facades\Notification;
 
 class SendNewTicketNotifications
 {
@@ -16,8 +17,10 @@ class SendNewTicketNotifications
 
         $ticket = $event->ticket;
 
-        // Notify the requester
-        if ($requester = $ticket->requester) {
+        // Notify the requester, or the guest at their email address
+        if ($guestEmail = $ticket->guestNotificationEmail()) {
+            Notification::route('mail', $guestEmail)->notify(new NewTicketNotification($ticket));
+        } elseif ($requester = $ticket->requester) {
             $requester->notify(new NewTicketNotification($ticket));
         }
 

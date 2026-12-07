@@ -6,6 +6,7 @@ use Escalated\Laravel\Mail\NotificationThreading;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Notifications\Concerns\GuardsTenantNotification;
+use Escalated\Laravel\Notifications\Concerns\MailsGuests;
 use Escalated\Laravel\Services\TicketReads;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -15,13 +16,13 @@ use Illuminate\Notifications\Notification;
 
 class TicketReplyNotification extends Notification implements ShouldQueue
 {
-    use GuardsTenantNotification, Queueable;
+    use GuardsTenantNotification, MailsGuests, Queueable;
 
     public function __construct(public Reply $reply) {}
 
     public function via(object $notifiable): array
     {
-        $channels = config('escalated.notifications.channels', ['mail', 'database']);
+        $channels = $this->channelsFor($notifiable);
 
         // Staff get an in-app notification only for the customer's replies
         // (the agent feed); the email is unchanged.
@@ -41,7 +42,7 @@ class TicketReplyNotification extends Notification implements ShouldQueue
     public function toMail(object $notifiable): MailMessage
     {
         $ticket = $this->reply->ticket;
-        $url = url(config('escalated.routes.prefix').'/'.$ticket->reference);
+        $url = $this->ticketUrl($notifiable, $ticket);
 
         return (new MailMessage)
             ->subject(__('escalated::notifications.ticket_reply.subject', [

@@ -6,6 +6,7 @@ use Escalated\Laravel\Mail\NotificationThreading;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\Concerns\GuardsTenantNotification;
+use Escalated\Laravel\Notifications\Concerns\MailsGuests;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -13,19 +14,19 @@ use Illuminate\Notifications\Notification;
 
 class NewTicketNotification extends Notification implements ShouldQueue
 {
-    use GuardsTenantNotification, Queueable;
+    use GuardsTenantNotification, MailsGuests, Queueable;
 
     public function __construct(public Ticket $ticket) {}
 
     public function via(object $notifiable): array
     {
-        return config('escalated.notifications.channels', ['mail', 'database']);
+        return $this->channelsFor($notifiable);
     }
 
     public function toMail(object $notifiable): MailMessage
     {
         $ticket = $this->ticket;
-        $url = url(config('escalated.routes.prefix').'/'.$ticket->reference);
+        $url = $this->ticketUrl($notifiable, $ticket);
 
         return (new MailMessage)
             ->subject(__('escalated::notifications.new_ticket.subject', [

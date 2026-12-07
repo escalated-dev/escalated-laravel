@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Listeners;
 use Escalated\Laravel\Events\TicketStatusChanged;
 use Escalated\Laravel\Notifications\TicketStatusChangedNotification;
 use Escalated\Laravel\Support\ImportContext;
+use Illuminate\Support\Facades\Notification;
 
 class SendStatusChangeNotification
 {
@@ -16,7 +17,11 @@ class SendStatusChangeNotification
 
         $ticket = $event->ticket;
 
-        if ($requester = $ticket->requester) {
+        if ($guestEmail = $ticket->guestNotificationEmail()) {
+            Notification::route('mail', $guestEmail)->notify(new TicketStatusChangedNotification(
+                $ticket, $event->oldStatus, $event->newStatus
+            ));
+        } elseif ($requester = $ticket->requester) {
             $requester->notify(new TicketStatusChangedNotification(
                 $ticket, $event->oldStatus, $event->newStatus
             ));

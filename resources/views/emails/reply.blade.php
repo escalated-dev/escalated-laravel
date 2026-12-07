@@ -15,9 +15,11 @@
 
 ---
 
+@if($url)
 @component('mail::button', ['url' => $url, 'color' => $accentColor ?? null])
 {{ __('escalated::emails.reply.button') }}
 @endcomponent
+@endif
 
 {{ __('escalated::emails.reply.thanks') }},<br>
 {{ config('app.name') }}
