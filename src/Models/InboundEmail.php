@@ -91,6 +91,23 @@ class InboundEmail extends Model
         ]);
     }
 
+    /**
+     * Record a message that was received but deliberately not acted on,
+     * such as an out-of-office auto-reply.
+     */
+    public function markIgnored(): void
+    {
+        $this->update([
+            'status' => 'ignored',
+            'processed_at' => now(),
+        ]);
+    }
+
+    public function isIgnored(): bool
+    {
+        return $this->status === 'ignored';
+    }
+
     public function isPending(): bool
     {
         return $this->status === 'pending';

@@ -621,3 +621,66 @@ it('stores attachments on a new ticket opened by a registered user', function ()
         ->and($ticket->attachments()->count())->toBe(1)
         ->and($ticket->attachments()->first()->original_filename)->toBe('invoice.pdf');
 });
+
+it('ignores an out-of-office reply instead of reopening a resolved ticket', function (array $headers) {
+    $user = $this->createTestUser(['email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->resolved()->create([
+        'reference' => 'ESC-00042',
+        'requester_type' => $user->getMorphClass(),
+        'requester_id' => $user->id,
+    ]);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com',
+        fromName: 'Customer',
+        toEmail: 'support@example.com',
+        subject: 'Out of office: [ESC-00042] Your ticket was resolved',
+        bodyText: 'I am away until Monday.',
+        bodyHtml: null,
+        headers: $headers,
+    ), 'mailgun');
+
+    expect($inbound->status)->toBe('ignored')
+        ->and($inbound->ticket_id)->toBeNull()
+        ->and($inbound->reply_id)->toBeNull()
+        ->and(Reply::where('ticket_id', $ticket->id)->count())->toBe(0)
+        ->and(Ticket::count())->toBe(1)
+        ->and($ticket->fresh()->status)->toBe(TicketStatus::Resolved);
+})->with([
+    'Auto-Submitted auto-replied' => [['Auto-Submitted' => 'auto-replied']],
+    'Auto-Submitted lower-case name' => [['auto-submitted' => 'auto-generated']],
+    'Precedence bulk' => [['Precedence' => 'bulk']],
+    'Precedence auto_reply' => [['Precedence' => 'auto_reply']],
+    'X-Autoreply' => [['X-Autoreply' => 'yes']],
+    'X-Autorespond' => [['X-Autorespond' => 'Out of office']],
+]);
+
+it('does not open a ticket for an auto-generated message from a stranger', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'mailer-daemon@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Automatic reply',
+        bodyText: 'Thanks for your message.',
+        bodyHtml: null,
+        headers: ['Auto-Submitted' => 'auto-replied'],
+    ), 'postmark');
+
+    expect($inbound->status)->toBe('ignored')
+        ->and(Ticket::count())->toBe(0);
+});
+
+it('processes mail that is explicitly not auto-submitted', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Real question',
+        bodyText: 'Hello?',
+        bodyHtml: null,
+        headers: ['Auto-Submitted' => 'no', 'Precedence' => 'normal'],
+    ), 'postmark');
+
+    expect($inbound->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(1);
+});

@@ -85,6 +85,18 @@ class NotificationThreadingTest extends TestCase
         );
     }
 
+    public function test_notifications_are_marked_auto_generated(): void
+    {
+        $anchor = new Email;
+        NotificationThreading::applyAnchor($anchor, $this->ticket());
+        $thread = new Email;
+        NotificationThreading::applyThread($thread, $this->ticket());
+
+        // RFC 3834: tells out-of-office responders not to answer.
+        $this->assertSame('auto-generated', $anchor->getHeaders()->getHeaderBody('Auto-Submitted'));
+        $this->assertSame('auto-generated', $thread->getHeaders()->getHeaderBody('Auto-Submitted'));
+    }
+
     public function test_inbound_secret_blank_skips_reply_to(): void
     {
         config()->set('escalated.email.inbound_secret', '');

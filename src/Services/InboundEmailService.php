@@ -53,6 +53,16 @@ class InboundEmailService
                 return $inboundEmail;
             }
 
+            // Out-of-office replies, autoresponders and bulk mail must not
+            // open tickets or reopen resolved ones: the reopen would send
+            // another notification and start a mail loop.
+            if ($this->isAutoReply($message)) {
+                $inboundEmail->markIgnored();
+                Log::info('Escalated: Auto-reply inbound email ignored.', ['inbound_email_id' => $inboundEmail->id]);
+
+                return $inboundEmail;
+            }
+
             // 2. Check if this is a reply to an existing ticket. A thread
             // match alone is not enough: the sender must also be the
             // ticket's requester, and the author is always taken from the
@@ -218,6 +228,31 @@ class InboundEmailService
         }
 
         return false;
+    }
+
+    /**
+     * Whether the message was sent automatically rather than by a person.
+     *
+     * Checks Auto-Submitted (RFC 3834: anything but "no"), Precedence
+     * (bulk, junk, list, auto_reply) and the X-Autoreply / X-Autorespond
+     * headers older autoresponders set instead. Header names are matched
+     * case-insensitively.
+     */
+    protected function isAutoReply(InboundMessage $message): bool
+    {
+        $headers = array_change_key_case($message->headers, CASE_LOWER);
+        $header = fn (string $name): string => is_scalar($headers[$name] ?? null) ? strtolower(trim((string) $headers[$name])) : '';
+
+        $autoSubmitted = trim(strtok($header('auto-submitted'), ';') ?: '');
+        if ($autoSubmitted !== '' && $autoSubmitted !== 'no') {
+            return true;
+        }
+
+        if (in_array($header('precedence'), ['bulk', 'junk', 'list', 'auto_reply'], true)) {
+            return true;
+        }
+
+        return $header('x-autoreply') !== '' || $header('x-autorespond') !== '';
     }
 
     protected function normalizeEmail(?string $email): string
