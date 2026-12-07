@@ -11,6 +11,7 @@ use Escalated\Laravel\Models\WorkflowLog;
 use Escalated\Laravel\Services\WorkflowEngine;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
@@ -982,4 +983,49 @@ it('processes workflows in position order', function () {
 
     // Last workflow to run wins (position 2)
     expect($ticket->fresh()->priority)->toBe(TicketPriority::Urgent);
+});
+
+it('picks least_busy and round_robin agents from the ticket department only', function (string $strategy) {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $outsider = $this->createAgent(['email' => 'outsider@example.com']);
+    $member = $this->createAgent(['email' => 'member@example.com']);
+    $department = Department::factory()->create();
+    $department->agents()->attach($member->id);
+    $ticket = Ticket::factory()->create(['department_id' => $department->id]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBe($member->id);
+})->with(['least_busy', 'round_robin']);
+
+it('skips department agents who cannot see the ticket', function (string $strategy) {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    config(['escalated.accounts.scope_agents' => true]);
+    $member = $this->createAgent(['email' => 'member@example.com']);
+    $department = Department::factory()->create();
+    $department->agents()->attach($member->id);
+    $ticket = Ticket::factory()->create(['department_id' => $department->id]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
+})->with(['least_busy', 'round_robin']);
+
+it('leaves a ticket with no department to a strategy unassigned', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $this->createAgent();
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => 'least_busy'],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
 });

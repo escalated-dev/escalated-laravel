@@ -7,6 +7,7 @@ use Escalated\Laravel\EscalatedManager;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\TicketVisibility;
+use Illuminate\Database\Eloquent\Collection;
 
 class AssignmentService
 {
@@ -39,16 +40,7 @@ class AssignmentService
             return $this->assign($ticket, $matchedAgent->getKey());
         }
 
-        if (! $ticket->department_id) {
-            return null;
-        }
-
-        $department = Department::find($ticket->department_id);
-        if (! $department) {
-            return null;
-        }
-
-        $agents = $department->agents->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket));
+        $agents = $this->departmentAgents($ticket);
         if ($agents->isEmpty()) {
             return null;
         }
@@ -58,6 +50,23 @@ class AssignmentService
         })->first()->getKey();
 
         return $this->assign($ticket, $agentId);
+    }
+
+    /**
+     * The agents of the ticket's department who can see the ticket: who
+     * automatic assignment may pick. None when the ticket has no department.
+     */
+    public function departmentAgents(Ticket $ticket): Collection
+    {
+        $department = $ticket->department_id ? Department::find($ticket->department_id) : null;
+
+        if (! $department) {
+            return new Collection;
+        }
+
+        return $department->agents
+            ->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket))
+            ->values();
     }
 
     public function getAgentWorkload(int|string $agentId): array

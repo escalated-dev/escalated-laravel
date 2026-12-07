@@ -5,7 +5,6 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Enums\ActivityType;
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
-use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\CustomFieldValue;
 use Escalated\Laravel\Models\DelayedAction;
 use Escalated\Laravel\Models\Macro;
@@ -444,9 +443,9 @@ class WorkflowEngine
             $strategy = $value['strategy'] ?? null;
 
             if ($strategy === 'least_busy') {
-                $agentId = $this->findLeastBusyAgent();
+                $agentId = $this->findLeastBusyAgent($ticket);
             } elseif ($strategy === 'round_robin') {
-                $agentId = $this->findRoundRobinAgent();
+                $agentId = $this->findRoundRobinAgent($ticket);
             }
 
             if ($agentId) {
@@ -475,9 +474,9 @@ class WorkflowEngine
         $ticket->follow($userId);
     }
 
-    protected function findLeastBusyAgent(): int|string|null
+    protected function findLeastBusyAgent(Ticket $ticket): int|string|null
     {
-        $agents = $this->assignmentCandidates();
+        $agents = $this->assignmentCandidates($ticket);
         $counts = Ticket::query()->whereIn('assigned_to', $agents->modelKeys())
             ->whereNotIn('status', [TicketStatus::Resolved->value, TicketStatus::Closed->value])
             ->selectRaw('assigned_to, COUNT(*) as aggregate')->groupBy('assigned_to')
@@ -486,21 +485,28 @@ class WorkflowEngine
         return $agents->sortBy(fn ($agent) => (int) ($counts[$agent->getKey()] ?? 0))->first()?->getKey();
     }
 
-    protected function findRoundRobinAgent(): int|string|null
+    protected function findRoundRobinAgent(Ticket $ticket): int|string|null
     {
-        $lastAssigned = Ticket::whereNotNull('assigned_to')
+        $lastAssigned = Ticket::where('department_id', $ticket->department_id)
+            ->whereNotNull('assigned_to')
             ->latest('updated_at')
             ->first()?->assigned_to;
-        $agents = $this->assignmentCandidates();
+        $agents = $this->assignmentCandidates($ticket);
         $index = $agents->search(fn ($agent) => (string) $agent->getKey() === (string) $lastAssigned);
 
         return ($index === false ? $agents->first() : ($agents->get($index + 1) ?? $agents->first()))?->getKey();
     }
 
-    protected function assignmentCandidates(): Collection
+    /**
+     * The agents a strategy picks from: as for automatic assignment, the
+     * agents of the ticket's department who can see it, in key order.
+     */
+    protected function assignmentCandidates(Ticket $ticket): Collection
     {
-        return Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName())->get()
-            ->filter(fn ($user) => StaffAccess::isAgent($user))->values();
+        return app(AssignmentService::class)->departmentAgents($ticket)
+            ->filter(fn ($agent) => StaffAccess::isAgent($agent))
+            ->sortBy(fn ($agent) => $agent->getKey())
+            ->values();
     }
 
     protected function actionChangeStatus(Ticket $ticket, mixed $value): void
