@@ -13,6 +13,7 @@ use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -34,21 +35,21 @@ class InboundEmailService
      */
     public function process(InboundMessage $message, string $adapter = 'unknown'): InboundEmail
     {
-        // 1. Log the inbound email
-        $inboundEmail = $this->logInboundEmail($message, $adapter);
+        // 1. Log the inbound email. A provider retry of a Message-ID we
+        // already hold gets the earlier record back instead of a second
+        // ticket, unless that earlier attempt failed.
+        [$inboundEmail, $claimed] = $this->logInboundEmail($message, $adapter);
+
+        if (! $claimed) {
+            Log::info('Escalated: Duplicate inbound email skipped.', ['message_id' => $message->messageId]);
+
+            return $inboundEmail;
+        }
 
         try {
             // Skip SNS subscription confirmations
             if ($message->fromEmail === 'sns-confirmation@amazonaws.com') {
                 $inboundEmail->markProcessed();
-
-                return $inboundEmail;
-            }
-
-            // Check for duplicate message ID
-            if ($message->messageId && $this->isDuplicate($message->messageId, $inboundEmail->id)) {
-                $inboundEmail->markProcessed();
-                Log::info('Escalated: Duplicate inbound email skipped.', ['message_id' => $message->messageId]);
 
                 return $inboundEmail;
             }
@@ -390,10 +391,18 @@ class InboundEmailService
 
     /**
      * Log the inbound email to the database for audit trail.
+     *
+     * Returns the record and whether this call claimed it for processing.
+     * Message-IDs are unique, so a redelivery (a provider retry, or one
+     * that arrives while the first copy is still being processed) finds
+     * the existing record and is not processed again. Only a record whose
+     * earlier attempt failed is claimed back and processed once more.
+     *
+     * @return array{0: InboundEmail, 1: bool}
      */
-    protected function logInboundEmail(InboundMessage $message, string $adapter): InboundEmail
+    protected function logInboundEmail(InboundMessage $message, string $adapter): array
     {
-        return InboundEmail::create([
+        $attributes = [
             'message_id' => $message->messageId,
             'from_email' => $message->fromEmail,
             'from_name' => $message->fromName,
@@ -404,18 +413,43 @@ class InboundEmailService
             'raw_headers' => $message->getRawHeadersString(),
             'status' => 'pending',
             'adapter' => $adapter,
-        ]);
+        ];
+
+        if ($message->messageId !== null && $message->messageId !== '') {
+            $existing = InboundEmail::where('message_id', $message->messageId)->first();
+            if ($existing) {
+                return [$existing, $this->retryFailed($existing, $attributes)];
+            }
+        }
+
+        try {
+            // Savepoint, so a lost race does not abort a surrounding transaction.
+            $inboundEmail = (new InboundEmail)->getConnection()->transaction(
+                fn () => InboundEmail::create($attributes),
+            );
+
+            return [$inboundEmail, true];
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent delivery of the same Message-ID logged it first.
+            return [InboundEmail::where('message_id', $message->messageId)->firstOrFail(), false];
+        }
     }
 
     /**
-     * Check if an email with this message ID has already been processed.
+     * Claim a failed record back for another attempt. The status check is
+     * part of the update, so concurrent retries cannot both claim it.
      */
-    protected function isDuplicate(string $messageId, int $excludeId): bool
+    protected function retryFailed(InboundEmail $existing, array $attributes): bool
     {
-        return InboundEmail::where('message_id', $messageId)
-            ->where('id', '!=', $excludeId)
-            ->where('status', 'processed')
-            ->exists();
+        $claimed = InboundEmail::whereKey($existing->getKey())
+            ->where('status', 'failed')
+            ->update([...$attributes, 'error_message' => null, 'processed_at' => null]) === 1;
+
+        if ($claimed) {
+            $existing->refresh();
+        }
+
+        return $claimed;
     }
 
     /**

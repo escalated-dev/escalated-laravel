@@ -684,3 +684,79 @@ it('processes mail that is explicitly not auto-submitted', function () {
     expect($inbound->status)->toBe('processed')
         ->and(Ticket::count())->toBe(1);
 });
+
+it('skips a provider retry of a message that is still being processed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-1@mail.example.net>',
+    );
+    $pending = InboundEmail::create([
+        'message_id' => '<retry-1@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'pending',
+        'adapter' => 'mailgun',
+    ]);
+
+    $retry = app(InboundEmailService::class)->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($pending->id)
+        ->and(Ticket::count())->toBe(0)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('skips a provider retry of a message that was already processed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-2@mail.example.net>',
+    );
+    $service = app(InboundEmailService::class);
+
+    $first = $service->process($message, 'mailgun');
+    $retry = $service->process($message, 'mailgun');
+
+    expect($first->status)->toBe('processed')
+        ->and($retry->id)->toBe($first->id)
+        ->and(Ticket::count())->toBe(1)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('reprocesses a provider retry of a message that failed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-3@mail.example.net>',
+    );
+    $failed = InboundEmail::create([
+        'message_id' => '<retry-3@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'failed',
+        'error_message' => 'Database went away',
+        'adapter' => 'mailgun',
+    ]);
+
+    $retry = app(InboundEmailService::class)->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($failed->id)
+        ->and($retry->status)->toBe('processed')
+        ->and($retry->error_message)->toBeNull()
+        ->and($retry->ticket_id)->not->toBeNull()
+        ->and(Ticket::count())->toBe(1);
+});
