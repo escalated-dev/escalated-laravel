@@ -257,8 +257,10 @@ class EscalatedServiceProvider extends ServiceProvider
             foreach (RecurringCommands::all() as $entry) {
                 $event = $schedule->command(RecurringCommands::scheduled($entry))->{$entry['frequency']}();
 
+                // Both guards use the cache's locks, so they hold across
+                // servers when the servers share a cache store.
                 if ($entry['without_overlapping']) {
-                    $event->withoutOverlapping();
+                    $event->withoutOverlapping($entry['overlap_lock_minutes'])->onOneServer();
                 }
             }
         });

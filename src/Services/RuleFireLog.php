@@ -56,6 +56,41 @@ class RuleFireLog
     }
 
     /**
+     * Claim the rule's turn on a ticket that due() returned, before acting.
+     *
+     * Only one sweep wins the claim: the first to insert the row, or, for a
+     * rule due again after `repeat_after_hours`, the first to move its time
+     * forward. A sweep that overlaps another (a slow run, a second server)
+     * loses and must skip the ticket.
+     */
+    public function claim(string $ruleType, int|string $ruleId, Ticket $ticket, ?int $repeatAfterHours): bool
+    {
+        $keys = ['rule_type' => $ruleType, 'rule_id' => $ruleId, 'ticket_id' => $ticket->getKey()];
+
+        if (RuleExecution::query()->createOrFirst($keys, ['fired_at' => now()])->wasRecentlyCreated) {
+            return true;
+        }
+
+        if ($repeatAfterHours === null || $repeatAfterHours <= 0) {
+            return false;
+        }
+
+        return RuleExecution::query()->where($keys)
+            ->where('fired_at', '<=', now()->subHours($repeatAfterHours))
+            ->update(['fired_at' => now()]) === 1;
+    }
+
+    /**
+     * Give up a claim whose action failed, so the next sweep tries again.
+     */
+    public function release(string $ruleType, int|string $ruleId, Ticket $ticket): void
+    {
+        RuleExecution::query()
+            ->where(['rule_type' => $ruleType, 'rule_id' => $ruleId, 'ticket_id' => $ticket->getKey()])
+            ->delete();
+    }
+
+    /**
      * Record that the rule acted on the ticket now.
      */
     public function record(string $ruleType, int|string $ruleId, Ticket $ticket): void

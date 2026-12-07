@@ -5,7 +5,6 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Enums\ActivityType;
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
-use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\CustomFieldValue;
 use Escalated\Laravel\Models\DelayedAction;
 use Escalated\Laravel\Models\Macro;
@@ -13,12 +12,14 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Support\OutboundUrlGuard;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TicketAccounts;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
 class WorkflowEngine
@@ -444,9 +445,9 @@ class WorkflowEngine
             $strategy = $value['strategy'] ?? null;
 
             if ($strategy === 'least_busy') {
-                $agentId = $this->findLeastBusyAgent();
+                $agentId = $this->findLeastBusyAgent($ticket);
             } elseif ($strategy === 'round_robin') {
-                $agentId = $this->findRoundRobinAgent();
+                $agentId = $this->findRoundRobinAgent($ticket);
             }
 
             if ($agentId) {
@@ -475,9 +476,9 @@ class WorkflowEngine
         $ticket->follow($userId);
     }
 
-    protected function findLeastBusyAgent(): int|string|null
+    protected function findLeastBusyAgent(Ticket $ticket): int|string|null
     {
-        $agents = $this->assignmentCandidates();
+        $agents = $this->assignmentCandidates($ticket);
         $counts = Ticket::query()->whereIn('assigned_to', $agents->modelKeys())
             ->whereNotIn('status', [TicketStatus::Resolved->value, TicketStatus::Closed->value])
             ->selectRaw('assigned_to, COUNT(*) as aggregate')->groupBy('assigned_to')
@@ -486,21 +487,28 @@ class WorkflowEngine
         return $agents->sortBy(fn ($agent) => (int) ($counts[$agent->getKey()] ?? 0))->first()?->getKey();
     }
 
-    protected function findRoundRobinAgent(): int|string|null
+    protected function findRoundRobinAgent(Ticket $ticket): int|string|null
     {
-        $lastAssigned = Ticket::whereNotNull('assigned_to')
+        $lastAssigned = Ticket::where('department_id', $ticket->department_id)
+            ->whereNotNull('assigned_to')
             ->latest('updated_at')
             ->first()?->assigned_to;
-        $agents = $this->assignmentCandidates();
+        $agents = $this->assignmentCandidates($ticket);
         $index = $agents->search(fn ($agent) => (string) $agent->getKey() === (string) $lastAssigned);
 
         return ($index === false ? $agents->first() : ($agents->get($index + 1) ?? $agents->first()))?->getKey();
     }
 
-    protected function assignmentCandidates(): Collection
+    /**
+     * The agents a strategy picks from (AssignmentService::candidates), in
+     * key order.
+     */
+    protected function assignmentCandidates(Ticket $ticket): Collection
     {
-        return Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName())->get()
-            ->filter(fn ($user) => StaffAccess::isAgent($user))->values();
+        return app(AssignmentService::class)->candidates($ticket)
+            ->filter(fn ($agent) => StaffAccess::isAgent($agent))
+            ->sortBy(fn ($agent) => $agent->getKey())
+            ->values();
     }
 
     protected function actionChangeStatus(Ticket $ticket, mixed $value): void
@@ -577,13 +585,33 @@ class WorkflowEngine
         $ticket->logActivity(ActivityType::Replied, null, ['workflow_id' => $workflow->id]);
     }
 
+    /**
+     * Email the ticket's assignee and the staff following it. The value is
+     * the message, with `{{field}}` templates filled in; older workflows
+     * stored `{"message": ...}`. Customers following the ticket are skipped:
+     * the message is written for staff.
+     */
     protected function actionSendNotification(Ticket $ticket, mixed $value, Workflow $workflow): void
     {
-        Log::info('Escalated workflow notification', [
-            'workflow_id' => $workflow->id,
-            'ticket_id' => $ticket->id,
-            'notification' => $value,
-        ]);
+        $message = is_string($value) ? $value : (is_array($value) ? (string) ($value['message'] ?? '') : '');
+        $message = trim((string) $this->interpolateVariables($message, $ticket));
+
+        $recipients = collect([$ticket->assignee()->first()])
+            ->merge($ticket->followers()->get())
+            ->filter(fn ($user) => StaffAccess::isStaff($user))
+            ->unique(fn ($user) => $user->getKey())
+            ->values();
+
+        if ($recipients->isEmpty()) {
+            Log::info('Escalated workflow notification has no staff to notify', [
+                'workflow_id' => $workflow->id,
+                'ticket_id' => $ticket->id,
+            ]);
+
+            return;
+        }
+
+        Notification::send($recipients, new WorkflowNotification($ticket, (string) $workflow->name, $message));
     }
 
     protected function actionSendWebhook(Ticket $ticket, mixed $value): void

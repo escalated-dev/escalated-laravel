@@ -25,17 +25,23 @@ final class RecurringCommands
     /**
      * Every recurring command for the features that are on, in schedule
      * order. `frequency` is the Laravel scheduler method; `interval` is the
-     * same thing for people.
+     * same thing for people. A command with `overlap_lock_minutes` is
+     * scheduled withoutOverlapping() and onOneServer(); the lock expires after
+     * that many minutes, so a run that crashed holding it blocks the next runs
+     * only that long (Laravel's default is a day).
      *
-     * @return list<array{command: string, frequency: string, interval: string, without_overlapping: bool, tenant_scoped: bool}>
+     * @return list<array{command: string, frequency: string, interval: string, without_overlapping: bool, overlap_lock_minutes: int|null, tenant_scoped: bool}>
      */
     public static function all(): array
     {
         $commands = [
             ['escalated:check-sla', 'everyMinute'],
             ['escalated:evaluate-escalations', 'everyFiveMinutes'],
-            ['escalated:run-automations', 'everyFiveMinutes'],
-            ['escalated:process-delayed-actions', 'everyMinute'],
+            // Both act on tickets; a run that overlaps the last one, or runs
+            // on a second server, would act twice. The third value is the
+            // overlap lock's expiry in minutes.
+            ['escalated:run-automations', 'everyFiveMinutes', 30],
+            ['escalated:process-delayed-actions', 'everyMinute', 10],
             ['escalated:wake-snoozed-tickets', 'everyMinute'],
             ['escalated:close-resolved', 'daily'],
             ['escalated:purge-activities', 'weekly'],
@@ -49,7 +55,7 @@ final class RecurringCommands
         }
 
         if (config('escalated.slack.enabled', false)) {
-            $commands[] = ['escalated:slack:process', 'everyMinute', true];
+            $commands[] = ['escalated:slack:process', 'everyMinute', 10];
         }
 
         if (config('escalated.chat.enabled', false)) {
@@ -58,7 +64,8 @@ final class RecurringCommands
         }
 
         if (config('escalated.enable_newsletters', false)) {
-            $commands[] = ['escalated:newsletters:dispatch', 'everyMinute', true];
+            // A large send can run for a while; the lock must outlast it.
+            $commands[] = ['escalated:newsletters:dispatch', 'everyMinute', 60];
         }
 
         if (self::pollsImap($tenancy)) {
@@ -76,7 +83,8 @@ final class RecurringCommands
             'command' => $entry[0],
             'frequency' => $entry[1],
             'interval' => $intervals[$entry[1]],
-            'without_overlapping' => $entry[2] ?? false,
+            'without_overlapping' => is_int($entry[2] ?? false),
+            'overlap_lock_minutes' => is_int($entry[2] ?? false) ? $entry[2] : null,
             'tenant_scoped' => $entry[3] ?? true,
         ], $commands);
     }

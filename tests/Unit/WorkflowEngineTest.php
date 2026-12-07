@@ -8,10 +8,13 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Services\WorkflowEngine;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 
 beforeEach(function () {
     $this->engine = app(WorkflowEngine::class);
@@ -982,4 +985,99 @@ it('processes workflows in position order', function () {
 
     // Last workflow to run wins (position 2)
     expect($ticket->fresh()->priority)->toBe(TicketPriority::Urgent);
+});
+
+it('picks least_busy and round_robin agents from the ticket department only', function (string $strategy) {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $outsider = $this->createAgent(['email' => 'outsider@example.com']);
+    $member = $this->createAgent(['email' => 'member@example.com']);
+    $department = Department::factory()->create();
+    $department->agents()->attach($member->id);
+    $ticket = Ticket::factory()->create(['department_id' => $department->id]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBe($member->id);
+})->with(['least_busy', 'round_robin']);
+
+it('skips department agents who cannot see the ticket', function (string $strategy) {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    config(['escalated.accounts.scope_agents' => true]);
+    $member = $this->createAgent(['email' => 'member@example.com']);
+    $department = Department::factory()->create();
+    $department->agents()->attach($member->id);
+    $ticket = Ticket::factory()->create(['department_id' => $department->id]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
+})->with(['least_busy', 'round_robin']);
+
+it('picks from every agent who can see a ticket with no department', function (string $strategy) {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $this->createTestUser(['email' => 'customer@example.com']);
+    $agent = $this->createAgent();
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBe($agent->id);
+})->with(['least_busy', 'round_robin']);
+
+it('skips agents who cannot see a ticket with no department', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    config(['escalated.accounts.scope_agents' => true]);
+    $this->createAgent();
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => 'least_busy'],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
+});
+
+it('notifies the assignee and the staff following the ticket for send_notification', function () {
+    Notification::fake();
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $assignee = $this->createAgent();
+    $follower = $this->createAgent(['email' => 'follower@example.com']);
+    $customer = $this->createTestUser(['email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->create(['assigned_to' => $assignee->id]);
+    $ticket->follow($follower->id);
+    $ticket->follow($customer->id);
+
+    $this->engine->executeAction(engineTestWorkflow(['name' => 'VIP watch']), $ticket, [
+        'type' => 'send_notification',
+        'value' => 'Call the customer about {{reference}}',
+    ]);
+
+    $sent = fn (WorkflowNotification $notification) => $notification->ticket->is($ticket)
+        && $notification->workflowName === 'VIP watch'
+        && $notification->body === "Call the customer about {$ticket->reference}";
+    Notification::assertSentTo($assignee, WorkflowNotification::class, $sent);
+    Notification::assertSentTo($follower, WorkflowNotification::class, $sent);
+    Notification::assertNotSentTo($customer, WorkflowNotification::class);
+});
+
+it('mails the workflow notification with the ticket and the message', function () {
+    $ticket = Ticket::factory()->create(['subject' => 'Printer on fire']);
+    $notification = new WorkflowNotification($ticket, 'VIP watch', 'Call them back');
+
+    $mail = $notification->toMail($this->createAgent());
+
+    expect($notification->via($this->createAgent(['email' => 'other@example.com'])))->toBe(['mail'])
+        ->and($mail->subject)->toContain($ticket->reference)->toContain('Printer on fire')
+        ->and($mail->introLines)->toContain('Call them back')
+        ->and($mail->actionUrl)->toContain($ticket->reference);
 });

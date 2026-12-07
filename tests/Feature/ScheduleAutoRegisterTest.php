@@ -71,3 +71,37 @@ it('schedules the commands for optional features once those features are on', fu
         'escalated:slack:process' => '* * * * *',
     ]);
 });
+
+it('never runs the sweeps that act on tickets twice at once', function () {
+    config()->set('escalated.scheduling.auto_register', true);
+    app()->forgetInstance(Schedule::class);
+
+    $events = collect(app(Schedule::class)->events())
+        ->keyBy(fn (Event $event) => preg_replace('/^.*?(escalated:[\w:-]+).*$/', '$1', (string) $event->command));
+
+    foreach (['escalated:run-automations', 'escalated:process-delayed-actions'] as $command) {
+        expect($events[$command]->withoutOverlapping)->toBeTrue("{$command} may overlap itself")
+            ->and($events[$command]->onOneServer)->toBeTrue("{$command} may run on every server");
+    }
+});
+
+it('lets a crashed run block the next ones for minutes, not a day', function () {
+    config()->set('escalated.scheduling.auto_register', true);
+    config()->set('escalated.enable_newsletters', true);
+    config()->set('escalated.slack.enabled', true);
+    app()->forgetInstance(Schedule::class);
+
+    $expiries = collect(app(Schedule::class)->events())
+        ->filter(fn (Event $event) => $event->withoutOverlapping)
+        ->mapWithKeys(fn (Event $event) => [
+            preg_replace('/^.*?(escalated:[\w:-]+).*$/', '$1', (string) $event->command) => $event->expiresAt,
+        ])
+        ->all();
+
+    expect($expiries)->toBe([
+        'escalated:run-automations' => 30,
+        'escalated:process-delayed-actions' => 10,
+        'escalated:slack:process' => 10,
+        'escalated:newsletters:dispatch' => 60,
+    ]);
+});

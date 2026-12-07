@@ -3,10 +3,13 @@
 namespace Escalated\Laravel\Services;
 
 use Escalated\Laravel\Contracts\Ticketable;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\EscalatedManager;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\StaffDirectory;
 use Escalated\Laravel\Support\TicketVisibility;
+use Illuminate\Database\Eloquent\Collection;
 
 class AssignmentService
 {
@@ -39,16 +42,7 @@ class AssignmentService
             return $this->assign($ticket, $matchedAgent->getKey());
         }
 
-        if (! $ticket->department_id) {
-            return null;
-        }
-
-        $department = Department::find($ticket->department_id);
-        if (! $department) {
-            return null;
-        }
-
-        $agents = $department->agents->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket));
+        $agents = $this->departmentAgents($ticket);
         if ($agents->isEmpty()) {
             return null;
         }
@@ -58,6 +52,41 @@ class AssignmentService
         })->first()->getKey();
 
         return $this->assign($ticket, $agentId);
+    }
+
+    /**
+     * The agents of the ticket's department who can see the ticket: who
+     * automatic assignment may pick. None when the ticket has no department.
+     */
+    public function departmentAgents(Ticket $ticket): Collection
+    {
+        $department = $ticket->department_id ? Department::find($ticket->department_id) : null;
+
+        if (! $department) {
+            return new Collection;
+        }
+
+        return $department->agents
+            ->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket))
+            ->values();
+    }
+
+    /**
+     * Who an assignment strategy picks from: the department's agents who can
+     * see the ticket or, for a ticket with no department, the staff who can
+     * see it. Staff come from StaffDirectory, as for the assignee pickers:
+     * the host's agent_scope, or the staff gates over a bounded user query.
+     */
+    public function candidates(Ticket $ticket): Collection
+    {
+        if ($ticket->department_id) {
+            return $this->departmentAgents($ticket);
+        }
+
+        $staff = StaffDirectory::staff(Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName()))
+            ->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket));
+
+        return new Collection($staff->values()->all());
     }
 
     public function getAgentWorkload(int|string $agentId): array

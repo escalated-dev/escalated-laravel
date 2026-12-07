@@ -21,8 +21,13 @@ class ProcessDelayedActionsCommand extends Command
         $processed = 0;
 
         foreach ($dueActions as $delayedAction) {
-            if (! $delayedAction->workflow || ! $delayedAction->ticket) {
-                $delayedAction->update(['cancelled' => true]);
+            if (! $this->claim($delayedAction)) {
+                continue;
+            }
+
+            // A deactivated workflow's remaining steps do not run.
+            if (! $delayedAction->workflow || ! $delayedAction->ticket || ! $delayedAction->workflow->is_active) {
+                $this->cancel($delayedAction);
 
                 continue;
             }
@@ -34,7 +39,7 @@ class ProcessDelayedActionsCommand extends Command
             );
 
             if (! $matched) {
-                $delayedAction->update(['cancelled' => true]);
+                $this->cancel($delayedAction);
 
                 continue;
             }
@@ -47,16 +52,37 @@ class ProcessDelayedActionsCommand extends Command
                     $delayedAction->remaining_actions ?? []
                 );
 
-                $delayedAction->update(['executed' => true]);
                 $processed++;
             } catch (\Throwable $e) {
                 $this->error("Failed to process delayed action {$delayedAction->id}: {$e->getMessage()}");
-                $delayedAction->update(['cancelled' => true]);
+                $this->cancel($delayedAction);
             }
         }
 
         $this->info("Processed {$processed} delayed actions.");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Mark the row executed before acting on it. Only one run can do that, so
+     * a run that overlaps this one (a slow webhook, a second server) skips it.
+     */
+    protected function claim(DelayedAction $delayedAction): bool
+    {
+        $claimed = DelayedAction::query()->whereKey($delayedAction->getKey())
+            ->pending()
+            ->update(['executed' => true]) === 1;
+
+        if ($claimed) {
+            $delayedAction->forceFill(['executed' => true])->syncOriginalAttribute('executed');
+        }
+
+        return $claimed;
+    }
+
+    protected function cancel(DelayedAction $delayedAction): void
+    {
+        $delayedAction->update(['executed' => false, 'cancelled' => true]);
     }
 }
