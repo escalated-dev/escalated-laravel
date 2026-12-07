@@ -11,6 +11,7 @@ use Escalated\Laravel\Services\AttachmentAccess;
 use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestTicketService;
+use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\CustomerTicketPayload;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -113,6 +114,8 @@ class TicketController extends Controller
         }
 
         // ReplyCreated event is automatically dispatched by Reply::booted()
+
+        app(TicketService::class)->reopenAfterRequesterReply($ticket);
 
         return back()->with('success', __('escalated::messages.ticket.reply_sent'));
     }

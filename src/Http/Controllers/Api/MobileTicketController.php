@@ -108,6 +108,8 @@ class MobileTicketController extends Controller
             $request->file('attachments', [])
         );
 
+        $this->ticketService->reopenAfterRequesterReply($ticket, $request->user());
+
         return response()->json([
             'message' => 'Reply sent.',
         ], 201);

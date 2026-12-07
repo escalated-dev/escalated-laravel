@@ -12,6 +12,7 @@ use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestEmailVerification;
 use Escalated\Laravel\Services\GuestTicketService;
+use Escalated\Laravel\Services\TicketService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -106,6 +107,8 @@ class MobileGuestTicketController extends Controller
         if ($request->hasFile('attachments')) {
             $this->attachmentService->storeMany($reply, $request->file('attachments', []));
         }
+
+        app(TicketService::class)->reopenAfterRequesterReply($ticket);
 
         return response()->json([
             'message' => 'Reply sent.',

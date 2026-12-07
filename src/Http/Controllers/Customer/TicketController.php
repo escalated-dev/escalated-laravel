@@ -86,6 +86,8 @@ class TicketController extends Controller
             $request->file('attachments', [])
         );
 
+        $this->ticketService->reopenAfterRequesterReply($ticket, $request->user());
+
         return back()->with('success', __('escalated::messages.ticket.reply_sent'));
     }
 
