@@ -1019,8 +1019,23 @@ it('skips department agents who cannot see the ticket', function (string $strate
     expect($ticket->fresh()->assigned_to)->toBeNull();
 })->with(['least_busy', 'round_robin']);
 
-it('leaves a ticket with no department to a strategy unassigned', function () {
+it('picks from every agent who can see a ticket with no department', function (string $strategy) {
     Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $this->createTestUser(['email' => 'customer@example.com']);
+    $agent = $this->createAgent();
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, [
+        'type' => 'assign_agent',
+        'value' => ['strategy' => $strategy],
+    ]);
+
+    expect($ticket->fresh()->assigned_to)->toBe($agent->id);
+})->with(['least_busy', 'round_robin']);
+
+it('skips agents who cannot see a ticket with no department', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    config(['escalated.accounts.scope_agents' => true]);
     $this->createAgent();
     $ticket = Ticket::factory()->create(['department_id' => null]);
 

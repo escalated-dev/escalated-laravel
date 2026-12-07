@@ -500,12 +500,12 @@ class WorkflowEngine
     }
 
     /**
-     * The agents a strategy picks from: as for automatic assignment, the
-     * agents of the ticket's department who can see it, in key order.
+     * The agents a strategy picks from (AssignmentService::candidates), in
+     * key order.
      */
     protected function assignmentCandidates(Ticket $ticket): Collection
     {
-        return app(AssignmentService::class)->departmentAgents($ticket)
+        return app(AssignmentService::class)->candidates($ticket)
             ->filter(fn ($agent) => StaffAccess::isAgent($agent))
             ->sortBy(fn ($agent) => $agent->getKey())
             ->values();
