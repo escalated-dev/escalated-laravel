@@ -260,7 +260,7 @@ class EscalatedServiceProvider extends ServiceProvider
                 // Both guards use the cache's locks, so they hold across
                 // servers when the servers share a cache store.
                 if ($entry['without_overlapping']) {
-                    $event->withoutOverlapping()->onOneServer();
+                    $event->withoutOverlapping($entry['overlap_lock_minutes'])->onOneServer();
                 }
             }
         });

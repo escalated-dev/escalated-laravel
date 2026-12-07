@@ -4,7 +4,6 @@ use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
 use Escalated\Laravel\Models\ApiToken;
-use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Policies\TicketPolicy;
@@ -115,10 +114,6 @@ it('denies foreign mobile login and registration without creating host identitie
 
 it('assigns workflow candidates on separate host and tenant connections', function () {
     $this->context->run('a', function () {
-        // Strategies pick from the ticket's department, as automatic assignment does.
-        $department = Department::factory()->create();
-        $department->agents()->attach($this->agentA->id);
-        $this->ticketA->update(['department_id' => $department->id]);
         $workflow = Workflow::create(['name' => 'Routing', 'trigger_event' => 'ticket.created', 'conditions' => [], 'actions' => []]);
         app(WorkflowEngine::class)->executeAction($workflow, $this->ticketA, [
             'type' => 'assign_agent', 'value' => ['strategy' => 'least_busy'],
