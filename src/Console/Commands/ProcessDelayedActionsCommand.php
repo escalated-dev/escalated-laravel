@@ -25,7 +25,8 @@ class ProcessDelayedActionsCommand extends Command
                 continue;
             }
 
-            if (! $delayedAction->workflow || ! $delayedAction->ticket) {
+            // A deactivated workflow's remaining steps do not run.
+            if (! $delayedAction->workflow || ! $delayedAction->ticket || ! $delayedAction->workflow->is_active) {
                 $this->cancel($delayedAction);
 
                 continue;

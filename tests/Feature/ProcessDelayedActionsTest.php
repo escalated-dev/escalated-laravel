@@ -60,6 +60,16 @@ it('runs a step once when a second run starts while the first is still acting', 
         ->and($step->fresh()->executed)->toBeTrue();
 });
 
+it('cancels the pending steps of a workflow that has been deactivated', function () {
+    $step = delayedStep(['is_active' => false]);
+
+    $this->artisan('escalated:process-delayed-actions')->assertSuccessful();
+
+    expect(Reply::where('ticket_id', $step->ticket_id)->count())->toBe(0)
+        ->and($step->fresh()->cancelled)->toBeTrue()
+        ->and($step->fresh()->executed)->toBeFalse();
+});
+
 it('cancels a step whose actions fail', function () {
     $step = delayedStep();
     Reply::creating(fn () => throw new RuntimeException('Database unavailable'));
