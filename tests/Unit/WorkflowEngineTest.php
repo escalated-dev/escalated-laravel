@@ -8,11 +8,13 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Services\WorkflowEngine;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 
 beforeEach(function () {
     $this->engine = app(WorkflowEngine::class);
@@ -1028,4 +1030,39 @@ it('leaves a ticket with no department to a strategy unassigned', function () {
     ]);
 
     expect($ticket->fresh()->assigned_to)->toBeNull();
+});
+
+it('notifies the assignee and the staff following the ticket for send_notification', function () {
+    Notification::fake();
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $assignee = $this->createAgent();
+    $follower = $this->createAgent(['email' => 'follower@example.com']);
+    $customer = $this->createTestUser(['email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->create(['assigned_to' => $assignee->id]);
+    $ticket->follow($follower->id);
+    $ticket->follow($customer->id);
+
+    $this->engine->executeAction(engineTestWorkflow(['name' => 'VIP watch']), $ticket, [
+        'type' => 'send_notification',
+        'value' => 'Call the customer about {{reference}}',
+    ]);
+
+    $sent = fn (WorkflowNotification $notification) => $notification->ticket->is($ticket)
+        && $notification->workflowName === 'VIP watch'
+        && $notification->body === "Call the customer about {$ticket->reference}";
+    Notification::assertSentTo($assignee, WorkflowNotification::class, $sent);
+    Notification::assertSentTo($follower, WorkflowNotification::class, $sent);
+    Notification::assertNotSentTo($customer, WorkflowNotification::class);
+});
+
+it('mails the workflow notification with the ticket and the message', function () {
+    $ticket = Ticket::factory()->create(['subject' => 'Printer on fire']);
+    $notification = new WorkflowNotification($ticket, 'VIP watch', 'Call them back');
+
+    $mail = $notification->toMail($this->createAgent());
+
+    expect($notification->via($this->createAgent(['email' => 'other@example.com'])))->toBe(['mail'])
+        ->and($mail->subject)->toContain($ticket->reference)->toContain('Printer on fire')
+        ->and($mail->introLines)->toContain('Call them back')
+        ->and($mail->actionUrl)->toContain($ticket->reference);
 });

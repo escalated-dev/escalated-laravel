@@ -12,12 +12,14 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Support\OutboundUrlGuard;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TicketAccounts;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 
 class WorkflowEngine
@@ -583,13 +585,33 @@ class WorkflowEngine
         $ticket->logActivity(ActivityType::Replied, null, ['workflow_id' => $workflow->id]);
     }
 
+    /**
+     * Email the ticket's assignee and the staff following it. The value is
+     * the message, with `{{field}}` templates filled in; older workflows
+     * stored `{"message": ...}`. Customers following the ticket are skipped:
+     * the message is written for staff.
+     */
     protected function actionSendNotification(Ticket $ticket, mixed $value, Workflow $workflow): void
     {
-        Log::info('Escalated workflow notification', [
-            'workflow_id' => $workflow->id,
-            'ticket_id' => $ticket->id,
-            'notification' => $value,
-        ]);
+        $message = is_string($value) ? $value : (is_array($value) ? (string) ($value['message'] ?? '') : '');
+        $message = trim((string) $this->interpolateVariables($message, $ticket));
+
+        $recipients = collect([$ticket->assignee()->first()])
+            ->merge($ticket->followers()->get())
+            ->filter(fn ($user) => StaffAccess::isStaff($user))
+            ->unique(fn ($user) => $user->getKey())
+            ->values();
+
+        if ($recipients->isEmpty()) {
+            Log::info('Escalated workflow notification has no staff to notify', [
+                'workflow_id' => $workflow->id,
+                'ticket_id' => $ticket->id,
+            ]);
+
+            return;
+        }
+
+        Notification::send($recipients, new WorkflowNotification($ticket, (string) $workflow->name, $message));
     }
 
     protected function actionSendWebhook(Ticket $ticket, mixed $value): void
