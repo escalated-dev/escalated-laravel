@@ -6,9 +6,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **Inbound email attachments:** a new ticket opened by email from a registered user now keeps the email's attachments. Only guest tickets and replies stored them before.
-- **Auto-replies:** inbound mail marked as automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, junk, list or auto_reply, `X-Autoreply`, `X-Autorespond`) is logged with status `ignored` and no longer opens a ticket, adds a reply or reopens a resolved or closed ticket. Ticket notifications now send `Auto-Submitted: auto-generated` so out-of-office responders do not answer them. `escalated:poll-imap` counts ignored mail as handled.
+- **Auto-replies:** inbound mail marked as automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, junk or auto_reply, `X-Autoreply`, `X-Autorespond`) is logged with status `ignored` and no longer opens a ticket, adds a reply or reopens a resolved or closed ticket. `Precedence: list` alone does not count, so mail through Google Groups and list forwarders still opens tickets. System notifications (new ticket, status, assignment, SLA, escalation, and replies written by a workflow or the system) now send `Auto-Submitted: auto-generated` so out-of-office responders do not answer them; replies written by agents, customers or guests do not. `escalated:poll-imap` counts ignored mail as handled.
 - **Mailgun:** the sender comes from the `from` field (the From header), not `sender` (the envelope address, which lists and forwarders rewrite). An empty subject no longer fails the webhook with a 500.
-- **Inbound redeliveries:** a provider retry of a Message-ID already logged now returns the existing record instead of failing with a 500. A retry of a message whose first attempt failed is processed again.
+- **Inbound redeliveries:** a provider retry of a Message-ID already logged now returns the existing record instead of failing with a 500. A retry is processed again only when the earlier attempt failed, or stayed pending for more than ten minutes, before creating a ticket or reply; the ticket and reply are recorded on the inbound email as soon as they exist, so a retry never opens a second ticket.
 
 ## [1.9.21] - 2026-11-27
 
