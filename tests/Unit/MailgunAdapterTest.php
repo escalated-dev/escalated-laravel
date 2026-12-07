@@ -118,3 +118,61 @@ it('rejects when no signing key is configured', function () {
 
     expect($adapter->verifyRequest($request))->toBeFalse();
 });
+
+it('takes the sender from the From header, not the envelope sender', function () {
+    $request = Request::create('/inbound/mailgun', 'POST', [
+        'sender' => 'bounces+SRS=k3j2=AB=example.com=jane@lists.example.org',
+        'from' => 'Jane Doe <jane@example.com>',
+        'recipient' => 'support@test.com',
+        'subject' => 'Test',
+        'body-plain' => 'Body',
+        'attachment-count' => '0',
+        'message-headers' => '[]',
+    ]);
+
+    $message = (new MailgunAdapter)->parseRequest($request);
+
+    expect($message->fromEmail)->toBe('jane@example.com')
+        ->and($message->fromName)->toBe('Jane Doe');
+});
+
+it('falls back to the envelope sender when the From header is missing', function () {
+    $request = Request::create('/inbound/mailgun', 'POST', [
+        'sender' => 'jane@example.com',
+        'recipient' => 'support@test.com',
+        'subject' => 'Test',
+        'body-plain' => 'Body',
+        'attachment-count' => '0',
+        'message-headers' => '[]',
+    ]);
+
+    expect((new MailgunAdapter)->parseRequest($request)->fromEmail)->toBe('jane@example.com');
+});
+
+it('treats a missing or null subject as empty', function () {
+    // ConvertEmptyStringsToNull turns an empty subject into null.
+    $request = Request::create('/inbound/mailgun', 'POST', [
+        'sender' => 'jane@example.com',
+        'from' => 'jane@example.com',
+        'recipient' => 'support@test.com',
+        'subject' => null,
+        'body-plain' => 'Body',
+        'attachment-count' => '0',
+        'message-headers' => '[]',
+    ]);
+
+    expect((new MailgunAdapter)->parseRequest($request)->subject)->toBe('');
+});
+
+it('carries auto-reply headers from message-headers', function () {
+    $request = Request::create('/inbound/mailgun', 'POST', [
+        'from' => 'jane@example.com',
+        'recipient' => 'support@test.com',
+        'subject' => 'Out of office',
+        'body-plain' => 'Away',
+        'attachment-count' => '0',
+        'message-headers' => json_encode([['Auto-Submitted', 'auto-replied']]),
+    ]);
+
+    expect((new MailgunAdapter)->parseRequest($request)->headers)->toHaveKey('Auto-Submitted', 'auto-replied');
+});

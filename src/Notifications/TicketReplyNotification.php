@@ -58,8 +58,21 @@ class TicketReplyNotification extends Notification implements ShouldQueue
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
             ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket, (int) $this->reply->id);
+                NotificationThreading::applyThread($message, $ticket, (int) $this->reply->id, $this->isSystemReply());
             });
+    }
+
+    /**
+     * A reply with no author that a workflow or the system wrote. Replies
+     * from agents, customers and guests are a person's words and are not
+     * marked auto-generated.
+     */
+    private function isSystemReply(): bool
+    {
+        $metadata = (array) ($this->reply->metadata ?? []);
+
+        return $this->reply->author_id === null
+            && (isset($metadata['workflow_id']) || ! empty($metadata['system_note']));
     }
 
     public function toArray(object $notifiable): array

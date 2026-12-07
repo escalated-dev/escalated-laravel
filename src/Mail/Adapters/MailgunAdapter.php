@@ -21,8 +21,12 @@ class MailgunAdapter implements InboundAdapter
      */
     public function parseRequest(Request $request): InboundMessage
     {
-        $fromEmail = $this->extractEmail($request->input('sender', $request->input('from', '')));
-        $fromName = $this->extractName($request->input('from', ''));
+        // `from` is the From header; `sender` is the envelope MAIL FROM,
+        // which mailing lists and forwarders rewrite (SRS, BATV, bounce
+        // addresses), so it is only a fallback.
+        $from = (string) $request->input('from', '');
+        $fromEmail = $this->extractEmail($from !== '' ? $from : (string) $request->input('sender', ''));
+        $fromName = $this->extractName($from);
 
         $headers = $this->parseHeaders($request->input('message-headers', '[]'));
 
@@ -32,7 +36,7 @@ class MailgunAdapter implements InboundAdapter
             fromEmail: $fromEmail,
             fromName: $fromName ?: null,
             toEmail: $this->extractEmail($request->input('recipient', '')),
-            subject: $request->input('subject', ''),
+            subject: (string) $request->input('subject', ''),
             bodyText: $request->input('body-plain') ?: $request->input('stripped-text'),
             bodyHtml: $request->input('body-html') ?: $request->input('stripped-html'),
             messageId: $request->input('Message-Id'),

@@ -13,6 +13,7 @@ use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -34,8 +35,16 @@ class InboundEmailService
      */
     public function process(InboundMessage $message, string $adapter = 'unknown'): InboundEmail
     {
-        // 1. Log the inbound email
-        $inboundEmail = $this->logInboundEmail($message, $adapter);
+        // 1. Log the inbound email. A provider retry of a Message-ID we
+        // already hold gets the earlier record back instead of a second
+        // ticket, unless that attempt failed or stalled before creating one.
+        [$inboundEmail, $claimed] = $this->logInboundEmail($message, $adapter);
+
+        if (! $claimed) {
+            Log::info('Escalated: Duplicate inbound email skipped.', ['message_id' => $message->messageId]);
+
+            return $inboundEmail;
+        }
 
         try {
             // Skip SNS subscription confirmations
@@ -45,10 +54,12 @@ class InboundEmailService
                 return $inboundEmail;
             }
 
-            // Check for duplicate message ID
-            if ($message->messageId && $this->isDuplicate($message->messageId, $inboundEmail->id)) {
-                $inboundEmail->markProcessed();
-                Log::info('Escalated: Duplicate inbound email skipped.', ['message_id' => $message->messageId]);
+            // Out-of-office replies, autoresponders and bulk mail must not
+            // open tickets or reopen resolved ones: the reopen would send
+            // another notification and start a mail loop.
+            if ($this->isAutoReply($message)) {
+                $inboundEmail->markIgnored();
+                Log::info('Escalated: Auto-reply inbound email ignored.', ['inbound_email_id' => $inboundEmail->id]);
 
                 return $inboundEmail;
             }
@@ -62,7 +73,7 @@ class InboundEmailService
 
             if ($existingTicket && $author !== false) {
                 // 3. Reply to existing ticket as its requester
-                $reply = $this->addReplyToTicket($existingTicket, $message, $author);
+                $reply = $this->addReplyToTicket($existingTicket, $message, $author, $inboundEmail);
                 $inboundEmail->markProcessed($existingTicket->id, $reply->id);
             } else {
                 if ($existingTicket) {
@@ -73,7 +84,7 @@ class InboundEmailService
                 }
 
                 // 4. Create new ticket
-                $ticket = $this->createNewTicket($message, $this->findUserByEmail($message->fromEmail));
+                $ticket = $this->createNewTicket($message, $this->findUserByEmail($message->fromEmail), $inboundEmail);
                 $inboundEmail->markProcessed($ticket->id);
             }
 
@@ -220,6 +231,33 @@ class InboundEmailService
         return false;
     }
 
+    /**
+     * Whether the message was sent automatically rather than by a person.
+     *
+     * Checks Auto-Submitted (RFC 3834: anything but "no"), Precedence
+     * (bulk, junk, auto_reply) and the X-Autoreply / X-Autorespond
+     * headers older autoresponders set instead. Header names are matched
+     * case-insensitively. Precedence: list is not enough on its own:
+     * Google Groups and list forwarders add it to every message, so a
+     * support address behind one would drop real tickets.
+     */
+    protected function isAutoReply(InboundMessage $message): bool
+    {
+        $headers = array_change_key_case($message->headers, CASE_LOWER);
+        $header = fn (string $name): string => is_scalar($headers[$name] ?? null) ? strtolower(trim((string) $headers[$name])) : '';
+
+        $autoSubmitted = trim(strtok($header('auto-submitted'), ';') ?: '');
+        if ($autoSubmitted !== '' && $autoSubmitted !== 'no') {
+            return true;
+        }
+
+        if (in_array($header('precedence'), ['bulk', 'junk', 'auto_reply'], true)) {
+            return true;
+        }
+
+        return $header('x-autoreply') !== '' || $header('x-autorespond') !== '';
+    }
+
     protected function normalizeEmail(?string $email): string
     {
         return strtolower(trim((string) $email));
@@ -251,7 +289,7 @@ class InboundEmailService
     /**
      * Add a reply to an existing ticket from an inbound email.
      */
-    protected function addReplyToTicket(Ticket $ticket, InboundMessage $message, ?Ticketable $user): Reply
+    protected function addReplyToTicket(Ticket $ticket, InboundMessage $message, ?Ticketable $user, ?InboundEmail $inboundEmail = null): Reply
     {
         $body = $this->getSanitizedBody($message);
 
@@ -271,6 +309,8 @@ class InboundEmailService
 
             // ReplyCreated event is automatically dispatched by Reply::booted()
         }
+
+        $inboundEmail?->update(['ticket_id' => $ticket->id, 'reply_id' => $reply->id]);
 
         // Handle attachments
         $this->storeInboundAttachments($reply, $message->attachments);
@@ -293,19 +333,28 @@ class InboundEmailService
 
     /**
      * Create a new ticket from an inbound email.
+     *
+     * The ticket is recorded on the inbound email as soon as it exists,
+     * so a retry after a later failure (an attachment that cannot be
+     * stored, say) does not open a second ticket.
      */
-    protected function createNewTicket(InboundMessage $message, ?Ticketable $user): Ticket
+    protected function createNewTicket(InboundMessage $message, ?Ticketable $user, ?InboundEmail $inboundEmail = null): Ticket
     {
         $body = $this->getSanitizedBody($message);
 
         if ($user) {
             // Authenticated user — use TicketService so events and activity logging fire
-            return $this->ticketService->create($user, [
+            $ticket = $this->ticketService->create($user, [
                 'subject' => $this->sanitizeSubject($message->subject),
                 'description' => $body,
                 'priority' => config('escalated.default_priority', 'medium'),
                 'channel' => 'email',
             ]);
+
+            $inboundEmail?->update(['ticket_id' => $ticket->id]);
+            $this->storeInboundAttachments($ticket, $message->attachments);
+
+            return $ticket;
         }
 
         // Guest ticket — follow the same guest-policy branching as
@@ -340,6 +389,7 @@ class InboundEmailService
         }
 
         $ticket = Ticket::create($attrs);
+        $inboundEmail?->update(['ticket_id' => $ticket->id]);
 
         // Handle attachments
         $this->storeInboundAttachments($ticket, $message->attachments);
@@ -351,10 +401,18 @@ class InboundEmailService
 
     /**
      * Log the inbound email to the database for audit trail.
+     *
+     * Returns the record and whether this call claimed it for processing.
+     * Message-IDs are unique, so a redelivery (a provider retry, or one
+     * that arrives while the first copy is still being processed) finds
+     * the existing record and is not processed again, except when
+     * {@see reclaim()} takes it back.
+     *
+     * @return array{0: InboundEmail, 1: bool}
      */
-    protected function logInboundEmail(InboundMessage $message, string $adapter): InboundEmail
+    protected function logInboundEmail(InboundMessage $message, string $adapter): array
     {
-        return InboundEmail::create([
+        $attributes = [
             'message_id' => $message->messageId,
             'from_email' => $message->fromEmail,
             'from_name' => $message->fromName,
@@ -365,19 +423,58 @@ class InboundEmailService
             'raw_headers' => $message->getRawHeadersString(),
             'status' => 'pending',
             'adapter' => $adapter,
-        ]);
+        ];
+
+        if ($message->messageId !== null && $message->messageId !== '') {
+            $existing = InboundEmail::where('message_id', $message->messageId)->first();
+            if ($existing) {
+                return [$existing, $this->reclaim($existing, $attributes)];
+            }
+        }
+
+        try {
+            // Savepoint, so a lost race does not abort a surrounding transaction.
+            $inboundEmail = (new InboundEmail)->getConnection()->transaction(
+                fn () => InboundEmail::create($attributes),
+            );
+
+            return [$inboundEmail, true];
+        } catch (UniqueConstraintViolationException) {
+            // A concurrent delivery of the same Message-ID logged it first.
+            return [InboundEmail::where('message_id', $message->messageId)->firstOrFail(), false];
+        }
     }
 
     /**
-     * Check if an email with this message ID has already been processed.
+     * Claim a record back for another attempt: one that failed, or one
+     * left pending for longer than STALE_PENDING_MINUTES (its worker most
+     * likely died). A record that already has a ticket is never claimed,
+     * so a retry cannot open a second ticket or post a second reply. The
+     * conditions are part of the update, so concurrent retries cannot
+     * both claim it.
      */
-    protected function isDuplicate(string $messageId, int $excludeId): bool
+    protected function reclaim(InboundEmail $existing, array $attributes): bool
     {
-        return InboundEmail::where('message_id', $messageId)
-            ->where('id', '!=', $excludeId)
-            ->where('status', 'processed')
-            ->exists();
+        $staleBefore = now()->subMinutes(self::STALE_PENDING_MINUTES);
+
+        $claimed = InboundEmail::whereKey($existing->getKey())
+            ->whereNull('ticket_id')
+            ->where(fn ($query) => $query->where('status', 'failed')->orWhere(
+                fn ($query) => $query->where('status', 'pending')->where('updated_at', '<', $staleBefore),
+            ))
+            ->update([...$attributes, 'error_message' => null, 'processed_at' => null]) === 1;
+
+        if ($claimed) {
+            $existing->refresh();
+        }
+
+        return $claimed;
     }
+
+    /**
+     * How long a record may stay pending before a redelivery may take it over.
+     */
+    protected const STALE_PENDING_MINUTES = 10;
 
     /**
      * Dangerous file extensions that should never be accepted from inbound emails.

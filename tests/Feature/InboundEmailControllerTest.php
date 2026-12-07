@@ -189,3 +189,27 @@ it('adds the requester reply to an existing ticket via subject reference', funct
         ]
     );
 });
+
+it('accepts a mailgun webhook with an empty subject', function () {
+    $signingKey = 'test-signing-key';
+    config(['escalated.inbound_email.mailgun.signing_key' => $signingKey]);
+
+    $timestamp = (string) time();
+    $token = 'empty-subject-token';
+
+    $response = $this->post(inboundUrl('mailgun'), [
+        'sender' => 'nobody@example.com',
+        'from' => 'Nobody <nobody@example.com>',
+        'recipient' => 'support@example.com',
+        'subject' => '',
+        'body-plain' => 'No subject line on this one.',
+        'attachment-count' => '0',
+        'message-headers' => '[]',
+        'timestamp' => $timestamp,
+        'token' => $token,
+        'signature' => hash_hmac('sha256', $timestamp.$token, $signingKey),
+    ]);
+
+    $response->assertStatus(200);
+    $this->assertDatabaseHas(Ticket::class, ['subject' => '(No Subject)']);
+});

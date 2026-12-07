@@ -600,3 +600,235 @@ it('accepts a signed reply from the requester and reopens the ticket as the requ
         ->and((string) $reply->author_id)->toBe((string) $user->id)
         ->and($ticket->fresh()->status)->toBe(TicketStatus::Reopened);
 });
+
+it('stores attachments on a new ticket opened by a registered user', function () {
+    Storage::fake('local');
+    $user = $this->createTestUser(['email' => 'customer@example.com']);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com',
+        fromName: 'Customer',
+        toEmail: 'support@example.com',
+        subject: 'Invoice attached',
+        bodyText: 'See the invoice.',
+        bodyHtml: null,
+        attachments: [['filename' => 'invoice.pdf', 'content' => 'pdf bytes', 'contentType' => 'application/pdf', 'size' => 9]],
+    ), 'mailgun');
+
+    $ticket = Ticket::find($inbound->ticket_id);
+    expect($inbound->status)->toBe('processed')
+        ->and((string) $ticket->requester_id)->toBe((string) $user->id)
+        ->and($ticket->attachments()->count())->toBe(1)
+        ->and($ticket->attachments()->first()->original_filename)->toBe('invoice.pdf');
+});
+
+it('ignores an out-of-office reply instead of reopening a resolved ticket', function (array $headers) {
+    $user = $this->createTestUser(['email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->resolved()->create([
+        'reference' => 'ESC-00042',
+        'requester_type' => $user->getMorphClass(),
+        'requester_id' => $user->id,
+    ]);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com',
+        fromName: 'Customer',
+        toEmail: 'support@example.com',
+        subject: 'Out of office: [ESC-00042] Your ticket was resolved',
+        bodyText: 'I am away until Monday.',
+        bodyHtml: null,
+        headers: $headers,
+    ), 'mailgun');
+
+    expect($inbound->status)->toBe('ignored')
+        ->and($inbound->ticket_id)->toBeNull()
+        ->and($inbound->reply_id)->toBeNull()
+        ->and(Reply::where('ticket_id', $ticket->id)->count())->toBe(0)
+        ->and(Ticket::count())->toBe(1)
+        ->and($ticket->fresh()->status)->toBe(TicketStatus::Resolved);
+})->with([
+    'Auto-Submitted auto-replied' => [['Auto-Submitted' => 'auto-replied']],
+    'Auto-Submitted lower-case name' => [['auto-submitted' => 'auto-generated']],
+    'Precedence bulk' => [['Precedence' => 'bulk']],
+    'Precedence auto_reply' => [['Precedence' => 'auto_reply']],
+    'X-Autoreply' => [['X-Autoreply' => 'yes']],
+    'X-Autorespond' => [['X-Autorespond' => 'Out of office']],
+]);
+
+it('does not open a ticket for an auto-generated message from a stranger', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'mailer-daemon@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Automatic reply',
+        bodyText: 'Thanks for your message.',
+        bodyHtml: null,
+        headers: ['Auto-Submitted' => 'auto-replied'],
+    ), 'postmark');
+
+    expect($inbound->status)->toBe('ignored')
+        ->and(Ticket::count())->toBe(0);
+});
+
+it('processes mail that is explicitly not auto-submitted', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Real question',
+        bodyText: 'Hello?',
+        bodyHtml: null,
+        headers: ['Auto-Submitted' => 'no', 'Precedence' => 'normal'],
+    ), 'postmark');
+
+    expect($inbound->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('opens a ticket for a person writing through a mailing list', function () {
+    // Google Groups and list forwarders add Precedence: list to every message.
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order question',
+        bodyText: 'Where is my order?',
+        bodyHtml: null,
+        headers: ['Precedence' => 'list', 'List-Id' => '<support.example.com>'],
+    ), 'mailgun');
+
+    expect($inbound->status)->toBe('processed')
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('skips a provider retry of a message that is still being processed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-1@mail.example.net>',
+    );
+    $pending = InboundEmail::create([
+        'message_id' => '<retry-1@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'pending',
+        'adapter' => 'mailgun',
+    ]);
+
+    $retry = app(InboundEmailService::class)->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($pending->id)
+        ->and(Ticket::count())->toBe(0)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('skips a provider retry of a message that was already processed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-2@mail.example.net>',
+    );
+    $service = app(InboundEmailService::class);
+
+    $first = $service->process($message, 'mailgun');
+    $retry = $service->process($message, 'mailgun');
+
+    expect($first->status)->toBe('processed')
+        ->and($retry->id)->toBe($first->id)
+        ->and(Ticket::count())->toBe(1)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('reprocesses a provider retry of a message that failed', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-3@mail.example.net>',
+    );
+    $failed = InboundEmail::create([
+        'message_id' => '<retry-3@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'failed',
+        'error_message' => 'Database went away',
+        'adapter' => 'mailgun',
+    ]);
+
+    $retry = app(InboundEmailService::class)->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($failed->id)
+        ->and($retry->status)->toBe('processed')
+        ->and($retry->error_message)->toBeNull()
+        ->and($retry->ticket_id)->not->toBeNull()
+        ->and(Ticket::count())->toBe(1);
+});
+
+it('does not open a second ticket when retrying a message whose ticket was already created', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Parcel damage',
+        bodyText: 'Photo attached',
+        bodyHtml: null,
+        messageId: '<retry-4@mail.example.net>',
+        attachments: [['filename' => 'parcel.jpg', 'content' => 'parcel bytes', 'contentType' => 'image/jpeg']],
+    );
+    $broken = Mockery::mock(Storage::fake('local'));
+    $broken->shouldReceive('put')->andReturn(false);
+    Storage::set('local', $broken);
+    $service = app(InboundEmailService::class);
+
+    $first = $service->process($message, 'mailgun');
+    expect($first->status)->toBe('failed')->and($first->ticket_id)->not->toBeNull();
+
+    Storage::fake('local');
+    $retry = $service->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($first->id)
+        ->and($retry->ticket_id)->toBe($first->ticket_id)
+        ->and(Ticket::count())->toBe(1)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('takes over a message left pending for more than ten minutes', function () {
+    $pending = InboundEmail::create([
+        'message_id' => '<retry-5@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'pending',
+        'adapter' => 'mailgun',
+    ]);
+
+    $this->travel(11)->minutes();
+
+    $retry = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-5@mail.example.net>',
+    ), 'mailgun');
+
+    expect($retry->id)->toBe($pending->id)
+        ->and($retry->status)->toBe('processed')
+        ->and($retry->ticket_id)->not->toBeNull()
+        ->and(Ticket::count())->toBe(1);
+});

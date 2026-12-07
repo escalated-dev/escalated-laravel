@@ -84,7 +84,7 @@ class PollImapCommand extends Command
 
                 $this->line("  [{$status}] From: {$message->fromEmail} | Subject: {$label} | Ticket: {$ticketId}");
 
-                if ($inboundEmail->isProcessed()) {
+                if ($inboundEmail->isProcessed() || $inboundEmail->isIgnored()) {
                     $processed++;
                 } else {
                     $failed++;
