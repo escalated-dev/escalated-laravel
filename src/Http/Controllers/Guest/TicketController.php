@@ -43,7 +43,7 @@ class TicketController extends Controller
             abort(404);
         }
 
-        $maxSize = config('escalated.tickets.max_attachment_size_kb', 10240);
+        $maxSize = EscalatedSettings::maxAttachmentSizeKb();
 
         $validated = $request->validate([
             'guest_name' => ['required', 'string', 'max:255'],
@@ -54,7 +54,7 @@ class TicketController extends Controller
             'description' => ['required', 'string', 'max:65535'],
             'priority' => ['nullable', 'in:low,medium,high,urgent,critical'],
             'department_id' => ['nullable', 'exists:'.Department::class.',id'],
-            'attachments' => ['nullable', 'array', 'max:10'],
+            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
             'attachments.*' => ['file', 'max:'.$maxSize],
         ]);
 
@@ -95,8 +95,8 @@ class TicketController extends Controller
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:65535'],
-            'attachments' => ['nullable', 'array', 'max:10'],
-            'attachments.*' => ['file', 'max:'.config('escalated.tickets.max_attachment_size_kb', 10240)],
+            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
+            'attachments.*' => ['file', 'max:'.EscalatedSettings::maxAttachmentSizeKb()],
         ]);
 
         $reply = new Reply;

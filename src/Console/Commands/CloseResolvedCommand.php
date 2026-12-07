@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Console\Commands;
 
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketService;
 use Illuminate\Console\Command;
@@ -15,7 +16,7 @@ class CloseResolvedCommand extends Command
 
     public function handle(TicketService $ticketService): int
     {
-        $days = config('escalated.tickets.auto_close_resolved_after_days', 7);
+        $days = EscalatedSettings::autoCloseResolvedAfterDays();
 
         $tickets = Ticket::where('status', TicketStatus::Resolved->value)
             ->where('resolved_at', '<=', now()->subDays($days))

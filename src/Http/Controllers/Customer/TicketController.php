@@ -6,6 +6,7 @@ use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Http\Requests\CreateTicketRequest;
 use Escalated\Laravel\Http\Requests\ReplyToTicketRequest;
 use Escalated\Laravel\Models\Department;
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\CustomerTicketPayload;
@@ -92,7 +93,7 @@ class TicketController extends Controller
     {
         $this->authorizeCustomer($ticket, $request);
 
-        if (! config('escalated.tickets.allow_customer_close')) {
+        if (! EscalatedSettings::allowCustomerClose()) {
             abort(403, __('escalated::messages.ticket.customers_cannot_close'));
         }
 
