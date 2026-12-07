@@ -27,8 +27,11 @@ Route::middleware([
         Route::get('/kb/{slug}', [KnowledgeBaseController::class, 'show'])->name('escalated.customer.kb.show');
         Route::post('/kb/{slug}/feedback', [KnowledgeBaseController::class, 'feedback'])->name('escalated.customer.kb.feedback');
 
+        // A reference is the ticket_reference_prefix setting (any letters
+        // and digits), a dash and the zero-padded id; see
+        // Ticket::generateReference().
         Route::middleware(ResolveTicketByReference::class)
-            ->where(['ticket' => '[A-Z]+-[0-9]+|[0-9]+'])
+            ->where(['ticket' => '[A-Za-z0-9]+-[0-9]+|[0-9]+'])
             ->group(function () {
                 Route::get('/{ticket}', [TicketController::class, 'show'])->name('escalated.customer.tickets.show');
                 Route::post('/{ticket}/reply', [TicketController::class, 'reply'])->name('escalated.customer.tickets.reply');
