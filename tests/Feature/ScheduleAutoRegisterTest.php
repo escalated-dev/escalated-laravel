@@ -71,3 +71,16 @@ it('schedules the commands for optional features once those features are on', fu
         'escalated:slack:process' => '* * * * *',
     ]);
 });
+
+it('never runs the sweeps that act on tickets twice at once', function () {
+    config()->set('escalated.scheduling.auto_register', true);
+    app()->forgetInstance(Schedule::class);
+
+    $events = collect(app(Schedule::class)->events())
+        ->keyBy(fn (Event $event) => preg_replace('/^.*?(escalated:[\w:-]+).*$/', '$1', (string) $event->command));
+
+    foreach (['escalated:run-automations', 'escalated:process-delayed-actions'] as $command) {
+        expect($events[$command]->withoutOverlapping)->toBeTrue("{$command} may overlap itself")
+            ->and($events[$command]->onOneServer)->toBeTrue("{$command} may run on every server");
+    }
+});

@@ -25,7 +25,8 @@ final class RecurringCommands
     /**
      * Every recurring command for the features that are on, in schedule
      * order. `frequency` is the Laravel scheduler method; `interval` is the
-     * same thing for people.
+     * same thing for people. `without_overlapping` commands are scheduled
+     * with withoutOverlapping() and onOneServer().
      *
      * @return list<array{command: string, frequency: string, interval: string, without_overlapping: bool, tenant_scoped: bool}>
      */
@@ -34,8 +35,10 @@ final class RecurringCommands
         $commands = [
             ['escalated:check-sla', 'everyMinute'],
             ['escalated:evaluate-escalations', 'everyFiveMinutes'],
-            ['escalated:run-automations', 'everyFiveMinutes'],
-            ['escalated:process-delayed-actions', 'everyMinute'],
+            // Both act on tickets; a run that overlaps the last one, or runs
+            // on a second server, would act twice.
+            ['escalated:run-automations', 'everyFiveMinutes', true],
+            ['escalated:process-delayed-actions', 'everyMinute', true],
             ['escalated:wake-snoozed-tickets', 'everyMinute'],
             ['escalated:close-resolved', 'daily'],
             ['escalated:purge-activities', 'weekly'],

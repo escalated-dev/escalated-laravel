@@ -13,6 +13,8 @@ use Escalated\Laravel\Models\RuleExecution;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\AutomationRunner;
 use Escalated\Laravel\Services\EscalationService;
+use Escalated\Laravel\Services\RuleFireLog;
+use Escalated\Laravel\Services\SystemTicketActions;
 use Illuminate\Support\Facades\Event;
 
 /**
@@ -191,4 +193,56 @@ it('forgets the fire log of a deleted rule', function () {
     $rule->delete();
 
     expect(RuleExecution::where('rule_id', $rule->id)->count())->toBe(0);
+});
+
+it('acts once when a second sweep starts while the first is still acting', function () {
+    sweepAutomation(
+        [['type' => 'add_note', 'value' => 'Still waiting']],
+        [['field' => 'status', 'value' => 'open']],
+    );
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open]);
+
+    // A slow action lets the scheduler start the next sweep (or another
+    // server start its own) before this one finishes.
+    $overlapped = false;
+    Reply::creating(function () use (&$overlapped) {
+        if (! $overlapped) {
+            $overlapped = true;
+            app(AutomationRunner::class)->run();
+        }
+    });
+
+    app(AutomationRunner::class)->run();
+
+    expect(Reply::where('ticket_id', $ticket->id)->where('body', 'Still waiting')->count())->toBe(1);
+});
+
+it('retries a ticket on the next sweep when acting on it failed', function () {
+    $automation = sweepAutomation(
+        [['type' => 'add_note', 'value' => 'Still waiting']],
+        [['field' => 'status', 'value' => 'open']],
+    );
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open]);
+
+    $runner = new class(app(SystemTicketActions::class), app(RuleFireLog::class)) extends AutomationRunner
+    {
+        public bool $fail = true;
+
+        protected function executeActions(Automation $automation, Ticket $ticket): void
+        {
+            if ($this->fail) {
+                throw new RuntimeException('Mail server down');
+            }
+
+            parent::executeActions($automation, $ticket);
+        }
+    };
+
+    expect($runner->run())->toBe(0)
+        ->and(RuleExecution::where('rule_id', $automation->id)->count())->toBe(0);
+
+    $runner->fail = false;
+
+    expect($runner->run())->toBe(1)
+        ->and(Reply::where('ticket_id', $ticket->id)->where('body', 'Still waiting')->count())->toBe(1);
 });

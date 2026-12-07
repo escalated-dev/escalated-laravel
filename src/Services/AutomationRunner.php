@@ -52,11 +52,23 @@ class AutomationRunner
             }
 
             foreach ($tickets as $ticket) {
+                $claimed = false;
+
                 try {
+                    // Claim before acting, so an overlapping sweep skips the ticket.
+                    $claimed = $this->fireLog->claim(RuleExecution::AUTOMATION, $automation->getKey(), $ticket, $automation->repeat_after_hours);
+
+                    if (! $claimed) {
+                        continue;
+                    }
+
                     $this->executeActions($automation, $ticket);
-                    $this->fireLog->record(RuleExecution::AUTOMATION, $automation->getKey(), $ticket);
                     $affected++;
                 } catch (\Throwable $e) {
+                    if ($claimed) {
+                        $this->fireLog->release(RuleExecution::AUTOMATION, $automation->getKey(), $ticket);
+                    }
+
                     Log::error('Escalated automation failed for a ticket', [
                         'automation_id' => $automation->getKey(),
                         'ticket_id' => $ticket->getKey(),
