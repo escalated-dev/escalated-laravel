@@ -37,7 +37,7 @@ class InboundEmailService
     {
         // 1. Log the inbound email. A provider retry of a Message-ID we
         // already hold gets the earlier record back instead of a second
-        // ticket, unless that earlier attempt failed.
+        // ticket, unless that attempt failed or stalled before creating one.
         [$inboundEmail, $claimed] = $this->logInboundEmail($message, $adapter);
 
         if (! $claimed) {
@@ -73,7 +73,7 @@ class InboundEmailService
 
             if ($existingTicket && $author !== false) {
                 // 3. Reply to existing ticket as its requester
-                $reply = $this->addReplyToTicket($existingTicket, $message, $author);
+                $reply = $this->addReplyToTicket($existingTicket, $message, $author, $inboundEmail);
                 $inboundEmail->markProcessed($existingTicket->id, $reply->id);
             } else {
                 if ($existingTicket) {
@@ -84,7 +84,7 @@ class InboundEmailService
                 }
 
                 // 4. Create new ticket
-                $ticket = $this->createNewTicket($message, $this->findUserByEmail($message->fromEmail));
+                $ticket = $this->createNewTicket($message, $this->findUserByEmail($message->fromEmail), $inboundEmail);
                 $inboundEmail->markProcessed($ticket->id);
             }
 
@@ -289,7 +289,7 @@ class InboundEmailService
     /**
      * Add a reply to an existing ticket from an inbound email.
      */
-    protected function addReplyToTicket(Ticket $ticket, InboundMessage $message, ?Ticketable $user): Reply
+    protected function addReplyToTicket(Ticket $ticket, InboundMessage $message, ?Ticketable $user, ?InboundEmail $inboundEmail = null): Reply
     {
         $body = $this->getSanitizedBody($message);
 
@@ -309,6 +309,8 @@ class InboundEmailService
 
             // ReplyCreated event is automatically dispatched by Reply::booted()
         }
+
+        $inboundEmail?->update(['ticket_id' => $ticket->id, 'reply_id' => $reply->id]);
 
         // Handle attachments
         $this->storeInboundAttachments($reply, $message->attachments);
@@ -331,8 +333,12 @@ class InboundEmailService
 
     /**
      * Create a new ticket from an inbound email.
+     *
+     * The ticket is recorded on the inbound email as soon as it exists,
+     * so a retry after a later failure (an attachment that cannot be
+     * stored, say) does not open a second ticket.
      */
-    protected function createNewTicket(InboundMessage $message, ?Ticketable $user): Ticket
+    protected function createNewTicket(InboundMessage $message, ?Ticketable $user, ?InboundEmail $inboundEmail = null): Ticket
     {
         $body = $this->getSanitizedBody($message);
 
@@ -345,6 +351,7 @@ class InboundEmailService
                 'channel' => 'email',
             ]);
 
+            $inboundEmail?->update(['ticket_id' => $ticket->id]);
             $this->storeInboundAttachments($ticket, $message->attachments);
 
             return $ticket;
@@ -382,6 +389,7 @@ class InboundEmailService
         }
 
         $ticket = Ticket::create($attrs);
+        $inboundEmail?->update(['ticket_id' => $ticket->id]);
 
         // Handle attachments
         $this->storeInboundAttachments($ticket, $message->attachments);
@@ -397,8 +405,8 @@ class InboundEmailService
      * Returns the record and whether this call claimed it for processing.
      * Message-IDs are unique, so a redelivery (a provider retry, or one
      * that arrives while the first copy is still being processed) finds
-     * the existing record and is not processed again. Only a record whose
-     * earlier attempt failed is claimed back and processed once more.
+     * the existing record and is not processed again, except when
+     * {@see reclaim()} takes it back.
      *
      * @return array{0: InboundEmail, 1: bool}
      */
@@ -420,7 +428,7 @@ class InboundEmailService
         if ($message->messageId !== null && $message->messageId !== '') {
             $existing = InboundEmail::where('message_id', $message->messageId)->first();
             if ($existing) {
-                return [$existing, $this->retryFailed($existing, $attributes)];
+                return [$existing, $this->reclaim($existing, $attributes)];
             }
         }
 
@@ -438,13 +446,22 @@ class InboundEmailService
     }
 
     /**
-     * Claim a failed record back for another attempt. The status check is
-     * part of the update, so concurrent retries cannot both claim it.
+     * Claim a record back for another attempt: one that failed, or one
+     * left pending for longer than STALE_PENDING_MINUTES (its worker most
+     * likely died). A record that already has a ticket is never claimed,
+     * so a retry cannot open a second ticket or post a second reply. The
+     * conditions are part of the update, so concurrent retries cannot
+     * both claim it.
      */
-    protected function retryFailed(InboundEmail $existing, array $attributes): bool
+    protected function reclaim(InboundEmail $existing, array $attributes): bool
     {
+        $staleBefore = now()->subMinutes(self::STALE_PENDING_MINUTES);
+
         $claimed = InboundEmail::whereKey($existing->getKey())
-            ->where('status', 'failed')
+            ->whereNull('ticket_id')
+            ->where(fn ($query) => $query->where('status', 'failed')->orWhere(
+                fn ($query) => $query->where('status', 'pending')->where('updated_at', '<', $staleBefore),
+            ))
             ->update([...$attributes, 'error_message' => null, 'processed_at' => null]) === 1;
 
         if ($claimed) {
@@ -453,6 +470,11 @@ class InboundEmailService
 
         return $claimed;
     }
+
+    /**
+     * How long a record may stay pending before a redelivery may take it over.
+     */
+    protected const STALE_PENDING_MINUTES = 10;
 
     /**
      * Dangerous file extensions that should never be accepted from inbound emails.

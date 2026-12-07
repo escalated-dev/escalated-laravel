@@ -776,3 +776,59 @@ it('reprocesses a provider retry of a message that failed', function () {
         ->and($retry->ticket_id)->not->toBeNull()
         ->and(Ticket::count())->toBe(1);
 });
+
+it('does not open a second ticket when retrying a message whose ticket was already created', function () {
+    $message = new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Parcel damage',
+        bodyText: 'Photo attached',
+        bodyHtml: null,
+        messageId: '<retry-4@mail.example.net>',
+        attachments: [['filename' => 'parcel.jpg', 'content' => 'parcel bytes', 'contentType' => 'image/jpeg']],
+    );
+    $broken = Mockery::mock(Storage::fake('local'));
+    $broken->shouldReceive('put')->andReturn(false);
+    Storage::set('local', $broken);
+    $service = app(InboundEmailService::class);
+
+    $first = $service->process($message, 'mailgun');
+    expect($first->status)->toBe('failed')->and($first->ticket_id)->not->toBeNull();
+
+    Storage::fake('local');
+    $retry = $service->process($message, 'mailgun');
+
+    expect($retry->id)->toBe($first->id)
+        ->and($retry->ticket_id)->toBe($first->ticket_id)
+        ->and(Ticket::count())->toBe(1)
+        ->and(InboundEmail::count())->toBe(1);
+});
+
+it('takes over a message left pending for more than ten minutes', function () {
+    $pending = InboundEmail::create([
+        'message_id' => '<retry-5@mail.example.net>',
+        'from_email' => 'customer@example.net',
+        'to_email' => 'support@example.com',
+        'subject' => 'Order missing',
+        'status' => 'pending',
+        'adapter' => 'mailgun',
+    ]);
+
+    $this->travel(11)->minutes();
+
+    $retry = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.net',
+        fromName: null,
+        toEmail: 'support@example.com',
+        subject: 'Order missing',
+        bodyText: 'Where is it?',
+        bodyHtml: null,
+        messageId: '<retry-5@mail.example.net>',
+    ), 'mailgun');
+
+    expect($retry->id)->toBe($pending->id)
+        ->and($retry->status)->toBe('processed')
+        ->and($retry->ticket_id)->not->toBeNull()
+        ->and(Ticket::count())->toBe(1);
+});
