@@ -300,12 +300,16 @@ class InboundEmailService
 
         if ($user) {
             // Authenticated user — use TicketService so events and activity logging fire
-            return $this->ticketService->create($user, [
+            $ticket = $this->ticketService->create($user, [
                 'subject' => $this->sanitizeSubject($message->subject),
                 'description' => $body,
                 'priority' => config('escalated.default_priority', 'medium'),
                 'channel' => 'email',
             ]);
+
+            $this->storeInboundAttachments($ticket, $message->attachments);
+
+            return $ticket;
         }
 
         // Guest ticket — follow the same guest-policy branching as

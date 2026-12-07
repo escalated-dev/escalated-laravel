@@ -600,3 +600,24 @@ it('accepts a signed reply from the requester and reopens the ticket as the requ
         ->and((string) $reply->author_id)->toBe((string) $user->id)
         ->and($ticket->fresh()->status)->toBe(TicketStatus::Reopened);
 });
+
+it('stores attachments on a new ticket opened by a registered user', function () {
+    Storage::fake('local');
+    $user = $this->createTestUser(['email' => 'customer@example.com']);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com',
+        fromName: 'Customer',
+        toEmail: 'support@example.com',
+        subject: 'Invoice attached',
+        bodyText: 'See the invoice.',
+        bodyHtml: null,
+        attachments: [['filename' => 'invoice.pdf', 'content' => 'pdf bytes', 'contentType' => 'application/pdf', 'size' => 9]],
+    ), 'mailgun');
+
+    $ticket = Ticket::find($inbound->ticket_id);
+    expect($inbound->status)->toBe('processed')
+        ->and((string) $ticket->requester_id)->toBe((string) $user->id)
+        ->and($ticket->attachments()->count())->toBe(1)
+        ->and($ticket->attachments()->first()->original_filename)->toBe('invoice.pdf');
+});
