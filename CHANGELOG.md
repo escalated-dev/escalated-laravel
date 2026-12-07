@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **Inbound email attachments:** a new ticket opened by email from a registered user now keeps the email's attachments. Only guest tickets and replies stored them before.
+- **Auto-replies:** inbound mail marked as automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, junk, list or auto_reply, `X-Autoreply`, `X-Autorespond`) is logged with status `ignored` and no longer opens a ticket, adds a reply or reopens a resolved or closed ticket. Ticket notifications now send `Auto-Submitted: auto-generated` so out-of-office responders do not answer them. `escalated:poll-imap` counts ignored mail as handled.
+- **Mailgun:** the sender comes from the `from` field (the From header), not `sender` (the envelope address, which lists and forwarders rewrite). An empty subject no longer fails the webhook with a 500.
+- **Inbound redeliveries:** a provider retry of a Message-ID already logged now returns the existing record instead of failing with a 500. A retry of a message whose first attempt failed is processed again.
+
 ## [1.9.21] - 2026-11-27
 
 The staff REST API now follows contract v1, and a browser extension can sign agents in. The API stays off by default (`escalated.api.enabled`); nothing here changes an install that leaves it off.
