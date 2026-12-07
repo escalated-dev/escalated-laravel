@@ -545,6 +545,26 @@ class Ticket extends Model
         return $this->requester_type === null && ($this->guest_email !== null || $this->guest_token !== null);
     }
 
+    /**
+     * The guest address that customer mail goes to, or null when the
+     * requester's own account is notified instead. A requester whose email
+     * is not the guest email is the shared guest account
+     * (guest_policy_mode = guest_user), which is never mailed for the guest.
+     */
+    public function guestNotificationEmail(): ?string
+    {
+        if (! is_string($this->guest_email) || trim($this->guest_email) === '') {
+            return null;
+        }
+
+        $requester = $this->requester;
+        if ($requester !== null && strcasecmp(trim((string) ($requester->email ?? '')), trim($this->guest_email)) === 0) {
+            return null;
+        }
+
+        return $this->guest_email;
+    }
+
     public function getRequesterNameAttribute(): string
     {
         if ($this->isGuest()) {

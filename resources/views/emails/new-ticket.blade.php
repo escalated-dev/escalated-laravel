@@ -13,9 +13,11 @@
 
 {{ $ticket->description }}
 
+@if($url)
 @component('mail::button', ['url' => $url, 'color' => $accentColor ?? null])
 {{ __('escalated::emails.new_ticket.button') }}
 @endcomponent
+@endif
 
 {{ __('escalated::emails.new_ticket.thanks') }},<br>
 {{ config('app.name') }}

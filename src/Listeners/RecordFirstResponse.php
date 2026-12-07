@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Listeners;
 
 use Escalated\Laravel\Events\ReplyCreated;
+use Escalated\Laravel\Services\TicketReads;
 use Escalated\Laravel\Support\ImportContext;
 
 class RecordFirstResponse
@@ -16,10 +17,14 @@ class RecordFirstResponse
         $reply = $event->reply;
         $ticket = $reply->ticket;
 
-        // Only record first response by an agent (not the requester)
+        // Only a public reply written by an agent is a first response. A
+        // reply with no author is the customer's own (a guest) or an
+        // automatic one (workflow, automation), and neither counts.
         if ($ticket->first_response_at === null
             && ! $reply->is_internal_note
-            && ! $ticket->isRequesterIdentity($reply->author_type, $reply->author_id)
+            && $reply->author_type !== null
+            && $reply->author_id !== null
+            && ! TicketReads::isCustomerSide($reply)
         ) {
             $ticket->update(['first_response_at' => now()]);
         }
