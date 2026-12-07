@@ -44,7 +44,7 @@ return new class extends Migration
                 continue;
             }
 
-            DB::table($table)
+            DB::connection($this->getConnection())->table($table)
                 ->where('key', $key)
                 ->where('value', $seeded)
                 ->update(['value' => $value, 'updated_at' => now()]);
