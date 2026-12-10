@@ -78,8 +78,9 @@ ESCALATED_INBOUND_ADAPTER=ses
 ESCALATED_SES_TOPIC_ARN=arn:aws:sns:us-east-1:123456789:your-topic
 ```
 
-No region is needed: the topic ARN already names it, and signatures are
-checked against Amazon's signing certificate.
+No region is needed for SNS: the topic ARN already names it, and signatures
+are checked against Amazon's signing certificate. The region is used only to
+read mail stored in S3 (below).
 
 1. Configure SES to receive emails and publish to an SNS topic
 2. Create an HTTPS subscription on the SNS topic pointing to:
@@ -87,6 +88,32 @@ checked against Amazon's signing certificate.
    POST https://yourapp.com/support/inbound/ses
    ```
 3. Escalated auto-confirms the SNS subscription and verifies message signatures using Amazon's certificate
+
+An SNS receipt-rule action carries the raw message inside the notification,
+which SNS limits to about 150 KB, so larger mail (most mail with attachments)
+does not arrive. For that, use an **S3 action with an SNS topic** instead:
+SES stores the message in a bucket and the notification names the object.
+Escalated then reads it from that bucket:
+
+```env
+ESCALATED_SES_S3_BUCKET=acme-inbound-mail
+ESCALATED_SES_S3_REGION=us-east-1          # the bucket's region; defaults to ESCALATED_SES_REGION
+ESCALATED_SES_S3_KEY=AKIA...               # defaults to AWS_ACCESS_KEY_ID
+ESCALATED_SES_S3_SECRET=...                # defaults to AWS_SECRET_ACCESS_KEY
+# ESCALATED_SES_S3_SESSION_TOKEN=...       # defaults to AWS_SESSION_TOKEN
+```
+
+The credentials need `s3:GetObject` on the bucket (and nothing else). The
+object is read with a Signature Version 4 signed GET through Laravel's HTTP
+client; the AWS SDK is not needed, and credentials from an instance profile
+are not looked up, so set keys (or the standard `AWS_*` variables) explicitly.
+Only the configured bucket is ever read. If S3 refuses or cannot be reached,
+the webhook answers 500 and SNS delivers the notification again later. With
+no bucket configured, a notification from an S3 action is handled as before
+(without its body) and a warning is logged. Delete or expire the stored
+objects with an S3 lifecycle rule; Escalated does not remove them.
+
+An SNS action with **Base64** encoding is also read correctly now.
 
 #### IMAP (Fallback)
 
@@ -175,6 +202,9 @@ class MyAdapter implements InboundAdapter
 | `ESCALATED_POSTMARK_INBOUND_TOKEN` | — | Postmark inbound token |
 | `ESCALATED_SES_REGION` | `us-east-1` | AWS SES region |
 | `ESCALATED_SES_TOPIC_ARN` | — | AWS SNS topic ARN |
+| `ESCALATED_SES_S3_BUCKET` | — | Bucket an SES S3 action stores mail in (off when unset) |
+| `ESCALATED_SES_S3_REGION` | `ESCALATED_SES_REGION` | Region of that bucket |
+| `ESCALATED_SES_S3_KEY` / `_SECRET` / `_SESSION_TOKEN` | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` | Credentials with `s3:GetObject` on the bucket |
 | `ESCALATED_IMAP_HOST` | — | IMAP server hostname |
 | `ESCALATED_IMAP_PORT` | `993` | IMAP server port |
 | `ESCALATED_IMAP_ENCRYPTION` | `ssl` | IMAP encryption |

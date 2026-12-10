@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\S3ObjectFetcher;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -18,7 +19,11 @@ class SesAdapter implements InboundAdapter
      * - Message: JSON string with SES mail/receipt data
      *   - mail.source, mail.destination, mail.headers, mail.commonHeaders
      *   - receipt: processing results
-     *   - content: raw MIME message (if configured for raw delivery)
+     *   - content: raw MIME message, from an SNS receipt-rule action
+     *     (base64 when the action's encoding is Base64)
+     *   - no content, and receipt.action.type "S3", from an S3 action
+     *     with an SNS topic: the message is in the bucket, fetched when
+     *     escalated.inbound_email.ses.s3_bucket names that bucket
      *
      * For SNS subscription confirmation, Type will be "SubscriptionConfirmation"
      * and we must visit the SubscribeURL to confirm.
@@ -60,7 +65,7 @@ class SesAdapter implements InboundAdapter
         $bodyHtml = null;
         $attachments = [];
 
-        $content = $message['content'] ?? null;
+        $content = $this->rawMessage($message);
         if ($content) {
             $parsed = $this->parseRawMime($content);
             $bodyText = $parsed['bodyText'];
@@ -81,6 +86,75 @@ class SesAdapter implements InboundAdapter
             headers: $headers,
             attachments: $attachments,
         );
+    }
+
+    /**
+     * The raw MIME message: inline from an SNS action, or read from S3 for
+     * an S3 action. SNS carries at most about 150 KB inline, so larger
+     * mail (attachments) needs the S3 action.
+     */
+    protected function rawMessage(array $message): ?string
+    {
+        $action = is_array($message['receipt']['action'] ?? null) ? $message['receipt']['action'] : [];
+        $content = $message['content'] ?? null;
+
+        if (is_string($content) && $content !== '') {
+            if (strtoupper((string) ($action['encoding'] ?? '')) === 'BASE64') {
+                $decoded = base64_decode($content, true);
+
+                return $decoded !== false ? $decoded : $content;
+            }
+
+            return $content;
+        }
+
+        if (strtoupper((string) ($action['type'] ?? '')) !== 'S3') {
+            return null;
+        }
+
+        return $this->fetchFromS3($action);
+    }
+
+    /**
+     * Read a message an S3 action stored. Only from the bucket named in
+     * escalated.inbound_email.ses.s3_bucket; with none set the message is
+     * handled as before (no body), and a warning is logged. A failed read
+     * throws, so the webhook answers 500 and SNS delivers the
+     * notification again later.
+     */
+    protected function fetchFromS3(array $action): ?string
+    {
+        $bucket = (string) config('escalated.inbound_email.ses.s3_bucket', '');
+        $notifiedBucket = (string) ($action['bucketName'] ?? '');
+        $key = (string) ($action['objectKey'] ?? '');
+
+        if ($bucket === '') {
+            Log::warning('Escalated: SES stored this message in S3, but escalated.inbound_email.ses.s3_bucket is not set; it is processed without its body.', [
+                'bucket' => $notifiedBucket,
+            ]);
+
+            return null;
+        }
+
+        if ($notifiedBucket !== $bucket || $key === '') {
+            Log::warning('Escalated: SES notification names a bucket other than escalated.inbound_email.ses.s3_bucket; not fetched.', [
+                'bucket' => $notifiedBucket,
+            ]);
+
+            return null;
+        }
+
+        $fetcher = $this->s3Fetcher();
+        if ($fetcher === null) {
+            throw new \RuntimeException('escalated.inbound_email.ses.s3_bucket is set but no S3 credentials are configured (ESCALATED_SES_S3_KEY / ESCALATED_SES_S3_SECRET, or AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY).');
+        }
+
+        return $fetcher->get($bucket, $key);
+    }
+
+    protected function s3Fetcher(): ?S3ObjectFetcher
+    {
+        return S3ObjectFetcher::fromConfig();
     }
 
     /**
