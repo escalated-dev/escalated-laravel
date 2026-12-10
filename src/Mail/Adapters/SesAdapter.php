@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -80,7 +81,29 @@ class SesAdapter implements InboundAdapter
             references: $headers['References'] ?? null,
             headers: $headers,
             attachments: $attachments,
+            authentication: $this->authentication($message),
         );
+    }
+
+    /**
+     * Sender authentication from the SES receipt verdicts
+     * (receipt.spfVerdict / dkimVerdict / dmarcVerdict). The SNS
+     * notification is signed by AWS, so these are trusted; any
+     * Authentication-Results header inside the message is not read.
+     */
+    protected function authentication(array $message): ?array
+    {
+        $receipt = is_array($message['receipt'] ?? null) ? $message['receipt'] : [];
+        $mail = is_array($message['mail'] ?? null) ? $message['mail'] : [];
+
+        $dkimSignatures = [];
+        foreach ((array) ($mail['headers'] ?? []) as $header) {
+            if (is_array($header) && strcasecmp((string) ($header['name'] ?? ''), 'DKIM-Signature') === 0) {
+                $dkimSignatures[] = (string) ($header['value'] ?? '');
+            }
+        }
+
+        return SenderAuthentication::fromSesReceipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkimSignatures);
     }
 
     /**
