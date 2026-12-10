@@ -760,6 +760,16 @@ return [
         'ses' => [
             'region' => env('ESCALATED_SES_REGION', 'us-east-1'),
             'topic_arn' => env('ESCALATED_SES_TOPIC_ARN'),
+            // Optional: for an SES receipt rule that stores mail in S3 and
+            // notifies this SNS topic (needed for mail over about 150 KB).
+            // Off unless a bucket is set; only this bucket is read.
+            's3_bucket' => env('ESCALATED_SES_S3_BUCKET'),
+            // The bucket's region; defaults to `region` above.
+            's3_region' => env('ESCALATED_SES_S3_REGION'),
+            // Credentials with s3:GetObject on the bucket.
+            's3_key' => env('ESCALATED_SES_S3_KEY', env('AWS_ACCESS_KEY_ID')),
+            's3_secret' => env('ESCALATED_SES_S3_SECRET', env('AWS_SECRET_ACCESS_KEY')),
+            's3_session_token' => env('ESCALATED_SES_S3_SESSION_TOKEN', env('AWS_SESSION_TOKEN')),
         ],
 
         'imap' => [
