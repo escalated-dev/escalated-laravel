@@ -4,7 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **SES mail stored in S3.** With `escalated.inbound_email.ses.s3_bucket` (`ESCALATED_SES_S3_BUCKET`) set, a notification from an SES receipt rule's S3 action is read from that bucket, so mail over SNS's roughly 150 KB inline limit, and its attachments, arrive. The object is fetched with a SigV4-signed GET through the framework HTTP client (no AWS SDK needed), only from the configured bucket, using `s3_key` / `s3_secret` / `s3_session_token` (defaulting to the standard `AWS_*` variables) and `s3_region` (defaulting to `ses.region`). A failed read answers 500 so SNS retries. Off unless a bucket is set.
+
 ### Fixed
+- **SES Base64 content:** inline content from an SNS action with Base64 encoding is decoded before parsing.
 - **Inbound email attachments:** a new ticket opened by email from a registered user now keeps the email's attachments. Only guest tickets and replies stored them before.
 - **Auto-replies:** inbound mail marked as automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, junk or auto_reply, `X-Autoreply`, `X-Autorespond`) is logged with status `ignored` and no longer opens a ticket, adds a reply or reopens a resolved or closed ticket. `Precedence: list` alone does not count, so mail through Google Groups and list forwarders still opens tickets. System notifications (new ticket, status, assignment, SLA, escalation, and replies written by a workflow or the system) now send `Auto-Submitted: auto-generated` so out-of-office responders do not answer them; replies written by agents, customers or guests do not. `escalated:poll-imap` counts ignored mail as handled.
 - **Mailgun:** the sender comes from the `from` field (the From header), not `sender` (the envelope address, which lists and forwarders rewrite). An empty subject no longer fails the webhook with a 500.
