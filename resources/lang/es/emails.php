@@ -92,6 +92,7 @@ return [
         'reasons' => [
             'sender_mismatch' => 'se envió desde una dirección que no coincide con su cuenta.',
             'not_authenticated' => 'su servidor de correo no demostró que el mensaje procede de su dominio (DMARC, o SPF y DKIM, no fueron válidos).',
+            'authentication_not_configured' => 'la verificación del remitente para respuestas por correo aún no está configurada. Un administrador debe completarla en Ajustes > Respuestas por correo.',
             'domain_not_allowed' => 'no se aceptan respuestas por correo desde su dominio.',
             'no_access' => 'ya no tiene acceso a este ticket.',
             'ticket_not_found' => 'el ticket ya no existe.',

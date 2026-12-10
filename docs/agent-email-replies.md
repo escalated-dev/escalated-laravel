@@ -25,7 +25,7 @@ the env value has no effect until the setting is changed back on the page.
 | `agent_replies_require_authentication` | `agent_replies.require_authentication` | `true` |
 | `agent_replies_allowed_domains` | `agent_replies.allowed_domains` | `[]` (any domain) |
 | `agent_replies_notify_on_rejection` | `agent_replies.notify_on_rejection` | `true` |
-| (config only) | `agent_replies.trusted_authserv_ids` | `[]` |
+| `agent_replies_trusted_authserv_ids` | `agent_replies.trusted_authserv_ids` (`ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS`, comma-separated) | `[]` (no header trusted) |
 | `reopen_on_requester_reply` | `reopen_on_reply.requester` | `always` |
 | `reopen_on_agent_reply` | `reopen_on_reply.agent` | `never` |
 | `strip_quoted_requester_replies` | `strip_quoted_requester_replies` | `false` |
@@ -73,7 +73,7 @@ address shape is handled here and never opens a ticket. In order:
 | `From` equals the user's stored email (case-insensitive) | `sender_mismatch` | yes |
 | The user passes the agent or admin gate and may reply to the ticket (department visibility and account scoping apply) | `no_access` | yes |
 | The `From` domain is in `allowed_domains`, when the list is set | `domain_not_allowed` | yes |
-| Sender authentication passes, when `require_authentication` is on | `not_authenticated` | yes |
+| Sender authentication passes, when `require_authentication` is on | `not_authenticated`, or `authentication_not_configured` for header results with no trusted authserv-id set | yes |
 | Text is left after the quoted history is cut | `empty_body` | yes |
 
 Identity comes from the signed address. `From` and sender authentication only
@@ -109,22 +109,51 @@ The rule: DMARC passes for the `From` domain, or SPF and DKIM both pass for
 domains aligned with it. "Aligned" is taken as the `From` domain itself or a
 subdomain of it (DMARC's relaxed mode without the public suffix list).
 
+Which results count:
+
+- **SES receipt verdicts** always count. They come in the SNS notification,
+  which AWS signs.
+- **An `Authentication-Results` header** (Postmark, Mailgun, IMAP) counts only
+  when its authserv-id, the name at the start of the header, is listed in
+  `trusted_authserv_ids`. Only the first such header on the message is read.
+  With the list empty no header counts: while `require_authentication` is on,
+  those replies are rejected as `authentication_not_configured` and the agent
+  is told an administrator has to finish the setup.
+
+This fails closed on purpose. A provider that does not add an
+`Authentication-Results` header of its own passes on the headers that came
+with the message, so the first one can be one the sender wrote, saying
+`dmarc=pass`.
+
 Where each adapter gets the results:
 
 | Adapter | Source |
 |---|---|
-| SES | The receipt verdicts in the SNS notification (`receipt.spfVerdict`, `dkimVerdict`, `dmarcVerdict`). AWS signs the notification. The SPF domain is the envelope sender (`mail.source`); a DKIM domain is known only when the message has exactly one `DKIM-Signature`, so in practice SES replies pass on DMARC. |
+| SES | The receipt verdicts in the SNS notification (`receipt.spfVerdict`, `dkimVerdict`, `dmarcVerdict`). The SPF domain is the envelope sender (`mail.source`); a DKIM domain is known only when the message has exactly one `DKIM-Signature`, so in practice SES replies pass on DMARC. |
 | Postmark | The first `Authentication-Results` in the payload's `Headers` list. |
 | Mailgun | The first `Authentication-Results` in `message-headers`. |
 | IMAP | The topmost `Authentication-Results` header of the stored message. |
 
-The first header is the one the receiving server added; anything below it
-arrived with the message. If your provider does not add its own
-`Authentication-Results`, the first one may have been written by the sender.
-Set `agent_replies.trusted_authserv_ids` to the name your receiving server
-writes at the start of the header (for example `mx.example.com`) and any
-other header is ignored. Check a real message from your provider before
-turning `require_authentication` off or leaving the list empty.
+### Setting up sender checks
+
+- **SES:** works as it is, using the verdicts in the receipt. If a
+  notification arrives with no SPF, DKIM or DMARC verdict at all, the reply
+  is rejected as `authentication_not_configured`.
+- **IMAP:** open a message in the mailbox Escalated polls and look at its
+  topmost `Authentication-Results` header. The first word, before the `;`,
+  is your mail server's authserv-id (for example `mx.google.com` for Google
+  Workspace, or your own host name). Enter it under Trusted mail servers on
+  the Settings page, or in `ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS`.
+- **Postmark and Mailgun:** they may not add an `Authentication-Results`
+  header that can be trusted. Postmark's documented inbound payload has
+  `Received-SPF` and SpamAssassin headers but no `Authentication-Results`;
+  Mailgun documents `X-Mailgun-Spf` and `X-Mailgun-Dkim-Check-Result` only
+  when spam marking is on, and Escalated does not read those. Either put a
+  receiving mail server of your own in front that writes
+  `Authentication-Results` and list its authserv-id, or keep
+  `require_authentication` on and take agent replies through SES or IMAP.
+  Turning `require_authentication` off leaves the signed address and the
+  `From` check as the only protection.
 
 ## Quoted history
 
@@ -152,7 +181,7 @@ Laravel is the reference for this feature. The pieces, with names other
 backends should keep:
 
 - `MessageIdUtil::buildAgentReplyTo` / `verifyAgentReplyTo` / `isAgentReplyTo` — the address format and MAC above. Compare MACs in constant time and lower-case the MAC before comparing.
-- `SenderAuthentication` — RFC 8601 parsing (comments removed, first header only), the SES mapping and the `passes()` rule.
+- `SenderAuthentication` — RFC 8601 parsing (comments removed, first header only), the SES mapping, and `evaluate()`: SES verdicts always count; a header result counts only when its authserv-id is on the trusted list, and with the list empty it is `not_configured` (rejected as `authentication_not_configured`), never a pass. Do not fall back to trusting the first header when the list is empty.
 - `QuotedReply` — the cut rules above. Tests use the fixtures in `tests/Fixtures/email-replies`.
 - `InboundEmailSettings` — setting key, config key and default for every option.
 - `InboundEmailService::processAgentReply` — the checks in the order of the table above, the rejection codes, and the notice rate limit (3 per person per hour).

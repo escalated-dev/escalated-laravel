@@ -92,6 +92,7 @@ return [
         'reasons' => [
             'sender_mismatch' => 'sie wurde von einer Adresse gesendet, die nicht zu Ihrem Konto passt.',
             'not_authenticated' => 'Ihr Mailserver hat nicht nachgewiesen, dass die Nachricht von Ihrer Domain stammt (DMARC bzw. SPF und DKIM nicht bestanden).',
+            'authentication_not_configured' => 'die Absenderprüfung für Antworten per E-Mail ist noch nicht eingerichtet. Ein Administrator muss sie unter Einstellungen > Antworten per E-Mail abschließen.',
             'domain_not_allowed' => 'Antworten per E-Mail werden von Ihrer Domain nicht angenommen.',
             'no_access' => 'Sie haben keinen Zugriff mehr auf dieses Ticket.',
             'ticket_not_found' => 'das Ticket existiert nicht mehr.',

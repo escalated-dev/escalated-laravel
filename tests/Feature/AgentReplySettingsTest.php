@@ -20,13 +20,14 @@ beforeEach(function () {
 const AGENT_REPLY_SETTING_KEYS = [
     'agent_replies_enabled', 'agent_replies_require_authentication',
     'agent_replies_allowed_domains', 'agent_replies_notify_on_rejection',
+    'agent_replies_trusted_authserv_ids',
 ];
 
 const REPLY_HANDLING_SETTING_KEYS = ['reopen_on_requester_reply', 'reopen_on_agent_reply', 'strip_quoted_requester_replies'];
 
 it('shows the options with config values until an admin saves them', function () {
     config([
-        'escalated.inbound_email.agent_replies' => ['enabled' => true, 'allowed_domains' => ['Example.com', 'corp.example.net']],
+        'escalated.inbound_email.agent_replies' => ['enabled' => true, 'allowed_domains' => ['Example.com', 'corp.example.net'], 'trusted_authserv_ids' => ['mx.example.com']],
         'escalated.inbound_email.reopen_on_reply' => ['requester' => 'resolved_only'],
     ]);
 
@@ -36,6 +37,7 @@ it('shows the options with config values until an admin saves them', function ()
             ->where('settings.agent_replies_require_authentication', true)
             ->where('settings.agent_replies_allowed_domains', 'example.com, corp.example.net')
             ->where('settings.agent_replies_notify_on_rejection', true)
+            ->where('settings.agent_replies_trusted_authserv_ids', 'mx.example.com')
             ->where('settings.reopen_on_requester_reply', 'resolved_only')
             ->where('settings.reopen_on_agent_reply', 'never')
             ->where('settings.strip_quoted_requester_replies', false)
@@ -52,6 +54,7 @@ it('saves the options, and the saved values win over config', function () {
         'agent_replies_require_authentication' => false,
         'agent_replies_allowed_domains' => " Example.com;\ncorp.example.net ",
         'agent_replies_notify_on_rejection' => false,
+        'agent_replies_trusted_authserv_ids' => 'MX.Example.com,  mx2.example.com',
         'reopen_on_requester_reply' => 'never',
         'reopen_on_agent_reply' => 'resolved_only',
         'strip_quoted_requester_replies' => true,
@@ -62,6 +65,8 @@ it('saves the options, and the saved values win over config', function () {
         ->and(InboundEmailSettings::agentRepliesRequireAuthentication())->toBeFalse()
         ->and(InboundEmailSettings::agentRepliesNotifyOnRejection())->toBeFalse()
         ->and(InboundEmailSettings::agentRepliesAllowedDomains())->toBe(['example.com', 'corp.example.net'])
+        ->and(EscalatedSettings::get('agent_replies_trusted_authserv_ids'))->toBe('mx.example.com, mx2.example.com')
+        ->and(InboundEmailSettings::trustedAuthservIds())->toBe(['mx.example.com', 'mx2.example.com'])
         ->and(InboundEmailSettings::reopenOnReply('requester'))->toBe('never')
         ->and(InboundEmailSettings::reopenOnReply('agent'))->toBe('resolved_only')
         ->and(InboundEmailSettings::stripQuotedRequesterReplies())->toBeTrue();
@@ -71,7 +76,8 @@ it('refuses an unknown reopen value or a malformed domain', function () {
     $this->actingAs($this->admin)->post(route('escalated.admin.settings.update'), [
         'reopen_on_agent_reply' => 'sometimes',
         'agent_replies_allowed_domains' => 'example.com, not a domain',
-    ])->assertSessionHasErrors(['reopen_on_agent_reply', 'agent_replies_allowed_domains']);
+        'agent_replies_trusted_authserv_ids' => 'mx.example.com, mx/evil',
+    ])->assertSessionHasErrors(['reopen_on_agent_reply', 'agent_replies_allowed_domains', 'agent_replies_trusted_authserv_ids']);
 
     expect(EscalatedSettings::get('reopen_on_agent_reply'))->toBeNull();
 });

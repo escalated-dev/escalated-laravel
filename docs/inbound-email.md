@@ -185,6 +185,7 @@ class MyAdapter implements InboundAdapter
 | `ESCALATED_IMAP_MAILBOX` | `INBOX` | IMAP mailbox to poll |
 | `ESCALATED_AGENT_EMAIL_REPLIES` | `false` | Let staff reply to notifications from their mailbox |
 | `ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH` | `true` | Require DMARC (or aligned SPF and DKIM) on agent replies |
+| `ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS` | — | Comma-separated authserv-ids whose `Authentication-Results` header is trusted (Postmark, Mailgun, IMAP). Empty: those adapters' agent replies fail sender authentication. See [agent-email-replies.md](agent-email-replies.md#setting-up-sender-checks) |
 | `ESCALATED_REOPEN_ON_REQUESTER_REPLY` | `always` | `always`, `resolved_only` or `never` |
 | `ESCALATED_REOPEN_ON_AGENT_REPLY` | `never` | `always`, `resolved_only` or `never` |
 | `ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES` | `false` | Cut quoted history from requester replies |

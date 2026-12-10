@@ -29,12 +29,12 @@ it('parses an Authentication-Results header', function () {
 it('passes when DMARC passes for the From domain', function () {
     $result = SenderAuthentication::fromAuthenticationResults(GOOGLE_RESULTS);
 
-    expect(SenderAuthentication::passes($result, 'example.com'))->toBeTrue()
-        ->and(SenderAuthentication::passes($result, 'other.test'))->toBeFalse();
+    expect(SenderAuthentication::passes($result, 'example.com', ['mx.google.com']))->toBeTrue()
+        ->and(SenderAuthentication::passes($result, 'other.test', ['mx.google.com']))->toBeFalse();
 });
 
 it('passes without DMARC only when SPF and DKIM both pass aligned', function (string $header, bool $passes) {
-    expect(SenderAuthentication::passes(SenderAuthentication::fromAuthenticationResults($header), 'example.com'))->toBe($passes);
+    expect(SenderAuthentication::passes(SenderAuthentication::fromAuthenticationResults($header), 'example.com', ['mx.test']))->toBe($passes);
 })->with([
     'both aligned' => ['mx.test; spf=pass smtp.mailfrom=bounce.example.com; dkim=pass header.d=example.com; dmarc=none', true],
     'dkim for another domain' => ['mx.test; spf=pass smtp.mailfrom=example.com; dkim=pass header.d=esp.test; dmarc=none', false],
@@ -47,15 +47,28 @@ it('passes without DMARC only when SPF and DKIM both pass aligned', function (st
 ]);
 
 it('fails closed without results', function () {
-    expect(SenderAuthentication::passes(null, 'example.com'))->toBeFalse()
+    expect(SenderAuthentication::evaluate(null, 'example.com', ['mx.google.com']))->toBe(SenderAuthentication::RESULT_FAIL)
+        ->and(SenderAuthentication::evaluate(null, 'example.com'))->toBe(SenderAuthentication::RESULT_NOT_CONFIGURED)
         ->and(SenderAuthentication::fromAuthenticationResults(''))->toBeNull();
 });
 
-it('ignores a header from an untrusted authserv-id when a list is set', function () {
+it('trusts an Authentication-Results header only from a configured authserv-id', function () {
     $result = SenderAuthentication::fromAuthenticationResults(GOOGLE_RESULTS);
 
-    expect(SenderAuthentication::passes($result, 'example.com', ['mx.example.net']))->toBeFalse()
-        ->and(SenderAuthentication::passes($result, 'example.com', ['mx.google.com']))->toBeTrue();
+    // No list: nothing says the header is our own server's, so it never passes.
+    expect(SenderAuthentication::evaluate($result, 'example.com'))->toBe(SenderAuthentication::RESULT_NOT_CONFIGURED)
+        ->and(SenderAuthentication::passes($result, 'example.com'))->toBeFalse()
+        // Listed, but this header names another server.
+        ->and(SenderAuthentication::evaluate($result, 'example.com', ['mx.example.net']))->toBe(SenderAuthentication::RESULT_FAIL)
+        ->and(SenderAuthentication::evaluate($result, 'example.com', ['mx.example.net', 'mx.google.com']))->toBe(SenderAuthentication::RESULT_PASS);
+});
+
+it('uses SES verdicts without a trusted authserv-id', function () {
+    $pass = SenderAuthentication::fromSesReceipt(['dmarcVerdict' => ['status' => 'PASS']], 'dana@example.com');
+    $fail = SenderAuthentication::fromSesReceipt(['dmarcVerdict' => ['status' => 'FAIL']], 'dana@example.com');
+
+    expect(SenderAuthentication::evaluate($pass, 'example.com'))->toBe(SenderAuthentication::RESULT_PASS)
+        ->and(SenderAuthentication::evaluate($fail, 'example.com'))->toBe(SenderAuthentication::RESULT_FAIL);
 });
 
 it('reads SES receipt verdicts', function () {

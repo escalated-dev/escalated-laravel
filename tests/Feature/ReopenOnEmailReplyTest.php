@@ -21,6 +21,7 @@ beforeEach(function () {
         'escalated.email.inbound_secret' => 'test-secret',
         'escalated.email.domain' => 'support.example.com',
         'escalated.inbound_email.agent_replies.enabled' => true,
+        'escalated.inbound_email.agent_replies.trusted_authserv_ids' => ['mx.test'],
     ]);
     Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent || (bool) $user->is_admin);
     Gate::define('escalated-admin', fn ($user) => (bool) $user->is_admin);

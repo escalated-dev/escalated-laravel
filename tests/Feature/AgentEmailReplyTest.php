@@ -28,6 +28,8 @@ beforeEach(function () {
         'escalated.email.inbound_secret' => 'test-secret',
         'escalated.email.domain' => 'support.example.com',
         'escalated.inbound_email.agent_replies.enabled' => true,
+        // The authserv-id dmarcPass() writes: our own receiving server.
+        'escalated.inbound_email.agent_replies.trusted_authserv_ids' => ['mx.support.example.com'],
     ]);
     Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent || (bool) $user->is_admin);
     Gate::define('escalated-admin', fn ($user) => (bool) $user->is_admin);
@@ -146,6 +148,50 @@ it('rejects a reply with no authentication results while authentication is requi
     $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent), ['authentication' => null]));
 
     expect($inbound->status)->toBe('rejected')->and($inbound->error_message)->toBe('not_authenticated');
+});
+
+it('rejects header results while no trusted authserv-id is configured, and says setup is unfinished', function () {
+    config(['escalated.inbound_email.agent_replies.trusted_authserv_ids' => []]);
+
+    // A passing header, as the sender could have written it themselves.
+    $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent)));
+
+    expect($inbound->status)->toBe('rejected')
+        ->and($inbound->error_message)->toBe(InboundEmailService::REJECT_AUTHENTICATION_NOT_CONFIGURED)
+        ->and(Reply::count())->toBe(0)
+        ->and(Ticket::count())->toBe(1);
+
+    $notice = Notification::sent(new AnonymousNotifiable, AgentEmailReplyRejectedNotification::class)->first();
+    expect($notice->toMail(new AnonymousNotifiable)->introLines[0])
+        ->toContain('An administrator needs to finish the setup');
+});
+
+it('accepts header results from a trusted authserv-id set on the admin settings page', function () {
+    config(['escalated.inbound_email.agent_replies.trusted_authserv_ids' => []]);
+    EscalatedSettings::set('agent_replies_trusted_authserv_ids', 'mx.other.test, MX.Support.Example.com');
+
+    $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent)));
+
+    expect($inbound->status)->toBe('processed')->and(Reply::count())->toBe(1);
+});
+
+it('rejects header results from an authserv-id that is not trusted', function () {
+    $forged = SenderAuthentication::fromAuthenticationResults('mx.attacker.test; dmarc=pass header.from=example.com');
+
+    $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent), ['authentication' => $forged]));
+
+    expect($inbound->status)->toBe('rejected')
+        ->and($inbound->error_message)->toBe(InboundEmailService::REJECT_NOT_AUTHENTICATED)
+        ->and(Reply::count())->toBe(0);
+});
+
+it('accepts SES verdicts with no trusted authserv-id configured', function () {
+    config(['escalated.inbound_email.agent_replies.trusted_authserv_ids' => []]);
+    $ses = SenderAuthentication::fromSesReceipt(['spfVerdict' => ['status' => 'PASS'], 'dkimVerdict' => ['status' => 'PASS'], 'dmarcVerdict' => ['status' => 'PASS']], 'dana@example.com');
+
+    $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent), ['authentication' => $ses]));
+
+    expect($inbound->status)->toBe('processed')->and(Reply::count())->toBe(1);
 });
 
 it('accepts an unauthenticated reply when authentication is not required', function () {

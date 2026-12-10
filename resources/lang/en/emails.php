@@ -92,6 +92,7 @@ return [
         'reasons' => [
             'sender_mismatch' => 'it was sent from an address that does not match your account.',
             'not_authenticated' => 'your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass).',
+            'authentication_not_configured' => 'sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email.',
             'domain_not_allowed' => 'replies by email are not accepted from your email domain.',
             'no_access' => 'you no longer have access to this ticket.',
             'ticket_not_found' => 'the ticket no longer exists.',

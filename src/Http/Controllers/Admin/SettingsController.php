@@ -26,6 +26,7 @@ class SettingsController extends Controller
     protected const AGENT_REPLY_KEYS = [
         'agent_replies_enabled', 'agent_replies_require_authentication',
         'agent_replies_allowed_domains', 'agent_replies_notify_on_rejection',
+        'agent_replies_trusted_authserv_ids',
     ];
 
     public function __construct(
@@ -103,6 +104,13 @@ class SettingsController extends Controller
                     }
                 }
             }],
+            'agent_replies_trusted_authserv_ids' => ['sometimes', 'nullable', 'string', 'max:2000', function (string $attribute, mixed $value, \Closure $fail) {
+                foreach (InboundEmailSettings::parseDomains($value) as $id) {
+                    if (! preg_match('/^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/', $id)) {
+                        $fail(__('":id" is not a mail server name.', ['id' => $id]));
+                    }
+                }
+            }],
             'reopen_on_requester_reply' => ['sometimes', 'string', 'in:'.implode(',', InboundEmailSettings::REOPEN_MODES)],
             'reopen_on_agent_reply' => ['sometimes', 'string', 'in:'.implode(',', InboundEmailSettings::REOPEN_MODES)],
             'strip_quoted_requester_replies' => ['sometimes', 'boolean'],
@@ -138,7 +146,7 @@ class SettingsController extends Controller
                 continue;
             }
 
-            if ($key === 'agent_replies_allowed_domains') {
+            if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
                 $value = implode(', ', InboundEmailSettings::parseDomains($value));
             }
 
@@ -174,6 +182,7 @@ class SettingsController extends Controller
             'agent_replies_require_authentication' => InboundEmailSettings::agentRepliesRequireAuthentication(),
             'agent_replies_allowed_domains' => implode(', ', InboundEmailSettings::agentRepliesAllowedDomains()),
             'agent_replies_notify_on_rejection' => InboundEmailSettings::agentRepliesNotifyOnRejection(),
+            'agent_replies_trusted_authserv_ids' => implode(', ', InboundEmailSettings::trustedAuthservIds()),
             'reopen_on_requester_reply' => InboundEmailSettings::reopenOnReply('requester'),
             'reopen_on_agent_reply' => InboundEmailSettings::reopenOnReply('agent'),
             'strip_quoted_requester_replies' => InboundEmailSettings::stripQuotedRequesterReplies(),

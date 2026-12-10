@@ -20,10 +20,14 @@ namespace Escalated\Laravel\Mail;
  *         'dmarc_domain' => 'example.com' | null,        // header.from
  *     ]
  *
- * The rule ({@see passes()}): DMARC passes, or SPF and DKIM both pass for
- * domains aligned with the From domain. "Aligned" here is the From domain
- * itself or a subdomain of it, which is how DMARC's relaxed mode treats
- * the common case without needing the public suffix list.
+ * Which results count ({@see evaluate()}): SES verdicts always; an
+ * Authentication-Results header only when its authserv-id is on the
+ * configured trusted list, so with no list set, header results never pass.
+ *
+ * The rule: DMARC passes, or SPF and DKIM both pass for domains aligned
+ * with the From domain. "Aligned" here is the From domain itself or a
+ * subdomain of it, which is how DMARC's relaxed mode treats the common
+ * case without needing the public suffix list.
  */
 final class SenderAuthentication
 {
@@ -36,7 +40,9 @@ final class SenderAuthentication
      *
      * Only pass the first such header on the message: the receiving MTA
      * adds its own at the top, and anything below it came with the message
-     * and could have been written by the sender.
+     * and could have been written by the sender. Even the first one is only
+     * trusted once its authserv-id is configured (see evaluate()), because
+     * not every provider adds a header of its own.
      */
     public static function fromAuthenticationResults(?string $header): ?array
     {
@@ -155,22 +161,61 @@ final class SenderAuthentication
         return null;
     }
 
+    /** The sender is proven for the From domain. */
+    public const RESULT_PASS = 'pass';
+
+    /** The results are trusted but do not prove the sender, or are missing. */
+    public const RESULT_FAIL = 'fail';
+
     /**
-     * The rule for agent replies: DMARC passes, or SPF and DKIM both pass
-     * aligned with the From domain.
-     *
-     * @param  list<string>  $trustedAuthservIds  When not empty, a header
-     *                                            result must name one of these.
+     * Header results (Postmark, Mailgun, IMAP) with no trusted authserv-id
+     * configured: nothing says which Authentication-Results header our own
+     * side wrote, so none is trusted.
      */
-    public static function passes(?array $authentication, string $fromDomain, array $trustedAuthservIds = []): bool
+    public const RESULT_NOT_CONFIGURED = 'not_configured';
+
+    /**
+     * Judge the sender of a message.
+     *
+     * SES receipt verdicts come from Amazon in a signed notification and
+     * are always used. An Authentication-Results header is only trusted
+     * when $trustedAuthservIds is set and names the header's authserv-id:
+     * a provider that adds no header of its own would otherwise pass on a
+     * header the sender wrote. With the list empty, header results (and
+     * missing results) give RESULT_NOT_CONFIGURED.
+     *
+     * Passing means DMARC passed (for the From domain, when the result
+     * names one), or SPF and DKIM both passed with domains aligned to the
+     * From domain (equal, or a subdomain of it).
+     *
+     * @param  list<string>  $trustedAuthservIds  Lower-cased.
+     * @return self::RESULT_*
+     */
+    public static function evaluate(?array $authentication, string $fromDomain, array $trustedAuthservIds = []): string
     {
-        $fromDomain = strtolower(trim($fromDomain));
-        if ($authentication === null || $fromDomain === '') {
-            return false;
+        if (($authentication['source'] ?? null) !== self::SOURCE_SES) {
+            if ($trustedAuthservIds === []) {
+                return self::RESULT_NOT_CONFIGURED;
+            }
+            if ($authentication === null
+                || ! in_array(strtolower((string) ($authentication['authserv_id'] ?? '')), $trustedAuthservIds, true)) {
+                return self::RESULT_FAIL;
+            }
         }
 
-        if (($authentication['source'] ?? null) === self::SOURCE_HEADER && $trustedAuthservIds !== []
-            && ! in_array(strtolower((string) ($authentication['authserv_id'] ?? '')), $trustedAuthservIds, true)) {
+        return self::resultsPass($authentication, $fromDomain) ? self::RESULT_PASS : self::RESULT_FAIL;
+    }
+
+    /** Shorthand for evaluate() === RESULT_PASS. */
+    public static function passes(?array $authentication, string $fromDomain, array $trustedAuthservIds = []): bool
+    {
+        return self::evaluate($authentication, $fromDomain, $trustedAuthservIds) === self::RESULT_PASS;
+    }
+
+    protected static function resultsPass(array $authentication, string $fromDomain): bool
+    {
+        $fromDomain = strtolower(trim($fromDomain));
+        if ($fromDomain === '') {
             return false;
         }
 

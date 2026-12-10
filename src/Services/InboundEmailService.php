@@ -53,6 +53,9 @@ class InboundEmailService
 
     public const REJECT_NOT_AUTHENTICATED = 'not_authenticated';
 
+    /** Header-based sender results, but no trusted authserv-id configured. */
+    public const REJECT_AUTHENTICATION_NOT_CONFIGURED = 'authentication_not_configured';
+
     public const REJECT_EMPTY_BODY = 'empty_body';
 
     protected const SILENT_REJECTIONS = [self::REJECT_INVALID_ADDRESS, self::REJECT_UNKNOWN_USER];
@@ -350,7 +353,9 @@ class InboundEmailService
      *   6. From's domain is allowed, when a list is
      *      set (agent_replies.allowed_domains)       domain_not_allowed
      *   7. sender authentication passes, when
-     *      agent_replies.require_authentication      not_authenticated
+     *      agent_replies.require_authentication      not_authenticated, or
+     *      (header results with no trusted
+     *      authserv-id configured)                   authentication_not_configured
      *   8. text is left after cutting quoted history empty_body
      *
      * A first line of exactly "#note" makes it an internal note.
@@ -399,11 +404,15 @@ class InboundEmailService
             return;
         }
 
-        if (InboundEmailSettings::agentRepliesRequireAuthentication()
-            && ! SenderAuthentication::passes($message->authentication, $message->fromDomain(), InboundEmailSettings::trustedAuthservIds())) {
-            $this->rejectAgentReply($inboundEmail, self::REJECT_NOT_AUTHENTICATED, $agent, $ticket);
+        if (InboundEmailSettings::agentRepliesRequireAuthentication()) {
+            $result = SenderAuthentication::evaluate($message->authentication, $message->fromDomain(), InboundEmailSettings::trustedAuthservIds());
+            if ($result !== SenderAuthentication::RESULT_PASS) {
+                $this->rejectAgentReply($inboundEmail, $result === SenderAuthentication::RESULT_NOT_CONFIGURED
+                    ? self::REJECT_AUTHENTICATION_NOT_CONFIGURED
+                    : self::REJECT_NOT_AUTHENTICATED, $agent, $ticket);
 
-            return;
+                return;
+            }
         }
 
         [$body, $isNote] = $this->agentReplyBody($message);

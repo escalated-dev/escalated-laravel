@@ -16,6 +16,7 @@ use Escalated\Laravel\Models\EscalatedSettings;
  * agent_replies_require_authentication  agent_replies.require_authentication
  * agent_replies_allowed_domains         agent_replies.allowed_domains
  * agent_replies_notify_on_rejection     agent_replies.notify_on_rejection
+ * agent_replies_trusted_authserv_ids    agent_replies.trusted_authserv_ids
  * reopen_on_requester_reply             reopen_on_reply.requester
  * reopen_on_agent_reply                 reopen_on_reply.agent
  * strip_quoted_requester_replies        strip_quoted_requester_replies
@@ -67,15 +68,20 @@ final class InboundEmailSettings
     }
 
     /**
-     * Authentication-Results authserv-ids to trust (config only). Empty
-     * means the first Authentication-Results header is trusted whatever it
-     * names. See docs/inbound-email.md.
+     * Authentication-Results authserv-ids to trust, lower-cased: the names
+     * your own receiving mail server writes. Empty means no header is
+     * trusted, so agent replies through Postmark, Mailgun or IMAP cannot
+     * pass sender authentication. SES verdicts do not need it. See
+     * docs/agent-email-replies.md.
      *
      * @return list<string>
      */
     public static function trustedAuthservIds(): array
     {
-        return self::parseDomains(config('escalated.inbound_email.agent_replies.trusted_authserv_ids', []));
+        $stored = EscalatedSettings::get('agent_replies_trusted_authserv_ids');
+        $value = $stored ?? config('escalated.inbound_email.agent_replies.trusted_authserv_ids', []);
+
+        return self::parseDomains($value);
     }
 
     /**
