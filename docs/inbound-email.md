@@ -11,8 +11,9 @@ Escalated can create and reply to tickets from incoming emails. Supports **Mailg
 3. Escalated normalizes the payload into an `InboundMessage` DTO via the adapter
 4. The `InboundEmailService` processes the message:
    - **Thread matching**: when `ESCALATED_EMAIL_INBOUND_SECRET` is set, only the signed Reply-To address (`reply+{id}.{hmac8}@domain`) that outbound notifications carry identifies a ticket. Without a secret, the `In-Reply-To` / `References` headers and the subject reference (e.g., `[ESC-00001]`) are used instead
-   - **Sender check**: a threaded email becomes a reply only when the `From` address is the ticket's requester (the guest email, or the requester user's email). The reply is posted as that requester. Staff identity is never taken from the `From` header, so agents reply in the app, not by email
-   - **Match found**: adds a reply to the existing ticket; reopens the ticket if it was resolved or closed
+   - **Agent replies**: while agent reply by email is on, a message sent to a staff member's own signed Reply-To (`reply+{id}.a{userId}.{mac16}@domain`) posts on the ticket as that staff member, or is rejected. It never opens a ticket. See [Agent reply by email](agent-email-replies.md)
+   - **Sender check**: a threaded email becomes a reply only when the `From` address is the ticket's requester (the guest email, or the requester user's email). The reply is posted as that requester. Staff identity is never taken from the `From` header alone
+   - **Match found**: adds a reply to the existing ticket; reopens a resolved or closed ticket as `reopen_on_reply.requester` says (default: always)
    - **No match, or a sender who is not the requester**: creates a new ticket — if the sender is a registered user they become the requester, otherwise a guest ticket is created
 5. Every inbound email is logged to `escalated_inbound_emails` for audit
 
@@ -129,7 +130,8 @@ decides IMAP polling and which credentials the Settings page shows.
 - **HTML fallback** — uses stripped HTML body when plain text is empty
 - **Duplicate detection** — skips messages with duplicate `Message-ID` headers
 - **Attachment handling** — stores attachments respecting `max_attachment_size_kb` and `max_attachments_per_reply`
-- **Auto-reopen** — reopens resolved/closed tickets when the requester replies via email
+- **Auto-reopen** — reopens resolved/closed tickets when the requester replies via email; configurable per kind of reply with `escalated.inbound_email.reopen_on_reply` (see below)
+- **Quoted history** — an agent's emailed reply is cut at the quoted message; a requester's is cut too when `strip_quoted_requester_replies` is on (see [Agent reply by email](agent-email-replies.md#quoted-history))
 - **Audit logging** — every inbound email recorded in `escalated_inbound_emails` with status tracking
 
 ### Custom Adapter
@@ -181,3 +183,25 @@ class MyAdapter implements InboundAdapter
 | `ESCALATED_IMAP_USERNAME` | — | IMAP username |
 | `ESCALATED_IMAP_PASSWORD` | — | IMAP password |
 | `ESCALATED_IMAP_MAILBOX` | `INBOX` | IMAP mailbox to poll |
+| `ESCALATED_AGENT_EMAIL_REPLIES` | `false` | Let staff reply to notifications from their mailbox |
+| `ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH` | `true` | Require DMARC (or aligned SPF and DKIM) on agent replies |
+| `ESCALATED_REOPEN_ON_REQUESTER_REPLY` | `always` | `always`, `resolved_only` or `never` |
+| `ESCALATED_REOPEN_ON_AGENT_REPLY` | `never` | `always`, `resolved_only` or `never` |
+| `ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES` | `false` | Cut quoted history from requester replies |
+
+### Reopening on an emailed reply
+
+`escalated.inbound_email.reopen_on_reply` decides what an emailed reply does
+to a resolved or closed ticket, separately for the requester's replies and
+for staff replies by email:
+
+| Value | Resolved ticket | Closed ticket |
+|-------|-----------------|---------------|
+| `always` | reopened | reopened |
+| `resolved_only` | reopened | left closed |
+| `never` | left resolved | left closed |
+
+The defaults, `requester => always` and `agent => never`, keep the earlier
+behaviour. Admin > Settings can change both; a saved value wins over config.
+A ticket whose configured transitions refuse the reopen is left as it is. An
+internal note sent by email (`#note`) never reopens.
