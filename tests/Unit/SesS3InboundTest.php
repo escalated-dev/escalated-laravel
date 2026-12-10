@@ -116,8 +116,9 @@ it('reads a message an S3 action stored, attachments included', function () {
 
     Http::assertSent(fn (ClientRequest $request) => $request->url() === 'https://acme-inbound-mail.s3.us-east-1.amazonaws.com/mail/o3vrnil0e2ic28trm7dfhrc2v0clambda4nbp0g1'
         && $request->method() === 'GET'
-        && str_starts_with($request->header('Authorization')[0] ?? '', 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/')
-        && $request->hasHeader('x-amz-date'));
+        // Through PSR-7: Laravel 11 and 12 look header names up case-sensitively.
+        && str_starts_with($request->toPsrRequest()->getHeaderLine('Authorization'), 'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/')
+        && $request->toPsrRequest()->getHeaderLine('X-Amz-Date') !== '');
 });
 
 it('uses the S3 region when it differs from the SES region', function () {
