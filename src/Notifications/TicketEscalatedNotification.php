@@ -36,6 +36,7 @@ class TicketEscalatedNotification extends Notification implements ShouldQueue
                 'subject' => $ticket->subject,
             ]))
             ->markdown('escalated::emails.escalated', [
+                'agentReplyHint' => NotificationThreading::usesAgentReplyAddress($ticket, $notifiable),
                 'ticket' => $ticket,
                 'reason' => $this->reason,
                 'url' => $url,
@@ -43,8 +44,8 @@ class TicketEscalatedNotification extends Notification implements ShouldQueue
                 'accentColor' => EscalatedSettings::get('email_accent_color', '#2d3748'),
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyThread($message, $ticket, notifiable: $notifiable);
             });
     }
 

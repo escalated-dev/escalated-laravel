@@ -32,14 +32,15 @@ class TicketAssignedNotification extends Notification implements ShouldQueue
                 'reference' => $ticket->reference,
             ]))
             ->markdown('escalated::emails.assigned', [
+                'agentReplyHint' => NotificationThreading::usesAgentReplyAddress($ticket, $notifiable),
                 'ticket' => $ticket,
                 'url' => $url,
                 'logoUrl' => EscalatedSettings::get('email_logo_url'),
                 'accentColor' => EscalatedSettings::get('email_accent_color', '#2d3748'),
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyThread($message, $ticket, notifiable: $notifiable);
             });
     }
 

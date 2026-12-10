@@ -39,6 +39,7 @@ class TicketStatusChangedNotification extends Notification implements ShouldQueu
                 'status' => $this->newStatus->label(),
             ]))
             ->markdown('escalated::emails.status-changed', [
+                'agentReplyHint' => NotificationThreading::usesAgentReplyAddress($ticket, $notifiable),
                 'ticket' => $ticket,
                 'oldStatus' => $this->oldStatus,
                 'newStatus' => $this->newStatus,
@@ -47,8 +48,8 @@ class TicketStatusChangedNotification extends Notification implements ShouldQueu
                 'accentColor' => EscalatedSettings::get('email_accent_color', '#2d3748'),
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyThread($message, $ticket, notifiable: $notifiable);
             });
     }
 

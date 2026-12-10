@@ -38,6 +38,7 @@ class SlaBreachNotification extends Notification implements ShouldQueue
                     : __('escalated::notifications.sla_breach.type_resolution'),
             ]))
             ->markdown('escalated::emails.sla-breach', [
+                'agentReplyHint' => NotificationThreading::usesAgentReplyAddress($ticket, $notifiable),
                 'ticket' => $ticket,
                 'breachType' => $this->breachType,
                 'url' => $url,
@@ -45,8 +46,8 @@ class SlaBreachNotification extends Notification implements ShouldQueue
                 'accentColor' => EscalatedSettings::get('email_accent_color', '#2d3748'),
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyThread($message, $ticket, notifiable: $notifiable);
             });
     }
 

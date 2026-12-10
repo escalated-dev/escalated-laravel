@@ -1,4 +1,5 @@
 @component('mail::message')
+@include('escalated::emails.partials.reply-marker')
 @if($logoUrl ?? null)
 <img src="{{ $logoUrl }}" alt="{{ config('app.name') }}" style="max-height: 48px; margin-bottom: 16px;">
 @endif
