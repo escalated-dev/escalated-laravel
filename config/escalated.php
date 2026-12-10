@@ -663,6 +663,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | MCP server (connect an AI assistant)
+    |--------------------------------------------------------------------------
+    |
+    | A remote MCP endpoint at {api.prefix}/mcp so an agent's own AI assistant
+    | (Claude Code, Claude Desktop, Cursor, VS Code, ...) can read and work
+    | tickets as that agent, with a staff API token the agent creates on the
+    | "Connect an AI assistant" page. It does not need api.enabled.
+    |
+    | These are fallbacks: an admin's choice on Admin > Settings > MCP (the
+    | mcp_enabled, mcp_allow_customer_replies and mcp_allow_ticket_updates
+    | settings) wins once saved. While it is off the endpoint and the agent
+    | page answer 404. See docs/mcp.md.
+    |
+    | `allowed_origins` lists extra browser origins (scheme://host[:port])
+    | allowed to call the endpoint. Requests without an Origin header (every
+    | desktop and command-line client) and from this app's own origin are
+    | always allowed.
+    |
+    */
+    'mcp' => [
+        'enabled' => (bool) env('ESCALATED_MCP_ENABLED', false),
+        'allow_customer_replies' => (bool) env('ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES', false),
+        'allow_ticket_updates' => (bool) env('ESCALATED_MCP_ALLOW_TICKET_UPDATES', true),
+        'allowed_origins' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Broadcasting / Real-time
     |--------------------------------------------------------------------------
     |

@@ -21,6 +21,7 @@ use Escalated\Laravel\Http\Controllers\Admin\EmailSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\EscalationRuleController;
 use Escalated\Laravel\Http\Controllers\Admin\ImportController;
 use Escalated\Laravel\Http\Controllers\Admin\MacroController;
+use Escalated\Laravel\Http\Controllers\Admin\McpSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\PublicTicketsSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\ReportController;
 use Escalated\Laravel\Http\Controllers\Admin\RoleController;
@@ -215,6 +216,10 @@ Route::middleware(EmbedConfig::adminMiddleware([EnsureIsAdmin::class, RequireTwo
         // CSAT Settings
         Route::get('/settings/csat', [CsatSettingsController::class, 'index'])->name('escalated.admin.settings.csat');
         Route::post('/settings/csat', [CsatSettingsController::class, 'update'])->name('escalated.admin.settings.csat.update');
+
+        // MCP server (connect an AI assistant), docs/mcp.md
+        Route::get('/settings/mcp', [McpSettingsController::class, 'index'])->name('escalated.admin.settings.mcp');
+        Route::post('/settings/mcp', [McpSettingsController::class, 'update'])->name('escalated.admin.settings.mcp.update');
 
         // Public Ticket (guest policy) settings
         Route::get('/settings/public-tickets', [PublicTicketsSettingsController::class, 'index'])
