@@ -48,6 +48,7 @@ final class RoutePermissions
             'escalated.agent.notifications.*' => [],
             'escalated.agent.extension.*' => [],
             'escalated.agent.extensions.*' => [],
+            'escalated.agent.mcp.*' => [],
 
             // ---- Tickets (admin and agent panels, staff API) --------------
             'escalated.agent.dashboard' => ['ticket.view'],
@@ -56,6 +57,8 @@ final class RoutePermissions
             'escalated.api.auth.exchange' => [],
             'escalated.api.auth.revoke' => [],
             'escalated.api.meta' => [],
+            // Each MCP tool checks the permission it needs (McpTool::permissionsFor).
+            'escalated.api.mcp' => [],
             'escalated.api.realtime' => ['ticket.view'],
             'escalated.admin.agents.search' => ['ticket.view'],
             'escalated.api.agents' => ['ticket.view'],
@@ -71,6 +74,9 @@ final class RoutePermissions
             'escalated.agent.tickets.read' => ['ticket.view'],
             'escalated.agent.tickets.unread' => ['ticket.view'],
             'escalated.*.tickets.presence' => ['ticket.view'],
+            // AI assist: any agent who can see the ticket. docs/ai-assist.md
+            'escalated.agent.tickets.ai.*' => ['ticket.view'],
+            'escalated.agent.ai.rewrite' => ['ticket.view'],
             'escalated.*.tickets.typing' => ['ticket.view'],
             'escalated.admin.tickets.links.index' => ['ticket.view'],
             'escalated.admin.tickets.side-conversations.index' => ['ticket.view'],
@@ -177,6 +183,11 @@ final class RoutePermissions
             'escalated.admin.audit-log' => ['audit.view'],
 
             // ---- Settings ------------------------------------------------------
+            // AI assist: the page and usage read, everything else (including the
+            // outbound test and model list) manages. docs/ai-assist.md
+            'escalated.admin.settings.ai' => ['settings.view'],
+            'escalated.admin.settings.ai.usage' => ['settings.view'],
+            'escalated.admin.settings.ai.*' => ['settings.manage'],
             'escalated.admin.settings' => ['settings.view'],
             'escalated.admin.settings.update' => ['settings.manage'],
             'escalated.admin.settings.database.test' => ['settings.manage'],

@@ -663,6 +663,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | MCP server (connect an AI assistant)
+    |--------------------------------------------------------------------------
+    |
+    | A remote MCP endpoint at {api.prefix}/mcp so an agent's own AI assistant
+    | (Claude Code, Claude Desktop, Cursor, VS Code, ...) can read and work
+    | tickets as that agent, with a staff API token the agent creates on the
+    | "Connect an AI assistant" page. It does not need api.enabled.
+    |
+    | These are fallbacks: an admin's choice on Admin > Settings > MCP (the
+    | mcp_enabled, mcp_allow_customer_replies and mcp_allow_ticket_updates
+    | settings) wins once saved. While it is off the endpoint and the agent
+    | page answer 404. See docs/mcp.md.
+    |
+    | `allowed_origins` lists extra browser origins (scheme://host[:port])
+    | allowed to call the endpoint. Requests without an Origin header (every
+    | desktop and command-line client) and from this app's own origin are
+    | always allowed.
+    |
+    */
+    'mcp' => [
+        'enabled' => (bool) env('ESCALATED_MCP_ENABLED', false),
+        'allow_customer_replies' => (bool) env('ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES', false),
+        'allow_ticket_updates' => (bool) env('ESCALATED_MCP_ALLOW_TICKET_UPDATES', true),
+        'allowed_origins' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Broadcasting / Real-time
     |--------------------------------------------------------------------------
     |
@@ -876,6 +904,46 @@ return [
             // \App\Models\Project::class,
             // 'project' => \App\Models\Project::class,
         ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | AI assist
+    |--------------------------------------------------------------------------
+    |
+    | Suggest reply, Summarize and Rewrite on the agent ticket page, using a
+    | provider connection the admin adds under Admin > Settings > AI assist
+    | (bring your own key). Off by default: while `enabled` is false no AI
+    | route answers (404) and nothing is sent anywhere.
+    |
+    | Every key below except `timeout` and `max_context_characters` is also an
+    | admin setting (`ai_<key>`, e.g. `ai_enabled`). A value saved in the admin
+    | wins; these are the fallbacks until one is saved. See docs/ai-assist.md.
+    |
+    */
+    'ai' => [
+        'enabled' => (bool) env('ESCALATED_AI_ENABLED', false),
+        'default_connection_id' => null,
+        'feature_suggest_reply' => true,
+        'feature_summarize' => true,
+        'feature_rewrite' => true,
+        // Added to every prompt: tone, company facts, sign-off rules.
+        'instructions' => '',
+        'include_internal_notes' => false,
+        'include_customer_email' => false,
+        // Up to 3 matching published articles in the suggest-reply context.
+        'knowledge_base' => true,
+        'max_output_tokens' => 800,
+        'temperature' => 0.3,
+        // Per agent.
+        'requests_per_minute' => 10,
+        // Store prompt and response text in the usage log (encrypted). Off
+        // keeps metadata only: who, when, which feature, tokens, duration.
+        'log_content' => false,
+        // Seconds to wait for the provider.
+        'timeout' => (int) env('ESCALATED_AI_TIMEOUT', 60),
+        // Ticket context sent to the provider; oldest messages go first.
+        'max_context_characters' => 24000,
     ],
 
 ];

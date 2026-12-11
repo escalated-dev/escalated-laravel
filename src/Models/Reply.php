@@ -8,6 +8,7 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events\InternalNoteAdded;
 use Escalated\Laravel\Events\ReplyCreated;
 use Escalated\Laravel\Services\TicketReads;
+use Escalated\Laravel\Support\ReplySource;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -28,6 +29,12 @@ class Reply extends Model
     protected static function booted()
     {
         parent::booted();
+
+        static::creating(function ($reply) {
+            if ($source = ReplySource::take()) {
+                $reply->metadata = array_merge((array) ($reply->metadata ?? []), ['source' => $source]);
+            }
+        });
 
         static::created(function ($reply) {
             TicketReads::replyCreated($reply);
