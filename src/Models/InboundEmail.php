@@ -57,6 +57,11 @@ class InboundEmail extends Model
         return $query->where('status', 'spam');
     }
 
+    public function scopeRejected($query)
+    {
+        return $query->where('status', 'rejected');
+    }
+
     public function scopeForAdapter($query, string $adapter)
     {
         return $query->where('adapter', $adapter);
@@ -101,6 +106,26 @@ class InboundEmail extends Model
             'status' => 'ignored',
             'processed_at' => now(),
         ]);
+    }
+
+    /**
+     * Record a message that was refused on purpose, such as an agent's
+     * emailed reply that failed a check. The reason code is kept in
+     * error_message.
+     */
+    public function markRejected(string $reason, ?int $ticketId = null): void
+    {
+        $this->update([
+            'status' => 'rejected',
+            'error_message' => $reason,
+            'ticket_id' => $ticketId ?? $this->ticket_id,
+            'processed_at' => now(),
+        ]);
+    }
+
+    public function isRejected(): bool
+    {
+        return $this->status === 'rejected';
     }
 
     public function isIgnored(): bool

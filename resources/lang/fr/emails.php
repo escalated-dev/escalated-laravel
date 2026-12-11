@@ -79,4 +79,25 @@ return [
         'thanks' => 'Merci',
     ],
 
+    // Agent reply by email. The marker is written as "##- <text> -##";
+    // the inbound side cuts any line between "##-" and "-##".
+    'reply_marker' => 'Répondez au-dessus de cette ligne',
+    'agent_reply_hint' => 'Répondez à cet e-mail pour répondre au client, ou commencez par #note pour une note interne.',
+
+    'agent_reply_rejected' => [
+        'subject' => 'Votre réponse à :reference n\'a pas été publiée',
+        'intro' => 'Votre réponse par e-mail au ticket :reference n\'a pas été publiée : :reason',
+        'next_step' => 'Ouvrez le ticket pour y répondre.',
+        'button' => 'Voir le ticket',
+        'reasons' => [
+            'sender_mismatch' => 'elle a été envoyée depuis une adresse qui ne correspond pas à votre compte.',
+            'not_authenticated' => 'votre serveur de messagerie n\'a pas prouvé que le message venait de votre domaine (DMARC, ou SPF et DKIM, ont échoué).',
+            'authentication_not_configured' => 'la vérification de l\'expéditeur pour les réponses par e-mail n\'est pas encore configurée. Un administrateur doit la terminer dans Paramètres > Réponses par e-mail.',
+            'domain_not_allowed' => 'les réponses par e-mail ne sont pas acceptées depuis votre domaine.',
+            'no_access' => 'vous n\'avez plus accès à ce ticket.',
+            'ticket_not_found' => 'le ticket n\'existe plus.',
+            'empty_body' => 'aucun nouveau texte n\'a été trouvé au-dessus du message cité.',
+        ],
+    ],
+
 ];

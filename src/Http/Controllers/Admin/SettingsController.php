@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Support\InboundEmailSettings;
 use Escalated\Laravel\Support\RecurringCommands;
 use Escalated\Laravel\Support\SecretMask;
 use Escalated\Laravel\Support\WidgetOrigins;
@@ -18,6 +19,15 @@ class SettingsController extends Controller
         'inbound_email_enabled', 'inbound_email_adapter', 'inbound_email_address',
         'mailgun_signing_key', 'postmark_inbound_token', 'ses_topic_arn',
         'imap_host', 'imap_port', 'imap_encryption', 'imap_username', 'imap_password', 'imap_mailbox',
+        ...self::AGENT_REPLY_KEYS,
+        'reopen_on_requester_reply', 'reopen_on_agent_reply', 'strip_quoted_requester_replies',
+    ];
+
+    /** Agent reply by email, which also needs escalated.email.inbound_secret. */
+    protected const AGENT_REPLY_KEYS = [
+        'agent_replies_enabled', 'agent_replies_require_authentication',
+        'agent_replies_allowed_domains', 'agent_replies_notify_on_rejection',
+        'agent_replies_trusted_authserv_ids',
     ];
 
     public function __construct(
@@ -28,6 +38,7 @@ class SettingsController extends Controller
     {
         $supported = array_keys($this->rules());
         $inboundNotice = null;
+        $agentRepliesNotice = null;
 
         // ESCALATED_INBOUND_EMAIL registers the webhook routes and the IMAP
         // schedule; without it the inbound settings could not take effect,
@@ -35,6 +46,11 @@ class SettingsController extends Controller
         if (! config('escalated.inbound_email.enabled', false)) {
             $supported = array_values(array_diff($supported, self::INBOUND_KEYS));
             $inboundNotice = __('Inbound email is switched off in the application config. Set ESCALATED_INBOUND_EMAIL=true (escalated.inbound_email.enabled) to receive email, then choose the provider here.');
+        } elseif ((string) config('escalated.email.inbound_secret', '') === '') {
+            // Agent reply addresses are signed with the inbound secret; with
+            // none set they cannot be issued, so the switch would do nothing.
+            $supported = array_values(array_diff($supported, self::AGENT_REPLY_KEYS));
+            $agentRepliesNotice = __('Agent replies by email need a signing secret. Set ESCALATED_EMAIL_INBOUND_SECRET (escalated.email.inbound_secret) in the application config to turn them on here.');
         }
 
         return $this->renderer->render('Escalated/Admin/Settings', [
@@ -45,6 +61,7 @@ class SettingsController extends Controller
             // discarding them.
             'supported_settings' => $supported,
             'inbound_email_notice' => $inboundNotice,
+            'agent_replies_notice' => $agentRepliesNotice,
             // Warns when the recurring commands are not running.
             'scheduler' => RecurringCommands::status(),
             // Settings that have a page of their own, linked from this one.
@@ -80,6 +97,26 @@ class SettingsController extends Controller
             'imap_username' => ['sometimes', 'nullable', 'string', 'max:255'],
             'imap_password' => ['sometimes', 'nullable', 'string', 'max:255'],
             'imap_mailbox' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'agent_replies_enabled' => ['sometimes', 'boolean'],
+            'agent_replies_require_authentication' => ['sometimes', 'boolean'],
+            'agent_replies_notify_on_rejection' => ['sometimes', 'boolean'],
+            'agent_replies_allowed_domains' => ['sometimes', 'nullable', 'string', 'max:2000', function (string $attribute, mixed $value, \Closure $fail) {
+                foreach (InboundEmailSettings::parseDomains($value) as $domain) {
+                    if (! preg_match('/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/', $domain)) {
+                        $fail(__('":domain" is not a domain name.', ['domain' => $domain]));
+                    }
+                }
+            }],
+            'agent_replies_trusted_authserv_ids' => ['sometimes', 'nullable', 'string', 'max:2000', function (string $attribute, mixed $value, \Closure $fail) {
+                foreach (InboundEmailSettings::parseDomains($value) as $id) {
+                    if (! preg_match('/^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$/', $id)) {
+                        $fail(__('":id" is not a mail server name.', ['id' => $id]));
+                    }
+                }
+            }],
+            'reopen_on_requester_reply' => ['sometimes', 'string', 'in:'.implode(',', InboundEmailSettings::REOPEN_MODES)],
+            'reopen_on_agent_reply' => ['sometimes', 'string', 'in:'.implode(',', InboundEmailSettings::REOPEN_MODES)],
+            'strip_quoted_requester_replies' => ['sometimes', 'boolean'],
             'knowledge_base_enabled' => ['sometimes', 'boolean'],
             'knowledge_base_public' => ['sometimes', 'boolean'],
             'knowledge_base_feedback_enabled' => ['sometimes', 'boolean'],
@@ -112,6 +149,10 @@ class SettingsController extends Controller
                 continue;
             }
 
+            if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
+                $value = implode(', ', InboundEmailSettings::parseDomains($value));
+            }
+
             EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value);
         }
 
@@ -140,6 +181,14 @@ class SettingsController extends Controller
             'imap_username' => EscalatedSettings::get('imap_username', config('escalated.inbound_email.imap.username', '')),
             'imap_password' => $this->maskSecret(EscalatedSettings::get('imap_password', config('escalated.inbound_email.imap.password', ''))),
             'imap_mailbox' => EscalatedSettings::get('imap_mailbox', config('escalated.inbound_email.imap.mailbox', 'INBOX')),
+            'agent_replies_enabled' => InboundEmailSettings::agentRepliesEnabled(),
+            'agent_replies_require_authentication' => InboundEmailSettings::agentRepliesRequireAuthentication(),
+            'agent_replies_allowed_domains' => implode(', ', InboundEmailSettings::agentRepliesAllowedDomains()),
+            'agent_replies_notify_on_rejection' => InboundEmailSettings::agentRepliesNotifyOnRejection(),
+            'agent_replies_trusted_authserv_ids' => implode(', ', InboundEmailSettings::trustedAuthservIds()),
+            'reopen_on_requester_reply' => InboundEmailSettings::reopenOnReply('requester'),
+            'reopen_on_agent_reply' => InboundEmailSettings::reopenOnReply('agent'),
+            'strip_quoted_requester_replies' => InboundEmailSettings::stripQuotedRequesterReplies(),
             'knowledge_base_enabled' => EscalatedSettings::getBool('knowledge_base_enabled', true),
             'knowledge_base_public' => EscalatedSettings::getBool('knowledge_base_public', true),
             'knowledge_base_feedback_enabled' => EscalatedSettings::getBool('knowledge_base_feedback_enabled', true),

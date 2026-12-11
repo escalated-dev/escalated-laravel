@@ -9,12 +9,21 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
+use Escalated\Laravel\Mail\QuotedReply;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Notifications\AgentEmailReplyRejectedNotification;
+use Escalated\Laravel\Support\InboundEmailSettings;
+use Escalated\Laravel\Support\StaffAccess;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 
 class InboundEmailService
@@ -23,6 +32,39 @@ class InboundEmailService
      * Allowed HTML tags for inbound email body sanitization.
      */
     protected const ALLOWED_TAGS = '<p><br><b><strong><i><em><u><a><ul><ol><li><h1><h2><h3><h4><h5><h6><blockquote><pre><code><table><thead><tbody><tr><th><td><img><hr><div><span><sub><sup>';
+
+    /*
+     * Why an agent's emailed reply was refused. Stored on the inbound
+     * email (status "rejected", reason in error_message). The first two
+     * never send a notice: the address was forged or names nobody, so
+     * there is no one trustworthy to tell.
+     */
+    public const REJECT_INVALID_ADDRESS = 'invalid_address';
+
+    public const REJECT_UNKNOWN_USER = 'unknown_user';
+
+    public const REJECT_TICKET_NOT_FOUND = 'ticket_not_found';
+
+    public const REJECT_SENDER_MISMATCH = 'sender_mismatch';
+
+    public const REJECT_NO_ACCESS = 'no_access';
+
+    public const REJECT_DOMAIN_NOT_ALLOWED = 'domain_not_allowed';
+
+    public const REJECT_NOT_AUTHENTICATED = 'not_authenticated';
+
+    /** Header-based sender results, but no trusted authserv-id configured. */
+    public const REJECT_AUTHENTICATION_NOT_CONFIGURED = 'authentication_not_configured';
+
+    public const REJECT_EMPTY_BODY = 'empty_body';
+
+    protected const SILENT_REJECTIONS = [self::REJECT_INVALID_ADDRESS, self::REJECT_UNKNOWN_USER];
+
+    /** Rejection notices one staff member can receive per hour. */
+    protected const REJECTION_NOTICES_PER_HOUR = 3;
+
+    /** First line that turns an agent's emailed reply into an internal note. */
+    public const NOTE_COMMAND = '#note';
 
     public function __construct(
         protected TicketService $ticketService,
@@ -64,7 +106,18 @@ class InboundEmailService
                 return $inboundEmail;
             }
 
-            // 2. Check if this is a reply to an existing ticket. A thread
+            // 2. A reply sent to a staff member's own Reply-To (agent reply
+            // by email). Handled completely here: it either posts on the
+            // ticket as that staff member or is rejected, and never opens a
+            // ticket.
+            $agentAddress = $this->agentReplyAddress($message);
+            if ($agentAddress !== null) {
+                $this->processAgentReply($message, $agentAddress, $inboundEmail);
+
+                return $inboundEmail;
+            }
+
+            // 3. Check if this is a reply to an existing ticket. A thread
             // match alone is not enough: the sender must also be the
             // ticket's requester, and the author is always taken from the
             // ticket, never from the unauthenticated From header.
@@ -72,7 +125,7 @@ class InboundEmailService
             $author = $existingTicket ? $this->resolveReplyAuthor($existingTicket, $message) : false;
 
             if ($existingTicket && $author !== false) {
-                // 3. Reply to existing ticket as its requester
+                // 4. Reply to existing ticket as its requester
                 $reply = $this->addReplyToTicket($existingTicket, $message, $author, $inboundEmail);
                 $inboundEmail->markProcessed($existingTicket->id, $reply->id);
             } else {
@@ -83,7 +136,7 @@ class InboundEmailService
                     ]);
                 }
 
-                // 4. Create new ticket
+                // 5. Create new ticket
                 $ticket = $this->createNewTicket($message, $this->findUserByEmail($message->fromEmail), $inboundEmail);
                 $inboundEmail->markProcessed($ticket->id);
             }
@@ -264,6 +317,270 @@ class InboundEmailService
     }
 
     /**
+     * The agent Reply-To this message was sent to, if any. Only looked for
+     * while agent replies are on and an inbound secret is set; otherwise
+     * such a message takes today's path. The shape is enough to claim the
+     * message: whether the MAC is valid is decided in processAgentReply(),
+     * so a forged address is rejected rather than opening a ticket.
+     */
+    protected function agentReplyAddress(InboundMessage $message): ?string
+    {
+        if ((string) config('escalated.email.inbound_secret', '') === '' || ! InboundEmailSettings::agentRepliesEnabled()) {
+            return null;
+        }
+
+        foreach ($message->recipientAddresses() as $address) {
+            if (MessageIdUtil::isAgentReplyTo($address)) {
+                return $address;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Post a staff member's emailed reply on the ticket, or reject it.
+     *
+     * Identity comes from the signed address alone. Every one of these must
+     * hold, in this order, or the message is rejected with the reason shown:
+     *
+     *   1. the address MAC verifies                  invalid_address (no notice)
+     *   2. the user it names exists                  unknown_user (no notice)
+     *   3. the ticket it names exists                ticket_not_found
+     *   4. From equals the user's stored email       sender_mismatch
+     *   5. the user is staff and may reply to the
+     *      ticket (department / account scoping)     no_access
+     *   6. From's domain is allowed, when a list is
+     *      set (agent_replies.allowed_domains)       domain_not_allowed
+     *   7. sender authentication passes, when
+     *      agent_replies.require_authentication      not_authenticated, or
+     *      (header results with no trusted
+     *      authserv-id configured)                   authentication_not_configured
+     *   8. text is left after cutting quoted history empty_body
+     *
+     * A first line of exactly "#note" makes it an internal note.
+     */
+    protected function processAgentReply(InboundMessage $message, string $address, InboundEmail $inboundEmail): void
+    {
+        $verified = MessageIdUtil::verifyAgentReplyTo($address, (string) config('escalated.email.inbound_secret', ''));
+        if ($verified === null) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_INVALID_ADDRESS);
+
+            return;
+        }
+        [$ticketId, $userId] = $verified;
+
+        $agent = Escalated::findUser($userId);
+        if (! $agent instanceof Ticketable || ! $agent instanceof Model) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_UNKNOWN_USER, ticketId: $ticketId);
+
+            return;
+        }
+
+        $ticket = Ticket::find($ticketId);
+        if (! $ticket) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_TICKET_NOT_FOUND, $agent, ticketId: $ticketId);
+
+            return;
+        }
+
+        $storedEmail = $this->normalizeEmail((string) ($agent->email ?? ''));
+        if ($storedEmail === '' || $this->normalizeEmail($message->fromEmail) !== $storedEmail) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_SENDER_MISMATCH, $agent, $ticket);
+
+            return;
+        }
+
+        if (! StaffAccess::isStaff($agent) || ! Gate::forUser($agent)->allows('reply', $ticket)) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_NO_ACCESS, $agent, $ticket);
+
+            return;
+        }
+
+        $allowedDomains = InboundEmailSettings::agentRepliesAllowedDomains();
+        if ($allowedDomains !== [] && ! in_array($message->fromDomain(), $allowedDomains, true)) {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_DOMAIN_NOT_ALLOWED, $agent, $ticket);
+
+            return;
+        }
+
+        if (InboundEmailSettings::agentRepliesRequireAuthentication()) {
+            $result = SenderAuthentication::evaluate($message->authentication, $message->fromDomain(), InboundEmailSettings::trustedAuthservIds());
+            if ($result !== SenderAuthentication::RESULT_PASS) {
+                $this->rejectAgentReply($inboundEmail, $result === SenderAuthentication::RESULT_NOT_CONFIGURED
+                    ? self::REJECT_AUTHENTICATION_NOT_CONFIGURED
+                    : self::REJECT_NOT_AUTHENTICATED, $agent, $ticket);
+
+                return;
+            }
+        }
+
+        [$body, $isNote] = $this->agentReplyBody($message);
+        if (trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '') {
+            $this->rejectAgentReply($inboundEmail, self::REJECT_EMPTY_BODY, $agent, $ticket);
+
+            return;
+        }
+
+        // Through TicketService, so ReplyCreated fires and the customer is
+        // mailed exactly as for a reply typed in the app. A note fires
+        // InternalNoteAdded instead and mails no customer.
+        $reply = $isNote
+            ? $this->ticketService->addNote($ticket, $agent, $body)
+            : $this->ticketService->reply($ticket, $agent, $body);
+
+        $inboundEmail->update(['ticket_id' => $ticket->id, 'reply_id' => $reply->id]);
+        $this->storeInboundAttachments($reply, $message->attachments);
+
+        if (! $isNote) {
+            $this->reopenAfterReply($ticket, 'agent', $agent);
+        }
+
+        $inboundEmail->markProcessed($ticket->id, $reply->id);
+        Log::info('Escalated: Agent email reply posted.', [
+            'inbound_email_id' => $inboundEmail->id,
+            'ticket_id' => $ticket->id,
+            'reply_id' => $reply->id,
+            'internal_note' => $isNote,
+        ]);
+    }
+
+    /**
+     * The text to post for an agent's emailed reply, with quoted history
+     * cut, and whether it is an internal note.
+     *
+     * @return array{0: string, 1: bool}
+     */
+    protected function agentReplyBody(InboundMessage $message): array
+    {
+        if (! empty($message->bodyText)) {
+            return $this->extractNoteCommand(QuotedReply::stripText($message->bodyText, keepWholeIfEmpty: false));
+        }
+
+        if (! empty($message->bodyHtml)) {
+            $html = QuotedReply::stripHtml($message->bodyHtml, keepWholeIfEmpty: false);
+            [$html, $isNote] = $this->extractNoteCommandFromHtml($html);
+
+            return [$this->sanitizeHtml($html) ?? '', $isNote];
+        }
+
+        return ['', false];
+    }
+
+    /**
+     * @return array{0: string, 1: bool}
+     */
+    protected function extractNoteCommand(string $text): array
+    {
+        $lines = preg_split('/\r\n|\r|\n/', $text) ?: [];
+        foreach ($lines as $index => $line) {
+            if (trim($line) === '') {
+                continue;
+            }
+            if (strcasecmp(trim($line), self::NOTE_COMMAND) !== 0) {
+                return [$text, false];
+            }
+            unset($lines[$index]);
+
+            return [trim(implode("\n", $lines)), true];
+        }
+
+        return [$text, false];
+    }
+
+    /**
+     * @return array{0: string, 1: bool}
+     */
+    protected function extractNoteCommandFromHtml(string $html): array
+    {
+        $plain = preg_replace('/<br\s*\/?>|<\/(p|div|li|h[1-6])>/i', "\n", $html);
+        $plain = html_entity_decode(strip_tags((string) $plain), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        [, $isNote] = $this->extractNoteCommand($plain);
+        if (! $isNote) {
+            return [$html, false];
+        }
+
+        return [(string) preg_replace('/'.preg_quote(self::NOTE_COMMAND, '/').'\s*(<br\s*\/?>)?/i', '', $html, 1), true];
+    }
+
+    /**
+     * Mark an agent's emailed reply rejected, log it, and tell the staff
+     * member at their stored address (rate-limited), unless the reason is
+     * one that sends no notice or notices are turned off.
+     */
+    protected function rejectAgentReply(InboundEmail $inboundEmail, string $reason, ?Model $agent = null, ?Ticket $ticket = null, ?int $ticketId = null): void
+    {
+        $inboundEmail->markRejected($reason, $ticket?->id);
+        Log::warning('Escalated: Agent email reply rejected.', [
+            'inbound_email_id' => $inboundEmail->id,
+            'reason' => $reason,
+            'ticket_id' => $ticket?->id ?? $ticketId,
+            'user_id' => $agent?->getKey(),
+        ]);
+
+        if ($agent === null || in_array($reason, self::SILENT_REJECTIONS, true) || ! InboundEmailSettings::agentRepliesNotifyOnRejection()) {
+            return;
+        }
+
+        $storedEmail = trim((string) ($agent->email ?? ''));
+        if ($storedEmail === '') {
+            return;
+        }
+
+        $reference = $ticket?->reference ?? '#'.($ticketId ?? '?');
+        $url = $ticket && $reason !== self::REJECT_NO_ACCESS
+            ? url(config('escalated.routes.prefix').'/agent/tickets/'.$ticket->reference)
+            : null;
+
+        // A loop of rejections (a misconfigured forwarder, say) sends at
+        // most a few notices an hour per person.
+        $sent = RateLimiter::attempt(
+            'escalated:agent-reply-rejected:'.$agent->getMorphClass().':'.$agent->getKey(),
+            self::REJECTION_NOTICES_PER_HOUR,
+            fn () => Notification::route('mail', $storedEmail)
+                ->notify(new AgentEmailReplyRejectedNotification($reference, $reason, $url)),
+            3600,
+        );
+
+        if ($sent === false) {
+            Log::info('Escalated: Agent email reply rejection notice rate-limited.', [
+                'inbound_email_id' => $inboundEmail->id,
+                'user_id' => $agent->getKey(),
+            ]);
+        }
+    }
+
+    /**
+     * Reopen a resolved or closed ticket after an emailed reply, as
+     * inbound_email.reopen_on_reply says for this kind of reply:
+     * always (resolved or closed), resolved_only, or never.
+     *
+     * @param  'requester'|'agent'  $kind
+     */
+    protected function reopenAfterReply(Ticket $ticket, string $kind, ?Ticketable $causer): void
+    {
+        $reopen = match (InboundEmailSettings::reopenOnReply($kind)) {
+            InboundEmailSettings::REOPEN_ALWAYS => in_array($ticket->status, [TicketStatus::Resolved, TicketStatus::Closed], true),
+            InboundEmailSettings::REOPEN_RESOLVED_ONLY => $ticket->status === TicketStatus::Resolved,
+            default => false,
+        };
+
+        if (! $reopen) {
+            return;
+        }
+
+        try {
+            $this->ticketService->reopen($ticket, $causer);
+        } catch (\InvalidArgumentException $e) {
+            // Status transition not allowed — leave as-is
+            Log::info('Escalated: Could not reopen ticket from inbound email reply.', [
+                'ticket_id' => $ticket->id,
+                'status' => $ticket->status->value,
+            ]);
+        }
+    }
+
+    /**
      * Find an Eloquent user by email address using the configured user model.
      */
     protected function findUserByEmail(string $email): ?Ticketable
@@ -291,7 +608,7 @@ class InboundEmailService
      */
     protected function addReplyToTicket(Ticket $ticket, InboundMessage $message, ?Ticketable $user, ?InboundEmail $inboundEmail = null): Reply
     {
-        $body = $this->getSanitizedBody($message);
+        $body = $this->getSanitizedBody($message, InboundEmailSettings::stripQuotedRequesterReplies());
 
         if ($user) {
             // Authenticated user reply — use the TicketService so events fire properly
@@ -315,18 +632,9 @@ class InboundEmailService
         // Handle attachments
         $this->storeInboundAttachments($reply, $message->attachments);
 
-        // Reopen ticket if it was resolved/closed
-        if (in_array($ticket->status, [TicketStatus::Resolved, TicketStatus::Closed])) {
-            try {
-                $this->ticketService->reopen($ticket, $user);
-            } catch (\InvalidArgumentException $e) {
-                // Status transition not allowed — leave as-is
-                Log::info('Escalated: Could not reopen ticket from inbound email reply.', [
-                    'ticket_id' => $ticket->id,
-                    'status' => $ticket->status->value,
-                ]);
-            }
-        }
+        // Reopen a resolved/closed ticket as reopen_on_reply.requester says
+        // (default: always, as before).
+        $this->reopenAfterReply($ticket, 'requester', $user);
 
         return $reply;
     }
@@ -596,17 +904,18 @@ class InboundEmailService
     /**
      * Get sanitized body content from an inbound message.
      * Prefers text body over HTML for safety; sanitizes HTML if used.
+     * With $stripQuotes, quoted history is cut first ({@see QuotedReply}).
      */
-    protected function getSanitizedBody(InboundMessage $message): string
+    protected function getSanitizedBody(InboundMessage $message, bool $stripQuotes = false): string
     {
         // Prefer plain text — no XSS risk
         if (! empty($message->bodyText)) {
-            return $message->bodyText;
+            return $stripQuotes ? QuotedReply::stripText($message->bodyText) : $message->bodyText;
         }
 
         // Fall back to sanitized HTML
         if (! empty($message->bodyHtml)) {
-            return $this->sanitizeHtml($message->bodyHtml) ?? '';
+            return $this->sanitizeHtml($stripQuotes ? QuotedReply::stripHtml($message->bodyHtml) : $message->bodyHtml) ?? '';
         }
 
         return '';

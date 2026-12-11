@@ -798,6 +798,46 @@ return [
             'password' => env('ESCALATED_IMAP_PASSWORD'),
             'mailbox' => env('ESCALATED_IMAP_MAILBOX', 'INBOX'),
         ],
+
+        // Agent reply by email (docs/inbound-email.md). While enabled, and
+        // with escalated.email.inbound_secret set, a staff member's
+        // notifications carry a Reply-To bound to them, and their reply
+        // from their own mailbox posts on the ticket and is mailed to the
+        // customer. Off: agent notifications keep the ticket's Reply-To.
+        // Each key below can also be changed on the admin Settings page; a
+        // saved setting wins over this config.
+        'agent_replies' => [
+            'enabled' => env('ESCALATED_AGENT_EMAIL_REPLIES', false),
+            // DMARC must pass, or SPF and DKIM must both pass aligned with
+            // the From domain.
+            'require_authentication' => env('ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH', true),
+            // Sender domains allowed to reply, e.g. ['example.com']. Empty: any.
+            'allowed_domains' => [],
+            // Email the staff member (at their stored address) when their
+            // reply is rejected. At most three notices per person per hour.
+            'notify_on_rejection' => true,
+            // Postmark, Mailgun and IMAP report sender checks only through
+            // an Authentication-Results header, which the sender can also
+            // write. Such a header counts only when its authserv-id (the
+            // name your own receiving server writes, e.g. 'mx.example.com')
+            // is listed here. Empty: those replies fail sender
+            // authentication (authentication_not_configured). SES verdicts
+            // do not need this. Comma-separated in the env variable.
+            'trusted_authserv_ids' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS', ''))))),
+        ],
+
+        // What an emailed reply does to a resolved or closed ticket:
+        // 'always' reopens both, 'resolved_only' reopens a resolved ticket
+        // and leaves a closed one closed, 'never' leaves the status alone.
+        'reopen_on_reply' => [
+            'requester' => env('ESCALATED_REOPEN_ON_REQUESTER_REPLY', 'always'),
+            'agent' => env('ESCALATED_REOPEN_ON_AGENT_REPLY', 'never'),
+        ],
+
+        // Cut quoted history ("On ... wrote:", Outlook's From/Sent block,
+        // the "Reply above this line" marker) from a requester's emailed
+        // reply before it is saved. An agent's emailed reply is always cut.
+        'strip_quoted_requester_replies' => env('ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES', false),
     ],
 
     /*

@@ -34,14 +34,15 @@ class NewTicketNotification extends Notification implements ShouldQueue
                 'subject' => $ticket->subject,
             ]))
             ->markdown('escalated::emails.new-ticket', [
+                'agentReplyHint' => NotificationThreading::usesAgentReplyAddress($ticket, $notifiable),
                 'ticket' => $ticket,
                 'url' => $url,
                 'logoUrl' => EscalatedSettings::get('email_logo_url'),
                 'accentColor' => EscalatedSettings::get('email_accent_color', '#2d3748'),
                 'footerText' => EscalatedSettings::get('email_footer_text'),
             ])
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyAnchor($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyAnchor($message, $ticket, notifiable: $notifiable);
             });
     }
 
