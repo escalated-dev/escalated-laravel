@@ -48,6 +48,7 @@ final class RoutePermissions
             'escalated.agent.notifications.*' => [],
             'escalated.agent.extension.*' => [],
             'escalated.agent.extensions.*' => [],
+            'escalated.agent.mcp.*' => [],
 
             // ---- Tickets (admin and agent panels, staff API) --------------
             'escalated.agent.dashboard' => ['ticket.view'],
@@ -56,6 +57,8 @@ final class RoutePermissions
             'escalated.api.auth.exchange' => [],
             'escalated.api.auth.revoke' => [],
             'escalated.api.meta' => [],
+            // Each MCP tool checks the permission it needs (McpTool::permissionsFor).
+            'escalated.api.mcp' => [],
             'escalated.api.realtime' => ['ticket.view'],
             'escalated.admin.agents.search' => ['ticket.view'],
             'escalated.api.agents' => ['ticket.view'],

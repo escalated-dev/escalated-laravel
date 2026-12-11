@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Middleware;
 
 use Closure;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Support\StaffAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -39,6 +40,14 @@ class AuthenticateApiToken
             ]);
 
             return response()->json(['message' => 'Token has expired.'], 401);
+        }
+
+        // A token made on the "Connect an AI assistant" page works only on
+        // the MCP endpoint (and may revoke itself), so the assistant holding
+        // it cannot go around the admin's MCP settings through the REST API.
+        if ($apiToken->kind === McpSettings::TOKEN_KIND
+            && ! in_array($request->route()?->getName(), ['escalated.api.mcp', 'escalated.api.auth.revoke'], true)) {
+            return response()->json(['message' => 'This token only works with the MCP endpoint.'], 403);
         }
 
         if ($ability && ! $apiToken->hasAbility($ability)) {

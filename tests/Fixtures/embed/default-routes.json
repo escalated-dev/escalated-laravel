@@ -2058,6 +2058,35 @@
             "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
         ]
     },
+    "escalated.admin.settings.mcp": {
+        "uri": "support/admin/settings/mcp",
+        "methods": [
+            "GET",
+            "HEAD"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "web",
+            "auth",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureIsAdmin",
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
+    "escalated.admin.settings.mcp.update": {
+        "uri": "support/admin/settings/mcp",
+        "methods": [
+            "POST"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "web",
+            "auth",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureIsAdmin",
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
     "escalated.admin.settings.public-tickets": {
         "uri": "support/admin/settings/public-tickets",
         "methods": [
@@ -3486,6 +3515,49 @@
             "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
         ]
     },
+    "escalated.agent.mcp.index": {
+        "uri": "support/agent/ai-assistants",
+        "methods": [
+            "GET",
+            "HEAD"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "web",
+            "auth",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureIsAgent",
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
+    "escalated.agent.mcp.tokens.destroy": {
+        "uri": "support/agent/ai-assistants/tokens/{token}",
+        "methods": [
+            "DELETE"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "web",
+            "auth",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureIsAgent",
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
+    "escalated.agent.mcp.tokens.store": {
+        "uri": "support/agent/ai-assistants/tokens",
+        "methods": [
+            "POST"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "web",
+            "auth",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureIsAgent",
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
     "escalated.agent.notifications.index": {
         "uri": "support/agent/notifications",
         "methods": [
@@ -3982,6 +4054,22 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:agent",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"
+        ]
+    },
+    "escalated.api.mcp": {
+        "uri": "support/api/v1/mcp",
+        "methods": [
+            "GET",
+            "POST",
+            "DELETE",
+            "HEAD"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\GuardMcpEndpoint",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:agent",
             "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\EnforceRoutePermissions"

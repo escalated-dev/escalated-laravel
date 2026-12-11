@@ -5,6 +5,7 @@ use Escalated\Laravel\Http\Controllers\Agent\BrowserExtensionController;
 use Escalated\Laravel\Http\Controllers\Agent\ChatController;
 use Escalated\Laravel\Http\Controllers\Agent\DashboardController;
 use Escalated\Laravel\Http\Controllers\Agent\KnowledgeBaseSearchController;
+use Escalated\Laravel\Http\Controllers\Agent\McpConnectionController;
 use Escalated\Laravel\Http\Controllers\Agent\NotificationController;
 use Escalated\Laravel\Http\Controllers\Agent\StatusController;
 use Escalated\Laravel\Http\Controllers\Agent\TicketController;
@@ -57,6 +58,14 @@ Route::middleware(array_merge(config('escalated.routes.admin_middleware', ['web'
                 ->whereNumber('token')
                 ->name('escalated.agent.extensions.destroy');
         }
+
+        // Connect an AI assistant (MCP). Every route answers 404 until an
+        // admin turns MCP on; see docs/mcp.md.
+        Route::get('/ai-assistants', [McpConnectionController::class, 'index'])->name('escalated.agent.mcp.index');
+        Route::post('/ai-assistants/tokens', [McpConnectionController::class, 'store'])->name('escalated.agent.mcp.tokens.store');
+        Route::delete('/ai-assistants/tokens/{token}', [McpConnectionController::class, 'destroy'])
+            ->whereNumber('token')
+            ->name('escalated.agent.mcp.tokens.destroy');
 
         Route::middleware(ResolveTicketByReference::class)->group(function () {
             Route::get('/tickets/{ticket}', [TicketController::class, 'show'])->name('escalated.agent.tickets.show');

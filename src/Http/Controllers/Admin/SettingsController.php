@@ -9,6 +9,7 @@ use Escalated\Laravel\Support\SecretMask;
 use Escalated\Laravel\Support\WidgetOrigins;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Route;
 
 class SettingsController extends Controller
 {
@@ -46,6 +47,8 @@ class SettingsController extends Controller
             'inbound_email_notice' => $inboundNotice,
             // Warns when the recurring commands are not running.
             'scheduler' => RecurringCommands::status(),
+            // Settings that have a page of their own, linked from this one.
+            'setting_pages' => $this->settingPages(),
         ]);
     }
 
@@ -166,5 +169,27 @@ class SettingsController extends Controller
     protected function maskSecret(?string $value): string
     {
         return SecretMask::mask($value);
+    }
+
+    /**
+     * Settings pages of their own, linked from the main settings page:
+     * `{key, label, description, url}`.
+     *
+     * @return list<array{key: string, label: string, description: string, url: string}>
+     */
+    protected function settingPages(): array
+    {
+        $pages = [];
+
+        if (Route::has('escalated.admin.settings.mcp')) {
+            $pages[] = [
+                'key' => 'mcp',
+                'label' => 'MCP server',
+                'description' => 'Let agents connect AI assistants such as Claude, Cursor or VS Code to work tickets as themselves.',
+                'url' => route('escalated.admin.settings.mcp'),
+            ];
+        }
+
+        return $pages;
     }
 }
