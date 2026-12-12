@@ -163,10 +163,10 @@ class SettingsController extends Controller
     {
         return [
             'guest_tickets_enabled' => EscalatedSettings::getBool('guest_tickets_enabled', true),
-            'allow_customer_close' => EscalatedSettings::getBool('allow_customer_close', true),
-            'auto_close_resolved_after_days' => EscalatedSettings::getInt('auto_close_resolved_after_days', 7),
-            'max_attachments_per_reply' => EscalatedSettings::getInt('max_attachments_per_reply', 5),
-            'max_attachment_size_kb' => EscalatedSettings::getInt('max_attachment_size_kb', 10240),
+            'allow_customer_close' => EscalatedSettings::allowCustomerClose(),
+            'auto_close_resolved_after_days' => EscalatedSettings::autoCloseResolvedAfterDays(),
+            'max_attachments_per_reply' => EscalatedSettings::maxAttachmentsPerReply(),
+            'max_attachment_size_kb' => EscalatedSettings::maxAttachmentSizeKb(),
             'ticket_reference_prefix' => EscalatedSettings::get('ticket_reference_prefix', 'ESC'),
             'show_powered_by' => EscalatedSettings::getBool('show_powered_by', true),
             'inbound_email_enabled' => EscalatedSettings::getBool('inbound_email_enabled', (bool) config('escalated.inbound_email.enabled', false)),

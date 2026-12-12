@@ -12,6 +12,7 @@ use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestEmailVerification;
 use Escalated\Laravel\Services\GuestTicketService;
+use Escalated\Laravel\Services\TicketService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -26,7 +27,7 @@ class MobileGuestTicketController extends Controller
             return response()->json(['message' => 'Guest tickets are not enabled.'], 403);
         }
 
-        $maxSize = config('escalated.tickets.max_attachment_size_kb', 10240);
+        $maxSize = EscalatedSettings::maxAttachmentSizeKb();
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
@@ -37,7 +38,7 @@ class MobileGuestTicketController extends Controller
             'description' => ['required', 'string', 'max:65535'],
             'priority' => ['nullable', 'in:low,medium,high,urgent,critical'],
             'department_id' => ['nullable', 'exists:'.Department::class.',id'],
-            'attachments' => ['nullable', 'array', 'max:10'],
+            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
             'attachments.*' => ['file', 'max:'.$maxSize],
         ]);
 
@@ -86,8 +87,8 @@ class MobileGuestTicketController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:65535'],
             'email' => ['required', 'email'],
-            'attachments' => ['nullable', 'array', 'max:10'],
-            'attachments.*' => ['file', 'max:'.config('escalated.tickets.max_attachment_size_kb', 10240)],
+            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
+            'attachments.*' => ['file', 'max:'.EscalatedSettings::maxAttachmentSizeKb()],
         ]);
 
         if (! hash_equals((string) $ticket->guest_email, GuestEmailVerification::email($validated['email']))) {
@@ -106,6 +107,8 @@ class MobileGuestTicketController extends Controller
         if ($request->hasFile('attachments')) {
             $this->attachmentService->storeMany($reply, $request->file('attachments', []));
         }
+
+        app(TicketService::class)->reopenAfterRequesterReply($ticket);
 
         return response()->json([
             'message' => 'Reply sent.',
