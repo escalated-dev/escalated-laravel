@@ -198,10 +198,19 @@ class AiAssist
         return $name ? ' The agent who will send it is '.TicketContext::plain($name).'.' : '';
     }
 
-    /** Untrusted text cannot open or close the blocks that mark it as data. */
+    /**
+     * Untrusted text cannot open or close the blocks that mark it as data:
+     * a ticket or draft tag becomes `[ticket` / `[/ticket`, whatever the
+     * case, with whitespace around the slash, or with the bracket or slash
+     * written as an HTML entity (which a model may read as the character).
+     */
     public static function fence(string $text): string
     {
-        return preg_replace('/<(\/?)\s*(ticket|draft)\b/i', '[$1$2', $text) ?? $text;
+        return preg_replace_callback(
+            '/(?:<|&lt;?|&#0*60;?|&#x0*3c;?)\s*(\/|&#0*47;?|&#x0*2f;?|&sol;)?\s*(ticket|draft)\b/i',
+            fn (array $m) => '['.(($m[1] ?? '') !== '' ? '/' : '').$m[2],
+            $text,
+        ) ?? $text;
     }
 
     private function rateKey(mixed $agent): string
