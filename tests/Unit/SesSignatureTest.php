@@ -1,0 +1,80 @@
+<?php
+
+use Escalated\Laravel\Mail\Adapters\SesAdapter;
+use Escalated\Laravel\Tests\Support\SamlIdp;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
+
+/*
+ * The SNS signature check with a real key: Amazon signs SignatureVersion 1
+ * with SHA1 and SignatureVersion 2 with SHA256, over the same string.
+ */
+
+const SES_TEST_TOPIC = 'arn:aws:sns:us-east-1:123456789012:escalated-inbound';
+const SES_TEST_CERT_URL = 'https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem';
+
+function sesSignedRequest(string $privateKey, string $version, array $overrides = []): Request
+{
+    $payload = array_merge([
+        'Type' => 'Notification',
+        'MessageId' => 'b3a1f7c2-0000-4000-8000-000000000001',
+        'TopicArn' => SES_TEST_TOPIC,
+        'Subject' => 'Amazon SES Email Receipt Notification',
+        'Message' => '{"mail":{"source":"agent@example.com"}}',
+        'Timestamp' => '2026-12-11T12:00:00.000Z',
+        'SignatureVersion' => $version,
+        'SigningCertURL' => SES_TEST_CERT_URL,
+    ], $overrides);
+
+    $stringToSign = '';
+    foreach (['Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type'] as $key) {
+        $stringToSign .= "{$key}\n{$payload[$key]}\n";
+    }
+    openssl_sign($stringToSign, $signature, $privateKey, $version === '2' ? OPENSSL_ALGO_SHA256 : OPENSSL_ALGO_SHA1);
+    $payload['Signature'] = base64_encode($signature);
+
+    return Request::create('/support/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+}
+
+beforeEach(function () {
+    config(['escalated.inbound_email.ses.topic_arn' => SES_TEST_TOPIC]);
+    [$this->privateKey, $this->certificate] = SamlIdp::keyPair();
+    Http::fake([SES_TEST_CERT_URL => Http::response($this->certificate)]);
+});
+
+it('accepts a SignatureVersion 1 notification signed with SHA1', function () {
+    expect((new SesAdapter)->verifyRequest(sesSignedRequest($this->privateKey, '1')))->toBeTrue();
+});
+
+it('accepts a SignatureVersion 2 notification signed with SHA256', function () {
+    expect((new SesAdapter)->verifyRequest(sesSignedRequest($this->privateKey, '2')))->toBeTrue();
+});
+
+it('rejects a notification whose signature does not match its version', function () {
+    $request = sesSignedRequest($this->privateKey, '2');
+    $payload = $request->json()->all();
+    $payload['SignatureVersion'] = '1';
+    $tampered = Request::create('/support/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+
+    expect((new SesAdapter)->verifyRequest($tampered))->toBeFalse();
+});
+
+it('rejects a notification whose message was changed after signing', function () {
+    $request = sesSignedRequest($this->privateKey, '1');
+    $payload = $request->json()->all();
+    $payload['Message'] = '{"mail":{"source":"attacker@example.com"}}';
+    $tampered = Request::create('/support/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+
+    expect((new SesAdapter)->verifyRequest($tampered))->toBeFalse();
+});
+
+it('rejects an unknown SignatureVersion', function () {
+    expect((new SesAdapter)->verifyRequest(sesSignedRequest($this->privateKey, '3')))->toBeFalse();
+});
+
+it('never fetches a signing certificate from a host that is not Amazon SNS', function () {
+    $request = sesSignedRequest($this->privateKey, '1', ['SigningCertURL' => 'https://sns.us-east-1.amazonaws.com.evil.test/cert.pem']);
+
+    expect((new SesAdapter)->verifyRequest($request))->toBeFalse();
+    Http::assertNothingSent();
+});
