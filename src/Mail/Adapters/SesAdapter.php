@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Mail\Adapters;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -158,7 +159,7 @@ class SesAdapter implements InboundAdapter
         }
 
         try {
-            Http::get($subscribeUrl);
+            $this->snsHttp()->get($subscribeUrl);
             Log::info('Escalated: SNS subscription confirmed.', ['topic' => $payload['TopicArn'] ?? 'unknown']);
         } catch (\Throwable $e) {
             Log::error('Escalated: Failed to confirm SNS subscription.', ['error' => $e->getMessage()]);
@@ -177,13 +178,24 @@ class SesAdapter implements InboundAdapter
             return false;
         }
 
+        // SignatureVersion 1 is signed with SHA1, 2 (a topic setting) with
+        // SHA256. A missing version is the original format, 1.
+        $algorithm = match ((string) ($payload['SignatureVersion'] ?? '1')) {
+            '1' => OPENSSL_ALGO_SHA1,
+            '2' => OPENSSL_ALGO_SHA256,
+            default => null,
+        };
+        if ($algorithm === null) {
+            return false;
+        }
+
         $signature = base64_decode($payload['Signature'] ?? '', true);
         if ($signature === false) {
             return false;
         }
 
         try {
-            $response = Http::get($certUrl);
+            $response = $this->snsHttp()->get($certUrl);
             if (! $response->successful()) {
                 return false;
             }
@@ -195,7 +207,7 @@ class SesAdapter implements InboundAdapter
 
             $stringToSign = $this->buildSnsSigningString($payload);
 
-            $result = openssl_verify($stringToSign, $signature, $certificate, OPENSSL_ALGO_SHA1);
+            $result = openssl_verify($stringToSign, $signature, $certificate, $algorithm);
 
             return $result === 1;
         } catch (\Throwable $e) {
@@ -206,6 +218,17 @@ class SesAdapter implements InboundAdapter
     }
 
     /**
+     * The client for the two requests this adapter makes to SNS (the signing
+     * certificate and SubscribeURL): both URLs are checked to be on
+     * sns.<region>.amazonaws.com, so a redirect elsewhere is not followed,
+     * and a slow answer cannot hold the webhook open.
+     */
+    protected function snsHttp(): PendingRequest
+    {
+        return Http::timeout(10)->connectTimeout(5)->withoutRedirecting();
+    }
+
+    /**
      * Validate that the SigningCertURL is a legitimate Amazon SNS URL.
      */
     protected function isValidSnsUrl(string $url): bool
@@ -213,6 +236,12 @@ class SesAdapter implements InboundAdapter
         $parsed = parse_url($url);
 
         if (! $parsed || ($parsed['scheme'] ?? '') !== 'https') {
+            return false;
+        }
+
+        // No user info and no port: the request must go to the SNS host on
+        // the standard https port and nowhere else.
+        if (isset($parsed['user']) || isset($parsed['pass']) || isset($parsed['port'])) {
             return false;
         }
 
