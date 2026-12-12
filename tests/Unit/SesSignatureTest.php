@@ -72,9 +72,31 @@ it('rejects an unknown SignatureVersion', function () {
     expect((new SesAdapter)->verifyRequest(sesSignedRequest($this->privateKey, '3')))->toBeFalse();
 });
 
-it('never fetches a signing certificate from a host that is not Amazon SNS', function () {
-    $request = sesSignedRequest($this->privateKey, '1', ['SigningCertURL' => 'https://sns.us-east-1.amazonaws.com.evil.test/cert.pem']);
+it('never fetches a signing certificate from a URL that is not plain https on Amazon SNS', function (string $url) {
+    $request = sesSignedRequest($this->privateKey, '1', ['SigningCertURL' => $url]);
 
     expect((new SesAdapter)->verifyRequest($request))->toBeFalse();
+    Http::assertNothingSent();
+})->with([
+    'look-alike host' => 'https://sns.us-east-1.amazonaws.com.evil.test/cert.pem',
+    'plain http' => 'http://sns.us-east-1.amazonaws.com/cert.pem',
+    'user info' => 'https://user@sns.us-east-1.amazonaws.com/cert.pem',
+    'user and password' => 'https://user:pass@sns.us-east-1.amazonaws.com/cert.pem',
+    'explicit port' => 'https://sns.us-east-1.amazonaws.com:8443/cert.pem',
+    'upper-case scheme trick' => 'HTTPS://sns.us-east-1.amazonaws.com@evil.test/cert.pem',
+]);
+
+it('never confirms a subscription at a URL that is not plain https on Amazon SNS', function () {
+    $payload = [
+        'Type' => 'SubscriptionConfirmation',
+        'TopicArn' => SES_TEST_TOPIC,
+        'SubscribeURL' => 'https://user@sns.us-east-1.amazonaws.com:8443/?Action=ConfirmSubscription',
+        'SigningCertURL' => SES_TEST_CERT_URL,
+        'Signature' => base64_encode('x'),
+    ];
+    $request = Request::create('/support/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+
+    (new SesAdapter)->parseRequest($request);
+
     Http::assertNothingSent();
 });

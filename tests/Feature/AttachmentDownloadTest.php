@@ -67,6 +67,17 @@ it('authenticates API bearer downloads and checks current ticket permissions', f
     $this->withToken('invalid')->getJson($this->attachment->url)->assertUnauthorized();
 });
 
+it('refuses MCP tokens on attachment downloads', function () {
+    $agent = $this->createAgent();
+    $mcp = ApiToken::createToken($agent, 'MCP: Laptop', ['agent'], null, 'mcp')['plainTextToken'];
+    $staff = ApiToken::createToken($agent, 'Staff', ['agent'])['plainTextToken'];
+
+    $this->withToken($staff)->get($this->attachment->url)->assertOk();
+    $this->withToken($mcp)->getJson($this->attachment->url)
+        ->assertForbidden()
+        ->assertJsonPath('message', 'This token only works with the MCP endpoint.');
+});
+
 it('keeps customer bearer tokens within requester access even when their owner is an agent', function () {
     $agent = $this->createAgent();
     $customerToken = ApiToken::createToken($agent, 'Customer app', ['customer'])['plainTextToken'];

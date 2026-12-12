@@ -239,6 +239,12 @@ class SesAdapter implements InboundAdapter
             return false;
         }
 
+        // No user info and no port: the request must go to the SNS host on
+        // the standard https port and nowhere else.
+        if (isset($parsed['user']) || isset($parsed['pass']) || isset($parsed['port'])) {
+            return false;
+        }
+
         $host = $parsed['host'] ?? '';
 
         return (bool) preg_match('/^sns\.[a-z0-9-]+\.amazonaws\.com$/', $host);
