@@ -85,6 +85,12 @@ jobs:
           if [ "${{ matrix.allow-insecure }}" = "true" ]; then
             composer config audit.block-insecure false
           fi
+          # Pint below 1.32.2 is blocked (PKSA-dsy9-9bhh-pkx6) and 1.32.2+
+          # needs PHP 8.3. The tests never run Pint (lint.yml does, on 8.3),
+          # so the PHP 8.2 legs install without it.
+          if [ "${{ matrix.php }}" = "8.2" ]; then
+            composer remove laravel/pint --dev --no-interaction --no-update
+          fi
           composer require "laravel/framework:${{ matrix.laravel }}" "orchestra/testbench:${{ matrix.testbench }}" "pestphp/pest:${{ matrix.pest }}" "pestphp/pest-plugin-laravel:${{ matrix.pest-laravel }}" --dev --no-interaction --no-update
           # Historical Laravel only overrides Console::add; Symfony 7.4's lazy
           # loader uses addCommand and skips its container injection entirely.
