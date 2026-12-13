@@ -20,6 +20,19 @@ Then open:
 - **http://localhost:8000/demo** — click a seeded user to log in.
 - **http://localhost:8025** — Mailpit UI for any outbound email the demo generates.
 
+## Check the frontend
+
+To check the shared frontend against the running Laravel demo, run the following
+in `docker/host-app`. Set `APP_PORT` if the demo uses a port other than 8000.
+The test signs in as the seeded admin, opens the ticket list and settings, saves
+an AI instruction, checks it after reload and restores its original value.
+
+```bash
+npm ci
+npx playwright-core install chromium
+npm run test:browser
+```
+
 ## What's inside
 
 - **app** — PHP 8.3 + the package + a minimal Laravel 12 host app.

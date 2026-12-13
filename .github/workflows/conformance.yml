@@ -40,6 +40,13 @@ jobs:
           docker compose logs app | tail -100
           exit 1
 
+      - name: Check the demo frontend against Laravel
+        working-directory: docker/host-app
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install playwright-core install --with-deps chromium
+          npm run test:browser
+
       - name: Seed the conformance fixture
         run: |
           docker compose exec -T app php artisan escalated:conformance-seed > seed.env

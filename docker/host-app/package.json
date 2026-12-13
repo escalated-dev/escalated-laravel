@@ -3,7 +3,8 @@
     "type": "module",
     "scripts": {
         "dev": "vite",
-        "build": "vite build"
+        "build": "vite build",
+        "test:browser": "node --test tests/settings.test.mjs"
     },
     "dependencies": {
         "@escalated-dev/escalated": "^0.12.14"
@@ -14,6 +15,7 @@
         "@vitejs/plugin-vue": "^6.1.1",
         "axios": "^1.22.0",
         "laravel-vite-plugin": "^3.2.1",
+        "playwright-core": "1.65.2",
         "postcss": "^8.5.34",
         "tailwindcss": "^4.3.5",
         "vite": "^8.4.1",
