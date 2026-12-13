@@ -104,7 +104,8 @@ class SesAdapter implements InboundAdapter
             }
         }
 
-        return SenderAuthentication::fromSesReceipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkimSignatures);
+        return SenderAuthentication::fromSesReceipt($receipt, isset($mail['source']) ? (string) $mail['source'] : null, $dkimSignatures)
+            ?? ['source' => SenderAuthentication::SOURCE_SES];
     }
 
     /**

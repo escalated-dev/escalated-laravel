@@ -3,8 +3,12 @@
 namespace Escalated\Laravel\Services\Ai;
 
 use Escalated\Laravel\Models\AiConnection;
+use GuzzleHttp\Exception\TransferException;
+use GuzzleHttp\Psr7\FnStream;
+use GuzzleHttp\Psr7\Utils;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -13,13 +17,27 @@ use Illuminate\Support\Str;
 /** The parts both drivers share: the HTTP call, timeouts and error text. */
 abstract class HttpDriver implements AiDriver
 {
+    protected const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
+
     /** Headers the driver sends on every request, including authentication. */
     abstract protected function headers(AiConnection $connection): array;
 
     protected function http(AiConnection $connection): PendingRequest
     {
+        $buffer = Utils::streamFor();
+        $sink = FnStream::decorate($buffer, [
+            'write' => static function (string $chunk) use ($buffer): int {
+                if (strlen($chunk) > static::MAX_RESPONSE_BYTES - $buffer->tell()) {
+                    throw new AiProviderException('The provider response exceeded the size limit.');
+                }
+
+                return $buffer->write($chunk);
+            },
+        ]);
+
         return Http::acceptJson()
             ->asJson()
+            ->withOptions(['sink' => $sink])
             ->timeout(max(1, (int) config('escalated.ai.timeout', 60)))
             ->connectTimeout(10)
             ->withoutRedirecting()
@@ -35,7 +53,13 @@ abstract class HttpDriver implements AiDriver
             $request = $this->http($connection);
 
             return $method === 'GET' ? $request->get($url) : $request->post($url, $body);
-        } catch (ConnectionException $e) {
+        } catch (ConnectionException|RequestException|TransferException $e) {
+            for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+                if ($cause instanceof AiProviderException) {
+                    throw $cause;
+                }
+            }
+
             $message = str_contains(strtolower($e->getMessage()), 'timed out')
                 ? 'The provider did not answer within '.max(1, (int) config('escalated.ai.timeout', 60)).' seconds.'
                 : 'Could not connect to the provider: '.$e->getMessage();
