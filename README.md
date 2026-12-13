@@ -158,6 +158,8 @@
 
 ## Quick start
 
+The agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
+
 ```bash
 composer require escalated-dev/escalated-laravel
 npm install @escalated-dev/escalated
