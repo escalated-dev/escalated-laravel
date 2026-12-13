@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.23] - 2026-12-13
+
+### Fixed
+
+- Inbound mail with an empty Message-ID now opens a separate ticket for each distinct delivery. Identified provider retries continue to reuse the existing receipt.
+- SES mail without sender authentication verdicts now reports `authentication_not_configured` even when a trusted header server is configured. The message is still rejected.
+- AI assist stops reading provider responses at 8 MiB and reports an error if the response exceeds that limit.
+- The Laravel demo registers its named routes with Vue. A browser regression test opens AI settings, saves a change and verifies it after reload against the shared frontend.
+
+### Upgrading
+
+- This patch uses the same database schema and minimum shared frontend version (`@escalated-dev/escalated` 0.12.14) as 1.9.22. AI assist (`ai_enabled`), MCP (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain opt-in.
+- When upgrading from 1.9.21 or earlier, follow the migration, mail delivery and token access notes under 1.9.22.
+
 ## [1.9.22] - 2026-12-12
 
 ### Upgrading
