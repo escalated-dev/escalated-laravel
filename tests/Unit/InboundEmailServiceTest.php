@@ -701,6 +701,24 @@ it('opens a ticket for a person writing through a mailing list', function () {
         ->and(Ticket::count())->toBe(1);
 });
 
+it('opens separate tickets for distinct deliveries with an empty message id', function () {
+    $service = app(InboundEmailService::class);
+    foreach (['First question', 'Second question'] as $subject) {
+        $service->process(new InboundMessage(
+            fromEmail: 'customer@example.net',
+            fromName: null,
+            toEmail: 'support@example.com',
+            subject: $subject,
+            bodyText: 'Can you help?',
+            bodyHtml: null,
+            messageId: '',
+        ), 'mailgun');
+    }
+
+    expect(Ticket::count())->toBe(2)
+        ->and(InboundEmail::whereNull('message_id')->count())->toBe(2);
+});
+
 it('skips a provider retry of a message that is still being processed', function () {
     $message = new InboundMessage(
         fromEmail: 'customer@example.net',

@@ -720,8 +720,9 @@ class InboundEmailService
      */
     protected function logInboundEmail(InboundMessage $message, string $adapter): array
     {
+        $messageId = filled($message->messageId) ? $message->messageId : null;
         $attributes = [
-            'message_id' => $message->messageId,
+            'message_id' => $messageId,
             'from_email' => $message->fromEmail,
             'from_name' => $message->fromName,
             'to_email' => $message->toEmail,
@@ -733,8 +734,8 @@ class InboundEmailService
             'adapter' => $adapter,
         ];
 
-        if ($message->messageId !== null && $message->messageId !== '') {
-            $existing = InboundEmail::where('message_id', $message->messageId)->first();
+        if ($messageId !== null) {
+            $existing = InboundEmail::where('message_id', $messageId)->first();
             if ($existing) {
                 return [$existing, $this->reclaim($existing, $attributes)];
             }
@@ -747,9 +748,13 @@ class InboundEmailService
             );
 
             return [$inboundEmail, true];
-        } catch (UniqueConstraintViolationException) {
+        } catch (UniqueConstraintViolationException $exception) {
+            if ($messageId === null) {
+                throw $exception;
+            }
+
             // A concurrent delivery of the same Message-ID logged it first.
-            return [InboundEmail::where('message_id', $message->messageId)->firstOrFail(), false];
+            return [InboundEmail::where('message_id', $messageId)->firstOrFail(), false];
         }
     }
 
