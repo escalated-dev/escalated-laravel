@@ -115,6 +115,16 @@ it('trusts only the first Authentication-Results header in each adapter', functi
     }
 });
 
+it('reports missing SES verdicts even when header-based mail has a trusted server', function () {
+    $message = ['mail' => ['source' => 'dana@example.com'], 'receipt' => []];
+    $parsed = (new SesAdapter)->parseRequest(Request::create('/', 'POST', server: ['CONTENT_TYPE' => 'application/json'], content: json_encode([
+        'Type' => 'Notification', 'Message' => json_encode($message),
+    ])));
+
+    expect(SenderAuthentication::evaluate($parsed->authentication, 'example.com', ['mx.example.com']))
+        ->toBe(SenderAuthentication::RESULT_NOT_CONFIGURED);
+});
+
 it('reads SES verdicts from a notification and ignores headers inside the message', function () {
     $message = json_encode([
         'mail' => [
