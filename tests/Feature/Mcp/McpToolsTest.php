@@ -112,6 +112,17 @@ it('answers invalid arguments with an error result the model can read', function
 
 // --- list_tickets --------------------------------------------------------------
 
+it('honors the host ticket list policy with roles off', function () {
+    config(['escalated.access.roles_permissions' => false]);
+    Gate::before(fn ($user, $ability) => $ability === 'viewAny' ? false : null);
+    Ticket::factory()->create();
+
+    $result = mcpTool($this->token, 'list_tickets');
+
+    expect($result['isError'])->toBeTrue()
+        ->and($result)->not->toHaveKey('structuredContent');
+});
+
 it('lists tickets, most recently active first, as text JSON and structured content', function () {
     $older = Ticket::factory()->create(['subject' => 'Older']);
     $newer = Ticket::factory()->create(['subject' => 'Newer']);
@@ -412,6 +423,22 @@ it('refuses ticket updates when the admin turns them off', function () {
 
     expect($result['isError'])->toBeTrue()
         ->and($result['content'][0]['text'])->toContain('turned off by your Escalated admin')
+        ->and($ticket->fresh()->priority)->toBe(TicketPriority::Low);
+});
+
+it('honors the host close policy before any MCP changes with roles off', function () {
+    config(['escalated.access.roles_permissions' => false]);
+    Gate::before(fn ($user, $ability) => $ability === 'close' ? false : null);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open, 'priority' => TicketPriority::Low]);
+
+    $result = mcpTool($this->token, 'update_ticket', [
+        'reference' => $ticket->reference,
+        'status' => 'resolved',
+        'priority' => 'high',
+    ]);
+
+    expect($result['isError'])->toBeTrue()
+        ->and($ticket->fresh()->status)->toBe(TicketStatus::Open)
         ->and($ticket->fresh()->priority)->toBe(TicketPriority::Low);
 });
 

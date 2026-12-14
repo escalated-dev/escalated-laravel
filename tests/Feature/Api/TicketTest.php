@@ -120,6 +120,18 @@ it('adds internal note', function () {
         ->assertJsonPath('data.is_internal_note', true);
 });
 
+it('honors the host close policy with roles off', function () {
+    config(['escalated.access.roles_permissions' => false]);
+    Gate::before(fn ($user, $ability) => $ability === 'close' ? false : null);
+    $agent = apiAgent();
+    $ticket = createTicket($agent['user'], ['status' => TicketStatus::Open]);
+    $url = "/support/api/v1/tickets/{$ticket->reference}/status";
+
+    $this->patchJson($url, ['status' => 'resolved'], $agent['headers'])->assertForbidden();
+    expect($ticket->fresh()->status)->toBe(TicketStatus::Open);
+    $this->patchJson($url, ['status' => 'in_progress'], $agent['headers'])->assertOk();
+});
+
 it('changes ticket status', function () {
     $agent = apiAgent();
     $ticket = createTicket($agent['user'], ['reference' => 'ESC-00300']);
