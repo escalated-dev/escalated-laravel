@@ -116,6 +116,7 @@ class ConformanceSeed extends Command
         }
 
         $this->line('AGENT_TOKEN='.$agentToken['plainTextToken']);
+        $this->line('MCP_TOKEN='.ApiToken::createToken($agent, 'Conformance MCP', ['agent'], null, 'mcp')['plainTextToken']);
         $this->line('ADMIN_TOKEN='.$adminToken['plainTextToken']);
         $this->line('REVOCABLE_TOKEN='.$revocable['plainTextToken']);
         $this->line('CONNECT_CODE='.$codes[0]);
