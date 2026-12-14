@@ -63,7 +63,7 @@ final class TicketPresenter
         $total = $ticket->replies()->count();
 
         $messages = [];
-        if ($total <= self::MAX_MESSAGES && trim((string) $ticket->description) !== '') {
+        if (trim((string) $ticket->description) !== '') {
             $messages[] = [
                 'id' => null,
                 'type' => 'message',
