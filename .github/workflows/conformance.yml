@@ -75,11 +75,11 @@ jobs:
           cut -d= -f1 seed.clean
           rm seed.env seed.clean
 
-      # Pin the staff API, inbound mail, MCP and frontend contracts (developer-context #36).
+      # Pin the staff API, inbound mail, MCP and frontend contracts (developer-context #37).
       - name: Fetch the conformance suite
         run: |
           git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
-          git -C "$RUNNER_TEMP/ctx" checkout 800b3a076aea057a40499d6f471b994f29010501
+          git -C "$RUNNER_TEMP/ctx" checkout e78d776c044fbcaa6b841a7d5851edc0de90dcdb
 
       - name: Install the suite
         working-directory: ${{ runner.temp }}/ctx/conformance

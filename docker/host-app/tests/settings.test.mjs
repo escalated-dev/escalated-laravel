@@ -28,12 +28,14 @@ test('the demo opens named ticket and settings routes and persists an edit', asy
                 new URL(response.url()).pathname === '/support/admin/settings/ai'
             );
             await page.getByTestId('esc-ai-save').click();
-            assert.ok([302, 303].includes((await submitted).status()));
+            const saved = await submitted;
+            assert.ok([302, 303].includes(saved.status()));
             await page.reload();
             assert.equal(await instructions.inputValue(), value);
+            return saved.request().headers()['x-inertia-version'];
         }
         await saveAndReload(`Browser check ${randomUUID()}`);
-        await saveAndReload(original);
+        const version = await saveAndReload(original);
 
         const suite = process.env.ESCALATED_CONFORMANCE_DIR;
         if (suite) {
@@ -47,6 +49,7 @@ test('the demo opens named ticket and settings routes and persists an edit', asy
                 stdio: 'inherit',
                 env: {
                     ...process.env,
+                    ESCALATED_CONFORMANCE_INERTIA_VERSION: version || '',
                     ESCALATED_CONFORMANCE_WEB_SESSION: session,
                     ESCALATED_CONFORMANCE_PAGES: resolve('node_modules/@escalated-dev/escalated/pages.json'),
                 },
