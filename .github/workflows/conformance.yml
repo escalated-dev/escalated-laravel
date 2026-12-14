@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: 22
 
-      - name: Enable inbound mail for this test stack
+      - name: Enable inbound mail and MCP for this test stack
         run: |
           token="$(openssl rand -hex 32)"
           echo "::add-mask::$token"
@@ -33,6 +33,7 @@ jobs:
           {
             echo
             echo "ESCALATED_INBOUND_EMAIL=true"
+            echo "ESCALATED_MCP_ENABLED=true"
             echo "ESCALATED_POSTMARK_INBOUND_TOKEN=$token"
             echo "ESCALATED_EMAIL_INBOUND_SECRET=$(openssl rand -hex 32)"
           } >> "$RUNNER_TEMP/mail.env"
@@ -60,13 +61,6 @@ jobs:
           docker compose logs app | tail -100
           exit 1
 
-      - name: Check the demo frontend against Laravel
-        working-directory: docker/host-app
-        run: |
-          npm ci --no-audit --no-fund
-          npx --no-install playwright-core install --with-deps chromium
-          npm run test:browser
-
       - name: Seed the conformance fixture
         run: |
           docker compose exec -T app php artisan escalated:conformance-seed > seed.env
@@ -81,11 +75,11 @@ jobs:
           cut -d= -f1 seed.clean
           rm seed.env seed.clean
 
-      # Pin the staff API and inbound mail contracts (developer-context #35).
+      # Pin the staff API, inbound mail, MCP and frontend contracts (developer-context #36).
       - name: Fetch the conformance suite
         run: |
           git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
-          git -C "$RUNNER_TEMP/ctx" checkout 0b4c60ee716b5290558ae4d2b657ac424a5fbb95
+          git -C "$RUNNER_TEMP/ctx" checkout 800b3a076aea057a40499d6f471b994f29010501
 
       - name: Install the suite
         working-directory: ${{ runner.temp }}/ctx/conformance
@@ -113,6 +107,25 @@ jobs:
           ESCALATED_CONFORMANCE_TOKEN: ${{ env.AGENT_TOKEN }}
           ESCALATED_CONFORMANCE_POSTMARK_PATH: /support/inbound/postmark
         run: npm run test:mail
+
+      - name: Verify MCP token separation and ticket access
+        working-directory: ${{ runner.temp }}/ctx/conformance
+        env:
+          ESCALATED_CONFORMANCE_URL: http://localhost:8080/support/api/v1
+          ESCALATED_CONFORMANCE_TOKEN: ${{ env.AGENT_TOKEN }}
+          ESCALATED_CONFORMANCE_MCP_TOKEN: ${{ env.MCP_TOKEN }}
+        run: npm run test:mcp
+
+      - name: Check the demo frontend against Laravel
+        working-directory: docker/host-app
+        env:
+          ESCALATED_CONFORMANCE_DIR: ${{ runner.temp }}/ctx/conformance
+          ESCALATED_CONFORMANCE_URL: http://localhost:8080/support/api/v1
+          ESCALATED_CONFORMANCE_TOKEN: ${{ env.AGENT_TOKEN }}
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install playwright-core install --with-deps chromium
+          npm run test:browser
 
       - name: Collect the application log
         if: failure()
