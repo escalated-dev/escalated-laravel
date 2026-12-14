@@ -9,6 +9,7 @@ use Escalated\Laravel\Mcp\ToolException;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketService;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
 class ListTickets extends McpTool
@@ -69,6 +70,10 @@ class ListTickets extends McpTool
 
     public function handle(array $arguments, mixed $user): array
     {
+        if (Gate::forUser($user)->denies('viewAny', Ticket::class)) {
+            throw new ToolException('You may not list tickets.');
+        }
+
         $limit = (int) ($arguments['limit'] ?? self::DEFAULT_LIMIT);
         $filters = [
             'sort_by' => 'updated_at',

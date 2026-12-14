@@ -24,6 +24,26 @@ jobs:
         with:
           node-version: 22
 
+      - name: Enable inbound mail for this test stack
+        run: |
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          echo "ESCALATED_CONFORMANCE_POSTMARK_TOKEN=$token" >> "$GITHUB_ENV"
+          cp docker/host-app/.env.docker "$RUNNER_TEMP/mail.env"
+          {
+            echo
+            echo "ESCALATED_INBOUND_EMAIL=true"
+            echo "ESCALATED_POSTMARK_INBOUND_TOKEN=$token"
+            echo "ESCALATED_EMAIL_INBOUND_SECRET=$(openssl rand -hex 32)"
+          } >> "$RUNNER_TEMP/mail.env"
+          cat > "$RUNNER_TEMP/mail.yml" <<EOF
+          services:
+            app:
+              volumes:
+                - "$RUNNER_TEMP/mail.env:/host/.env.docker:ro"
+          EOF
+          echo "COMPOSE_FILE=$COMPOSE_FILE:$RUNNER_TEMP/mail.yml" >> "$GITHUB_ENV"
+
       - name: Build and start the demo stack
         run: docker compose up -d --build
 
@@ -61,13 +81,11 @@ jobs:
           cut -d= -f1 seed.clean
           rm seed.env seed.clean
 
-      # Pinned to the staff API contract v1 merge commit on
-      # escalated-developer-context main (PR #33). Move it when the contract
-      # changes.
+      # Pin the staff API and inbound mail contracts (developer-context #35).
       - name: Fetch the conformance suite
         run: |
           git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
-          git -C "$RUNNER_TEMP/ctx" checkout 9d585154acf7f009c81209209bfd96221639ddd0
+          git -C "$RUNNER_TEMP/ctx" checkout 0b4c60ee716b5290558ae4d2b657ac424a5fbb95
 
       - name: Install the suite
         working-directory: ${{ runner.temp }}/ctx/conformance
@@ -87,6 +105,14 @@ jobs:
           # open has no path to live in config/escalated.php transitions.
           ESCALATED_CONFORMANCE_FORBIDDEN_TRANSITION: open:live
         run: npm test
+
+      - name: Check provider retries and reserved reply addresses
+        working-directory: ${{ runner.temp }}/ctx/conformance
+        env:
+          ESCALATED_CONFORMANCE_URL: http://localhost:8080/support/api/v1
+          ESCALATED_CONFORMANCE_TOKEN: ${{ env.AGENT_TOKEN }}
+          ESCALATED_CONFORMANCE_POSTMARK_PATH: /support/inbound/postmark
+        run: npm run test:mail
 
       - name: Collect the application log
         if: failure()

@@ -123,6 +123,9 @@ class UpdateTicket extends McpTool
         if ($status || $priority) {
             $this->authorize('update', $ticket, $user, "You may not change ticket {$ticket->reference}.");
         }
+        if ($status && $ticket->status !== $status && in_array($status->value, RoutePermissions::CLOSING_STATUSES, true)) {
+            $this->authorize('close', $ticket, $user, "You may not close or reopen ticket {$ticket->reference}.");
+        }
         if ($assign) {
             $this->authorize('assign', $ticket, $user, "You may not assign ticket {$ticket->reference}.");
         }
