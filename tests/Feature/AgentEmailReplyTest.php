@@ -346,16 +346,26 @@ it('sends no rejection notice when notices are turned off', function () {
     Notification::assertSentOnDemandTimes(AgentEmailReplyRejectedNotification::class, 0);
 });
 
-it('takes today\'s path for an agent address while the feature is off', function () {
-    config(['escalated.inbound_email.agent_replies.enabled' => false]);
+it('reserves agent addresses even when staff replies are unavailable', function (bool $enabled, string $secret) {
+    Notification::fake();
+    config([
+        'escalated.inbound_email.agent_replies.enabled' => $enabled,
+        'escalated.email.inbound_secret' => $secret,
+    ]);
 
-    $inbound = processInbound(agentEmail(agentAddress($this->ticket, $this->agent)));
+    $message = agentEmail(agentAddress($this->ticket, $this->agent));
+    $inbound = processInbound($message);
 
-    // Exactly as before this feature: an unrecognised address opens a ticket.
-    expect($inbound->status)->toBe('processed')
-        ->and(Ticket::count())->toBe(2)
-        ->and(Reply::where('ticket_id', $this->ticket->id)->count())->toBe(0);
-});
+    expect($inbound->status)->toBe('rejected')
+        ->and($inbound->error_message)->toBe(InboundEmailService::REJECT_INVALID_ADDRESS)
+        ->and(processInbound($message)->id)->toBe($inbound->id)
+        ->and(Ticket::count())->toBe(1)
+        ->and(Reply::count())->toBe(0);
+    Notification::assertNothingSent();
+})->with([
+    'feature off' => [false, 'test-secret'],
+    'secret removed' => [true, ''],
+]);
 
 it('lets the admin setting switch agent replies on over config', function () {
     config(['escalated.inbound_email.agent_replies.enabled' => false]);
