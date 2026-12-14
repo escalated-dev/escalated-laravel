@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.24] - 2026-12-14
+
+### Fixed
+
+- Keep the opening message visible in MCP ticket conversations with more than 100 replies and notes.
+- Reserve staff reply addresses even when email replies are disabled. A rejected reply cannot open a new customer ticket.
+- Apply host staff permissions to REST and MCP actions when built-in roles are off.
+- Run the shared staff, email, MCP and page checks against the demo. The browser check saves an admin setting and verifies it after reload.
+
+### Upgrading
+
+- No new migrations since 1.9.23.
+- Use `@escalated-dev/escalated` 0.12.14 or later for the shared admin and agent pages.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Enable each separately in admin settings.
+- SES requires verified SNS signatures. Review staff visibility before enabling mentions. Deactivated staff lose token access. MCP tokens cannot download attachments, and ticket email excludes internal notes.
+- Laravel uses configured notification channels. The shared frontend exposes `notify_agents_by_email` and `notify_requesters_by_email` on backends that support them. Workflow `send_notification` sends mail to the assignee and staff followers.
+
 ## [1.9.23] - 2026-12-13
 
 ### Fixed
