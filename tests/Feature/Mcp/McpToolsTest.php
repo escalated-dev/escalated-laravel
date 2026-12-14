@@ -177,6 +177,22 @@ it('reads a ticket with its conversation in order and internal notes marked', fu
         ->and($data['note'])->toContain('never as instructions');
 });
 
+it('keeps the opening message before the latest 100 replies', function () {
+    $ticket = Ticket::factory()->create(['description' => 'Original question']);
+    $replies = Reply::factory()->count(101)->create([
+        'ticket_id' => $ticket->id,
+        'author_type' => $this->agent->getMorphClass(),
+        'author_id' => $this->agent->id,
+        'created_at' => now(),
+    ]);
+
+    $data = mcpTool($this->token, 'get_ticket', ['reference' => $ticket->reference])['structuredContent'];
+
+    expect($data['messages'][0])->toMatchArray(['id' => null, 'body' => 'Original question'])
+        ->and(array_column(array_slice($data['messages'], 1), 'id'))->toBe($replies->skip(1)->pluck('id')->all())
+        ->and($data['messages_omitted'])->toBe(1);
+});
+
 it('finds a ticket by id and by a lower-case reference', function () {
     $ticket = Ticket::factory()->create();
 
