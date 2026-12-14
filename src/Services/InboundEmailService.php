@@ -317,18 +317,11 @@ class InboundEmailService
     }
 
     /**
-     * The agent Reply-To this message was sent to, if any. Only looked for
-     * while agent replies are on and an inbound secret is set; otherwise
-     * such a message takes today's path. The shape is enough to claim the
-     * message: whether the MAC is valid is decided in processAgentReply(),
-     * so a forged address is rejected rather than opening a ticket.
+     * Reserve agent addresses even after the feature is turned off. A reply
+     * to an old notification must never become a requester ticket.
      */
     protected function agentReplyAddress(InboundMessage $message): ?string
     {
-        if ((string) config('escalated.email.inbound_secret', '') === '' || ! InboundEmailSettings::agentRepliesEnabled()) {
-            return null;
-        }
-
         foreach ($message->recipientAddresses() as $address) {
             if (MessageIdUtil::isAgentReplyTo($address)) {
                 return $address;
@@ -363,7 +356,7 @@ class InboundEmailService
     protected function processAgentReply(InboundMessage $message, string $address, InboundEmail $inboundEmail): void
     {
         $verified = MessageIdUtil::verifyAgentReplyTo($address, (string) config('escalated.email.inbound_secret', ''));
-        if ($verified === null) {
+        if ($verified === null || ! InboundEmailSettings::agentRepliesEnabled()) {
             $this->rejectAgentReply($inboundEmail, self::REJECT_INVALID_ADDRESS);
 
             return;
