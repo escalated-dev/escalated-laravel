@@ -37,9 +37,19 @@ jobs:
             echo "ESCALATED_POSTMARK_INBOUND_TOKEN=$token"
             echo "ESCALATED_EMAIL_INBOUND_SECRET=$(openssl rand -hex 32)"
           } >> "$RUNNER_TEMP/mail.env"
+          # Hosted runners can hit Docker Hub's anonymous token rate limit.
+          # Keep the demo's default registry unchanged outside CI.
           cat > "$RUNNER_TEMP/mail.yml" <<EOF
           services:
+            db:
+              image: mirror.gcr.io/library/postgres:16-alpine
+            mailpit:
+              image: mirror.gcr.io/axllent/mailpit:latest
             app:
+              build:
+                args:
+                  DOCKER_REGISTRY: mirror.gcr.io
+                  BUILDKIT_SYNTAX: mirror.gcr.io/docker/dockerfile:1.7
               volumes:
                 - "$RUNNER_TEMP/mail.env:/host/.env.docker:ro"
           EOF
