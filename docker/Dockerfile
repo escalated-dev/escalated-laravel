@@ -1,7 +1,9 @@
 # syntax=docker/dockerfile:1.7
 
+ARG DOCKER_REGISTRY=docker.io
+
 # ---------- 1. Front-end assets ----------
-FROM node:22-alpine AS assets
+FROM ${DOCKER_REGISTRY}/library/node:22-alpine AS assets
 
 WORKDIR /host
 
@@ -17,7 +19,7 @@ COPY docker/host-app/vite.config.js docker/host-app/tailwind.config.js docker/ho
 RUN npm run build
 
 # ---------- 2. Composer deps ----------
-FROM composer:2 AS vendor
+FROM ${DOCKER_REGISTRY}/library/composer:2 AS vendor
 
 COPY composer.json /package/composer.json
 COPY src /package/src
@@ -34,7 +36,7 @@ RUN composer install \
     --optimize-autoloader --no-scripts
 
 # ---------- 3. Runtime ----------
-FROM php:8.3-cli-alpine AS runtime
+FROM ${DOCKER_REGISTRY}/library/php:8.3-cli-alpine AS runtime
 
 RUN apk add --no-cache postgresql-client libpq icu-libs \
     && apk add --no-cache --virtual .build-deps \
