@@ -53,7 +53,8 @@ class SsoController extends Controller
             return response($this->sso->samlMetadata(), 200, ['Content-Type' => 'application/samlmetadata+xml']);
         } catch (SsoException $e) {
             Log::warning('Escalated SSO: '.$e->getMessage());
-            abort(500, 'SAML metadata is not available.');
+
+            return response('SAML metadata is not available.', $this->sso->samlAvailable() ? 500 : 503);
         }
     }
 

@@ -19,15 +19,18 @@
         "inertiajs/inertia-laravel": "^2.0|^3.0",
         "league/commonmark": "^2.0",
         "league/oauth2-client": "^2.7",
-        "onelogin/php-saml": "^4.3",
         "pragmarx/google2fa": "^8.0|^9.0",
         "symfony/dom-crawler": "^6.0|^7.0"
     },
     "require-dev": {
         "laravel/pint": "^1.29",
+        "onelogin/php-saml": "^4.3",
         "orchestra/testbench": "^9.0|^10.0|^11.0",
         "pestphp/pest": "^2.0|^3.0|^4.0",
         "pestphp/pest-plugin-laravel": "^2.0|^3.0|^4.0"
+    },
+    "suggest": {
+        "onelogin/php-saml": "For SAML single sign-on, run composer require \"onelogin/php-saml:^4.3\" in your application."
     },
     "autoload": {
         "psr-4": {

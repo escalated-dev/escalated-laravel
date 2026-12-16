@@ -7,6 +7,7 @@ use Escalated\Laravel\Services\SsoService;
 use Escalated\Laravel\Support\SecretMask;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\ValidationException;
 
 class SsoSettingsController extends Controller
 {
@@ -27,6 +28,7 @@ class SsoSettingsController extends Controller
 
         return $this->renderer->render('Escalated/Admin/Settings/SsoSettings', [
             'settings' => $settings,
+            'samlAvailable' => $sso->samlAvailable(),
             // What the admin gives the identity provider.
             'endpoints' => $sso->endpoints(),
         ]);
@@ -34,6 +36,14 @@ class SsoSettingsController extends Controller
 
     public function update(Request $request, SsoService $sso)
     {
+        if ($request->input('sso_provider') === 'saml' && ! $sso->samlAvailable()) {
+            // Older settings pages only render validation errors inside the SAML section.
+            throw ValidationException::withMessages([
+                'sso_provider' => SsoService::SAML_INSTALL,
+                'sso_entity_id' => SsoService::SAML_INSTALL,
+            ]);
+        }
+
         $validated = $request->validate([
             'sso_provider' => ['required', 'string', 'in:none,saml,jwt,oauth'],
             'sso_entity_id' => ['nullable', 'string', 'max:500'],
