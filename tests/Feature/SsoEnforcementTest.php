@@ -3,6 +3,8 @@
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Services\SsoMessageIds;
+use Escalated\Laravel\Services\SsoService;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Escalated\Laravel\Tests\Support\SamlIdp;
 use Firebase\JWT\JWT;
@@ -129,6 +131,7 @@ it('shares the switch and gives the settings page its endpoints', function () {
         ->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page
             ->where('escalated.features.sso', true)
+            ->where('samlAvailable', true)
             ->where('endpoints.acs', route('escalated.sso.saml.acs'))
             ->where('endpoints.sp_entity_id', route('escalated.sso.saml.metadata'))
             ->where('endpoints.oauth_redirect', route('escalated.sso.oauth.callback'))
@@ -137,6 +140,40 @@ it('shares the switch and gives the settings page its endpoints', function () {
 });
 
 // --- SAML ----------------------------------------------------------------------
+
+it('refuses SAML when the library disappears and recovers without reconfiguration', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    $service = new class(app(SsoMessageIds::class)) extends SsoService
+    {
+        public bool $installed = true;
+
+        public function samlAvailable(): bool
+        {
+            return $this->installed && parent::samlAvailable();
+        }
+    };
+    $this->app->instance(SsoService::class, $service);
+    $id = samlStart($this);
+    $response = $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), [
+        'in_response_to' => $id,
+        'attributes' => ['email' => $user->email],
+    ]);
+    $service->installed = false;
+
+    $this->get(route('escalated.sso.login'))->assertForbidden()->assertDontSee('onelogin');
+    $this->get(route('escalated.sso.saml.metadata'))->assertStatus(503)->assertDontSee('onelogin');
+    samlPost($this, $response)->assertForbidden()->assertDontSee('onelogin');
+    $this->assertGuest();
+    expect(TestUser::count())->toBe(1)
+        ->and(EscalatedSettings::get('sso_provider'))->toBe('saml')
+        ->and(EscalatedSettings::get('sso_certificate'))->toBe($idp->certificate);
+
+    $service->installed = true;
+    $this->get(route('escalated.sso.saml.metadata'))->assertOk();
+    samlStart($this);
+});
 
 it('signs in with a signed SAML assertion for its own request', function () {
     $idp = new SamlIdp;

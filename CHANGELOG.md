@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **SAML users must run `composer require "onelogin/php-saml:^4.3"` before upgrading.** Commit the application manifest and lockfile together. Composer can remove the toolkit if it remains an indirect dependency. Follow the [SAML upgrade steps](https://github.com/escalated-dev/escalated-laravel/blob/v1.9.25/docs/access-control.md#upgrading-a-saml-installation-to-1925) and verify sign-in before deployment.
+- Applications using OAuth, JWT or no SSO can now install with phpseclib 3 or 4. SAML still needs phpseclib 3. Missing SAML support blocks sign-in while preserving settings for recovery.
+
 ## [1.9.24] - 2026-12-14
 
 ### Fixed

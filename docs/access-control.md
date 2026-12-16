@@ -129,6 +129,31 @@ nobody is challenged. Enrolments are kept.
 
 ## Single sign-on
 
+### Upgrading a SAML installation to 1.9.25
+
+**Before updating Escalated**, add the SAML toolkit to the application's
+production requirements. Composer can remove it during an update if only
+Escalated required it. OAuth, JWT and sites with SSO disabled need no change.
+
+```sh
+composer require "onelogin/php-saml:^4.3"
+```
+
+Commit both Composer files. Keep a tested administrator recovery account
+available. In staging, install the updated lockfile with `composer install --no-dev`,
+check `composer show onelogin/php-saml`, restart long-running workers and
+verify metadata and a full sign-in before deploying. Check the SSO settings
+page for warnings. The shared UI shows availability from version 0.12.15.
+
+Applications without SAML can use phpseclib 3 or 4. The current SAML toolkit
+requires phpseclib 3 through its XML library. If Composer reports a conflict,
+keep the existing working dependency set until compatible versions are available.
+
+If the toolkit is missing, SAML sign-in and callbacks are refused and metadata
+returns 503. Escalated retains the provider and settings. Restore the toolkit
+and restart the application to resume SAML, or use an authorized administrator
+account to select another provider or turn SSO off. No automatic fallback occurs.
+
 ### What is enforced
 
 With `ESCALATED_SSO=true`, users sign in at `GET {prefix}/sso/login` through
