@@ -153,6 +153,8 @@
   <a href="https://www.php.net"><img src="https://img.shields.io/badge/PHP_8.2+-777BB4?style=for-the-badge&logo=php&logoColor=white" alt="PHP 8.2+"></a>
   <a href="https://inertiajs.com"><img src="https://img.shields.io/badge/Inertia-9553E9?style=for-the-badge&logo=inertia&logoColor=white" alt="Inertia"></a>
   <a href="https://vuejs.org"><img src="https://img.shields.io/badge/Vue_3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3"></a>
+  <a href="https://packagist.org/packages/escalated-dev/escalated-laravel"><img src="https://img.shields.io/packagist/v/escalated-dev/escalated-laravel?label=Packagist&color=F28D1A&style=for-the-badge&logo=packagist&logoColor=white" alt="escalated-dev/escalated-laravel on Packagist"></a>
+  <a href="https://www.npmjs.com/package/@escalated-dev/escalated"><img src="https://img.shields.io/badge/UI_on_npm-CB3837?style=for-the-badge&logo=npm&logoColor=white" alt="Shared Vue UI on npm"></a>
 </p>
 
 ## Szybki start
