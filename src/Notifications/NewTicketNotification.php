@@ -20,7 +20,7 @@ class NewTicketNotification extends Notification implements ShouldQueue
 
     public function via(object $notifiable): array
     {
-        return $this->channelsFor($notifiable);
+        return $this->channelsFor($notifiable, muteMail: $this->ticket->is_live_chat);
     }
 
     public function toMail(object $notifiable): MailMessage
