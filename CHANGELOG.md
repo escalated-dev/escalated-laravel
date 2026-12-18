@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Read inbound SES messages stored in S3, including attachments. Set `ESCALATED_SES_S3_BUCKET` to opt in. Only the configured bucket is read. A failed or incomplete read returns HTTP 500 so SNS can retry. See the [inbound email guide](docs/inbound-email.md).
+
+### Fixed
+
+- Decode inline Base64 SES messages before parsing MIME.
+- Live chat openings and messages no longer send ticket emails to requesters, guests, assignees or followers. In-app notifications continue, and email resumes for replies after the chat ends.
+- Staff ticket emails and mentions now open the agent panel. Requesters still open their own tickets in the customer portal, even if they also work as agents.
+
 ## [1.9.25] - 2026-12-16
 
 ### Changed

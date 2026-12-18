@@ -24,7 +24,7 @@ class MentionNotification extends Notification implements ShouldQueue
     {
         $ticket = $this->reply->ticket;
         $authorName = $this->reply->author?->name ?? 'Someone';
-        $url = url(config('escalated.routes.prefix', 'support').'/'.$ticket->reference);
+        $url = url(config('escalated.routes.prefix', 'support').'/agent/tickets/'.$ticket->reference);
 
         return (new MailMessage)
             ->subject("You were mentioned in ticket #{$ticket->reference}")
