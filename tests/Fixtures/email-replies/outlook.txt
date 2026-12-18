@@ -1,0 +1,18 @@
+Hi Sam,
+
+The replacement ships Monday.
+
+Regards,
+Dana Agent
+
+________________________________
+From: Acme Support <reply+42.a7.3f9c2b1e8d7a6f50@support.example.com>
+Sent: Tuesday, December 9, 2026 10:15 AM
+To: Dana Agent <dana@example.com>
+Subject: [ESC-00042] Printer on fire
+
+##- Reply above this line -##
+
+Reply to this email to answer the customer, or start with #note for an internal note.
+
+New Reply on ESC-00042

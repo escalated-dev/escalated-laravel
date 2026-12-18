@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Services;
 
+use Composer\InstalledVersions;
 use Escalated\Laravel\Exceptions\SsoException;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\AccessFeatures;
@@ -14,6 +15,8 @@ use OneLogin\Saml2\Constants as SamlConstants;
 use OneLogin\Saml2\Response as SamlResponse;
 use OneLogin\Saml2\Settings as SamlSettings;
 use OneLogin\Saml2\Utils as SamlUtils;
+use RobRichards\XMLSecLibs\XMLSecurityDSig;
+use RobRichards\XMLSecLibs\XMLSecurityKey;
 
 /**
  * Single sign-on through the provider an admin picks in Admin > Settings > SSO
@@ -29,6 +32,32 @@ class SsoService
 {
     /** How long an AuthnRequest ID stays answerable. */
     public const SAML_REQUEST_TTL = 600;
+
+    public const SAML_INSTALL = 'SAML requires a compatible toolkit. Run composer require "onelogin/php-saml:^4.3" in the application.';
+
+    public function samlAvailable(): bool
+    {
+        try {
+            if (! InstalledVersions::isInstalled('onelogin/php-saml')) {
+                return false;
+            }
+            $version = InstalledVersions::getVersion('onelogin/php-saml');
+
+            return $version !== null
+                && version_compare($version, '4.3.0', '>=')
+                && version_compare($version, '5.0.0', '<')
+                && class_exists(SamlSettings::class)
+                && class_exists(SamlConstants::class)
+                && class_exists(AuthnRequest::class)
+                && class_exists(SamlResponse::class)
+                && class_exists(SamlUtils::class)
+                && class_exists(XMLSecurityDSig::class)
+                && class_exists(XMLSecurityKey::class);
+        } catch (\Throwable) {
+            // A partial deployment can leave stale Composer autoload entries.
+            return false;
+        }
+    }
 
     /**
      * SSO configuration keys and their defaults.
@@ -149,6 +178,10 @@ class SsoService
      */
     public function samlSettings(bool $spOnly = false): SamlSettings
     {
+        if (! $this->samlAvailable()) {
+            throw new SsoException(self::SAML_INSTALL);
+        }
+
         $config = $this->getConfig();
         $certificate = trim((string) $config['sso_certificate']);
 

@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -174,7 +175,26 @@ class ImapAdapter implements InboundAdapter
             references: $headers['References'] ?? ($header->references ?? null),
             headers: $headers,
             attachments: $attachments,
+            authentication: $this->authentication($rawHeaders),
         );
+    }
+
+    /**
+     * Sender authentication from the topmost Authentication-Results header,
+     * the one the mailbox's own server added on delivery. Headers below it
+     * arrived with the message and could have been written by the sender.
+     */
+    public function authentication(string $rawHeaders): ?array
+    {
+        $ordered = [];
+        foreach (preg_split('/\r?\n(?![ \t])/', $rawHeaders) ?: [] as $field) {
+            $colon = strpos($field, ':');
+            if ($colon !== false) {
+                $ordered[] = [substr($field, 0, $colon), trim(preg_replace('/\r?\n[ \t]+/', ' ', substr($field, $colon + 1)))];
+            }
+        }
+
+        return SenderAuthentication::fromOrderedHeaders($ordered);
     }
 
     /**

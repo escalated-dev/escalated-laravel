@@ -8,7 +8,8 @@
         "escalated-dev/escalated-laravel": "@dev",
         "fakerphp/faker": "^1.23",
         "laravel/framework": "^12.0",
-        "laravel/tinker": "^2.9"
+        "laravel/tinker": "^2.9",
+        "tightenco/ziggy": "^2.7"
     },
     "autoload": {
         "psr-4": {

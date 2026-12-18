@@ -4,6 +4,7 @@
 
 - PHP 8.2+ for Laravel 11/12; PHP 8.3+ for Laravel 13
 - Laravel 11.39+, 12.x, or 13.x
+- `@escalated-dev/escalated` 0.12.14 or later for the agent and admin pages
 
 CI covers Laravel 11/12 on PHP 8.2/8.3, current Laravel 13 on PHP 8.3/8.5,
 and the exact Laravel 13.8.0 merchant-host compatibility target on PHP 8.3.

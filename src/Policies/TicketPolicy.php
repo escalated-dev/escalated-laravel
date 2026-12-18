@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Policies;
 
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TicketVisibility;
@@ -85,7 +86,7 @@ class TicketPolicy
         $isRequester = $ticket->requester_id === $user->getKey()
             && $ticket->requester_type === $user->getMorphClass();
 
-        return $isRequester && config('escalated.tickets.allow_customer_close', false);
+        return $isRequester && EscalatedSettings::allowCustomerClose();
     }
 
     private function canUse($user, ?Ticket $ticket = null): bool

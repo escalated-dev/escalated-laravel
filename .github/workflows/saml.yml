@@ -1,0 +1,57 @@
+name: SAML compatibility
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  consumer:
+    name: Production install with phpseclib ${{ matrix.major }} (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { major: 3, mode: explicit }
+          - { major: 3, mode: transitive }
+          - { major: 4, mode: fresh }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+          coverage: none
+      - name: Check dependency resolution, cached routes and SAML availability
+        env:
+          MODE: ${{ matrix.mode }}
+          MAJOR: ${{ matrix.major }}
+          ESCALATED_SSO: 'true'
+          DB_CONNECTION: sqlite
+          DB_DATABASE: ':memory:'
+        run: |
+          cp -R docker/host-app "$RUNNER_TEMP/host"
+          cd "$RUNNER_TEMP/host"
+          cp .env.example .env
+          jq 'del(.repositories)' composer.json > consumer.json
+          mv consumer.json composer.json
+          composer require --no-update "phpseclib/phpseclib:^${MAJOR}.0"
+          if [ "$MODE" != fresh ]; then
+            composer require --no-update escalated-dev/escalated-laravel:1.9.24
+            if [ "$MODE" = explicit ]; then
+              composer require --no-update 'onelogin/php-saml:^4.3'
+            fi
+            composer update --no-dev --no-interaction --prefer-dist
+            composer show onelogin/php-saml
+          fi
+          composer config repositories.local path "$GITHUB_WORKSPACE"
+          composer require --no-update 'escalated-dev/escalated-laravel:@dev'
+          composer update --no-dev --no-interaction --prefer-dist
+          php artisan key:generate
+          php artisan route:cache
+          php "$GITHUB_WORKSPACE/tests/Compatibility/saml-host.php" "$MODE" "$MAJOR"

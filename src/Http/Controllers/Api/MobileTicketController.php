@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Http\Controllers\Api;
 use Escalated\Laravel\Http\Requests\CreateTicketRequest;
 use Escalated\Laravel\Http\Requests\ReplyToTicketRequest;
 use Escalated\Laravel\Http\Resources\MobileTicketResource;
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\SatisfactionRating;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketService;
@@ -107,6 +108,8 @@ class MobileTicketController extends Controller
             $request->file('attachments', [])
         );
 
+        $this->ticketService->reopenAfterRequesterReply($ticket, $request->user());
+
         return response()->json([
             'message' => 'Reply sent.',
         ], 201);
@@ -116,7 +119,7 @@ class MobileTicketController extends Controller
     {
         $this->authorizeCustomer($ticket, $request);
 
-        if (! config('escalated.tickets.allow_customer_close')) {
+        if (! EscalatedSettings::allowCustomerClose()) {
             return response()->json(['message' => 'Customers cannot close this ticket.'], 403);
         }
 

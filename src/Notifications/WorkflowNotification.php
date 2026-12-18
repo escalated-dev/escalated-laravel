@@ -3,8 +3,10 @@
 namespace Escalated\Laravel\Notifications;
 
 use Escalated\Laravel\Mail\NotificationThreading;
+use Escalated\Laravel\Mail\QuotedReply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\Concerns\GuardsTenantNotification;
+use Escalated\Laravel\Support\InboundEmailSettings;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Notifications\Messages\MailMessage;
@@ -34,17 +36,24 @@ class WorkflowNotification extends Notification implements ShouldQueue
         $ticket = $this->ticket;
         $url = url(config('escalated.routes.prefix').'/agent/tickets/'.$ticket->reference);
 
-        $mail = (new MailMessage)
-            ->subject("[{$ticket->reference}] {$ticket->subject}")
-            ->line("Workflow \"{$this->workflowName}\" sent this about ticket {$ticket->reference}: {$ticket->subject}");
+        $mail = (new MailMessage)->subject("[{$ticket->reference}] {$ticket->subject}");
+
+        if (InboundEmailSettings::replyMarkerEnabled()) {
+            $mail->line(QuotedReply::markerLine());
+        }
+        if (NotificationThreading::usesAgentReplyAddress($ticket, $notifiable)) {
+            $mail->line(__('escalated::emails.agent_reply_hint'));
+        }
+
+        $mail->line("Workflow \"{$this->workflowName}\" sent this about ticket {$ticket->reference}: {$ticket->subject}");
 
         if ($this->body !== '') {
             $mail->line($this->body);
         }
 
         return $mail->action('View Ticket', $url)
-            ->withSymfonyMessage(function ($message) use ($ticket) {
-                NotificationThreading::applyThread($message, $ticket);
+            ->withSymfonyMessage(function ($message) use ($ticket, $notifiable) {
+                NotificationThreading::applyThread($message, $ticket, notifiable: $notifiable);
             });
     }
 

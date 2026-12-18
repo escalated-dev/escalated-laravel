@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
 
@@ -48,7 +49,26 @@ class PostmarkAdapter implements InboundAdapter
             references: $references,
             headers: $headers,
             attachments: $attachments,
+            authentication: $this->authentication($data['Headers'] ?? []),
         );
+    }
+
+    /**
+     * Sender authentication from the first Authentication-Results header
+     * in Postmark's Headers array, which lists the message's headers top
+     * first. Only that one is trusted: it is the one the receiving server
+     * added, and later ones arrived with the message.
+     */
+    protected function authentication(mixed $headers): ?array
+    {
+        $ordered = [];
+        foreach (is_array($headers) ? $headers : [] as $header) {
+            if (is_array($header) && isset($header['Name'], $header['Value'])) {
+                $ordered[] = [(string) $header['Name'], (string) $header['Value']];
+            }
+        }
+
+        return SenderAuthentication::fromOrderedHeaders($ordered);
     }
 
     /**

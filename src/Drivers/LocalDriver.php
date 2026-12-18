@@ -116,7 +116,10 @@ class LocalDriver implements CreatesAgentTickets, TicketDriver
 
     public function getTicket(int|string $id): Ticket
     {
-        if (is_string($id) && str_starts_with($id, 'ESC-')) {
+        // A reference is the prefix in force when the ticket was made, a
+        // dash and the zero-padded id (Ticket::generateReference()), so any
+        // value that is not a plain id is looked up as a reference.
+        if (is_string($id) && ! ctype_digit($id)) {
             return Ticket::where('reference', $id)->firstOrFail();
         }
 

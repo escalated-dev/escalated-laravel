@@ -108,6 +108,39 @@ class EscalatedSettings extends Model
     }
 
     /**
+     * Whether a customer may close their own ticket. The admin Settings page
+     * saves it; escalated.tickets.allow_customer_close is the fallback.
+     */
+    public static function allowCustomerClose(): bool
+    {
+        return static::getBool('allow_customer_close', (bool) config('escalated.tickets.allow_customer_close', true));
+    }
+
+    /**
+     * Days a resolved ticket waits before escalated:close-resolved closes it.
+     */
+    public static function autoCloseResolvedAfterDays(): int
+    {
+        return static::getInt('auto_close_resolved_after_days', (int) config('escalated.tickets.auto_close_resolved_after_days', 7));
+    }
+
+    /**
+     * Most files one reply (or a new ticket) may carry.
+     */
+    public static function maxAttachmentsPerReply(): int
+    {
+        return static::getInt('max_attachments_per_reply', (int) config('escalated.tickets.max_attachments_per_reply', 5));
+    }
+
+    /**
+     * Largest attachment accepted, in kilobytes.
+     */
+    public static function maxAttachmentSizeKb(): int
+    {
+        return static::getInt('max_attachment_size_kb', (int) config('escalated.tickets.max_attachment_size_kb', 10240));
+    }
+
+    /**
      * Check if the knowledge base is enabled.
      */
     public static function knowledgeBaseEnabled(): bool

@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
 
@@ -44,7 +45,27 @@ class MailgunAdapter implements InboundAdapter
             references: $request->input('References'),
             headers: $headers,
             attachments: $attachments,
+            authentication: $this->authentication($request->input('message-headers', '[]')),
         );
+    }
+
+    /**
+     * Sender authentication from the first Authentication-Results header
+     * in message-headers, which Mailgun sends in message order, top first.
+     * Only that one is trusted: it is the one the receiving server added,
+     * and later ones arrived with the message.
+     */
+    protected function authentication(mixed $headersJson): ?array
+    {
+        $parsed = is_array($headersJson) ? $headersJson : json_decode((string) $headersJson, true);
+        $ordered = [];
+        foreach (is_array($parsed) ? $parsed : [] as $header) {
+            if (is_array($header) && count($header) === 2 && is_scalar($header[0]) && is_scalar($header[1])) {
+                $ordered[] = [(string) $header[0], (string) $header[1]];
+            }
+        }
+
+        return SenderAuthentication::fromOrderedHeaders($ordered);
     }
 
     /**

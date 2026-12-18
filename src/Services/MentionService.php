@@ -5,9 +5,11 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\Mention;
 use Escalated\Laravel\Models\Reply;
+use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\MentionNotification;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\StaffDirectory;
+use Escalated\Laravel\Support\TicketVisibility;
 use Illuminate\Support\Collection;
 
 class MentionService
@@ -70,6 +72,11 @@ class MentionService
      * notes) mentions anyone. A customer or guest naming an agent in their
      * reply never creates a mention or a notification, so customers cannot
      * ping staff directly.
+     *
+     * Only agents and admins who can see the ticket are notified. The
+     * mention email names the ticket, its subject and a link, so a requester
+     * or any other user whose name matches a handle gets no mention row, no
+     * email and no in-app notification.
      */
     public function processMentions(Reply $reply, array $mentionedUserIds): void
     {
@@ -78,6 +85,7 @@ class MentionService
         }
 
         $userModel = Escalated::userModel();
+        $ticket = $reply->ticket;
 
         foreach ($mentionedUserIds as $userId) {
             // Don't let the author mention themselves
@@ -89,17 +97,31 @@ class MentionService
                 continue;
             }
 
-            $mention = Mention::create([
+            $user = Escalated::findUser($userId);
+
+            if (! $user || ! $ticket || ! $this->staffCanSee($user, $ticket)) {
+                continue;
+            }
+
+            Mention::create([
                 'reply_id' => $reply->id,
                 'user_id' => $userId,
             ]);
 
-            $user = Escalated::findUser($userId);
-
-            if ($user) {
-                $user->notify(new MentionNotification($reply));
-            }
+            $user->notify(new MentionNotification($reply));
         }
+    }
+
+    /**
+     * Whether a mentioned user may be told about this ticket: an agent or
+     * admin under the staff gates, within the configured visibility
+     * (department or account scoping). TicketVisibility::agentCanAccess()
+     * alone is not enough: under the default visibility (`all`) it is true
+     * for every user, staff or not.
+     */
+    private function staffCanSee(mixed $user, Ticket $ticket): bool
+    {
+        return StaffAccess::isStaff($user) && TicketVisibility::allows($user, $ticket);
     }
 
     /**

@@ -1,9 +1,12 @@
 <?php
 
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Policies\TicketPolicy;
 
-it('lets a requester close their own ticket only while tickets.allow_customer_close is on', function () {
+it('falls back to tickets.allow_customer_close when no customer close setting is saved', function () {
+    EscalatedSettings::where('key', 'allow_customer_close')->delete();
+
     $user = $this->createTestUser();
     $ticket = Ticket::factory()->create([
         'requester_type' => $user->getMorphClass(),

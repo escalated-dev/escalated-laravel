@@ -9,6 +9,79 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 - **SES Base64 content:** inline content from an SNS action with Base64 encoding is decoded before parsing.
+
+## [1.9.25] - 2026-12-16
+
+### Changed
+
+- **SAML users must run `composer require "onelogin/php-saml:^4.3"` before upgrading.** Commit the application manifest and lockfile together. Composer can remove the toolkit if it remains an indirect dependency. Follow the [SAML upgrade steps](https://github.com/escalated-dev/escalated-laravel/blob/v1.9.25/docs/access-control.md#upgrading-a-saml-installation-to-1925) and verify sign-in before deployment.
+- Applications using OAuth, JWT or no SSO can now install with phpseclib 3 or 4. SAML still needs phpseclib 3. Missing SAML support blocks sign-in while preserving settings for recovery.
+
+## [1.9.24] - 2026-12-14
+
+### Fixed
+
+- Keep the opening message visible in MCP ticket conversations with more than 100 replies and notes.
+- Reserve staff reply addresses even when email replies are disabled. A rejected reply cannot open a new customer ticket.
+- Apply host staff permissions to REST and MCP actions when built-in roles are off.
+- Run the shared staff, email, MCP and page checks against the demo. The browser check saves an admin setting and verifies it after reload.
+
+### Upgrading
+
+- No new migrations since 1.9.23.
+- Use `@escalated-dev/escalated` 0.12.14 or later for the shared admin and agent pages.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Enable each separately in admin settings.
+- SES requires verified SNS signatures. Review staff visibility before enabling mentions. Deactivated staff lose token access. MCP tokens cannot download attachments, and ticket email excludes internal notes.
+- Laravel uses configured notification channels. The shared frontend exposes `notify_agents_by_email` and `notify_requesters_by_email` on backends that support them. Workflow `send_notification` sends mail to the assignee and staff followers.
+
+## [1.9.23] - 2026-12-13
+
+### Fixed
+
+- Inbound mail with an empty Message-ID now opens a separate ticket for each distinct delivery. Identified provider retries continue to reuse the existing receipt.
+- SES mail without sender authentication verdicts now reports `authentication_not_configured` even when a trusted header server is configured. The message is still rejected.
+- AI assist stops reading provider responses at 8 MiB and reports an error if the response exceeds that limit.
+- The Laravel demo registers its named routes with Vue. A browser regression test opens AI settings, saves a change and verifies it after reload against the shared frontend.
+
+### Upgrading
+
+- This patch uses the same database schema and minimum shared frontend version (`@escalated-dev/escalated` 0.12.14) as 1.9.22. AI assist (`ai_enabled`), MCP (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain opt-in.
+- When upgrading from 1.9.21 or earlier, follow the migration, mail delivery and token access notes under 1.9.22.
+
+## [1.9.22] - 2026-12-12
+
+### Upgrading
+
+- Use `@escalated-dev/escalated` 0.12.14 or later for the new settings and agent pages. Run `php artisan migrate` to copy customized ticket defaults into settings and create the AI connection and request tables.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and staff replies by email (`agent_replies_enabled`) are off by default. Admins can enable each independently in Settings.
+- Review notification delivery before upgrading. Laravel uses its configured notification channels. The shared frontend also supports `notify_agents_by_email` and `notify_requesters_by_email` on backends that expose them. In Laravel, existing workflow `send_notification` actions now email staff.
+- Staff tokens follow the host's current staff gates. MCP credentials cannot download attachments. Mention recipients must be staff with ticket access, and notification email excludes internal note text. AI prompts also fence spaced and entity-encoded ticket and draft delimiters.
+
+### Added
+- **AI assist (off by default).** Agents can draft a reply, summarize a ticket and rewrite their own text with an AI provider the admin connects. Suggest reply puts a draft in the composer and never sends it; Summarize is shown on demand and not saved; Rewrite improves, shortens, changes the tone, proofreads or translates the composer text. Admins add connections under **Settings > AI assist**: an `openai_compatible` driver (OpenAI, OpenRouter, Google Gemini, Mistral, Groq, DeepSeek, xAI, Ollama, LM Studio, Azure and other compatible servers) and a native `anthropic` driver, both on Laravel's HTTP client with no provider SDK. API keys are encrypted, never sent back to the browser, and never sent to a different server without being typed again. Settings (`ai_*`, with `config('escalated.ai')` as the fallback) cover the feature switches, the admin's instructions, whether internal notes, the customer's email and knowledge base articles are sent, output tokens, temperature, a per-agent rate limit and whether request text is logged (encrypted). Ticket text is passed as data the model is told not to obey. Every request is logged with tokens and duration; the admin page shows the last 100. New tables `ai_connections` and `ai_requests` (additive migrations); the agent ticket page gets an `ai` prop that is null while the feature is off, and the new routes answer 404 until it is on. See `docs/ai-assist.md`.
+- **MCP server: connect an AI assistant.** Agents can connect Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients to work tickets as themselves, at `{api_prefix}/mcp` (`escalated.api.mcp`; Streamable HTTP, stateless JSON-RPC 2.0, protocol revisions 2025-06-18 and 2025-03-26). Tools: `list_tickets`, `get_ticket`, `search_knowledge_base`, `list_canned_responses`, `add_internal_note`, `update_ticket` and, only when an admin allows it, `reply_to_customer`. Tools respect ticket visibility, department scoping, the ticket policy and roles and permissions, and write through the same services as the agent UI; replies and notes made this way carry `metadata.source = "mcp"`. Off by default: until an admin turns it on (Admin > Settings > MCP server: `mcp_enabled`, `mcp_allow_customer_replies` off, `mcp_allow_ticket_updates` on; config fallback `escalated.mcp.*`), the endpoint and the new agent routes answer 404. It does not need `escalated.api.enabled`. See docs/mcp.md.
+- **"Connect an AI assistant" agent page** (`GET /{prefix}/agent/ai-assistants`, `escalated.agent.mcp.*`): creates a token (kind `mcp`, ability `agent`, named `MCP: <name>`) shown once with client instructions, lists the agent's connections with last-used times and revokes them. Its URL is shared to agents as `escalated.mcp_connect_url` while MCP is on. The admin settings page gets an optional `setting_pages` prop linking to Admin > Settings > MCP server.
+- **Agent reply by email** (off by default; `escalated.inbound_email.agent_replies.enabled`, `ESCALATED_AGENT_EMAIL_REPLIES`). Needs `escalated.email.inbound_secret`. A staff member's notifications carry a Reply-To bound to them, `reply+{ticketId}.a{userId}.{mac16}@{domain}`, and their reply from their own mailbox posts on the ticket as them and is emailed to the customer as usual. It is accepted only when the address MAC verifies, `From` is the user's stored email, the user is still staff and may see the ticket (department and account scoping apply), the sender domain is allowed (`agent_replies.allowed_domains`) and, by default, sender authentication passes (DMARC, or aligned SPF and DKIM; `agent_replies.require_authentication`). Otherwise the message is stored with status `rejected` and a reason, logged, and the staff member is told at their stored address (at most three notices an hour; `agent_replies.notify_on_rejection`). A forged address is rejected without a notice. A first line of `#note` saves the reply as an internal note. See docs/agent-email-replies.md.
+- **Sender authentication on inbound mail.** `InboundMessage::$authentication` holds SPF, DKIM and DMARC results: from the SES receipt verdicts, and from the first `Authentication-Results` header for Postmark, Mailgun and IMAP. A header result counts only when its authserv-id is listed in `agent_replies.trusted_authserv_ids` (`ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS`); with the list empty, agent replies through those adapters are rejected as `authentication_not_configured` while authentication is required. SES verdicts need no list.
+- **`inbound_email.reopen_on_reply`**, with `requester` (default `always`, as before) and `agent` (default `never`): `always`, `resolved_only` (reopen a resolved ticket, leave a closed one) or `never`.
+- **Quoted history is cut** from agent replies by email, and from requester replies when `inbound_email.strip_quoted_requester_replies` is on (default off). Cuts at a new "##- Reply above this line -##" marker, Outlook's From/Sent block, "On ... wrote:" and "-----Original Message-----". The marker is added to notifications only while one of these options is on.
+- **Admin settings** for all of the above on Admin > Settings > Inbound email (with the shared frontend that renders them). A saved value wins over config. The agent reply switches are hidden, with a note, while no inbound secret is set.
+
+### Changed
+- Staff API tokens of kind `mcp` are refused (403) everywhere but the MCP endpoint and `auth/revoke`. No existing token has that kind.
+- `NotificationThreading::applyAnchor()` and `applyThread()` take an optional notifiable, and every package notification passes it. With agent replies off the Reply-To is unchanged.
+- **Guest requesters are mailed.** Guests (unknown email senders, widget and guest-form submitters) now get the new-ticket confirmation, agent replies and status changes at their guest email, which links to the guest lookup page. In `guest_user` mode the shared guest account is no longer mailed on the guest's behalf. Guests are not mailed their own replies, internal notes or each line of a live chat. Installs with guest tickets will start sending this mail after upgrading.
+- **First response is recorded only for an agent's public reply.** A workflow auto-acknowledgement or a guest's own emailed reply no longer meets the first-response SLA.
+- **The saved ticket settings now apply.** `allow_customer_close`, `auto_close_resolved_after_days`, `max_attachments_per_reply` and `max_attachment_size_kb` from Admin > Settings win over `config('escalated.tickets.*')`, which stays the fallback; before, the saved values were shown but never used, and the per-reply attachment limit was not enforced. A migration copies a customised config value into the setting while the row still holds the seeded default, so the value in effect does not change on upgrade.
+- **Portal, mobile and guest replies reopen** a resolved or closed ticket the way an emailed requester reply does (left alone when the transitions refuse it). Guest replies on a closed ticket are still refused.
+- **Workflow `send_notification` actions send mail.** They only wrote a log line before; they now email the ticket's assignee and the staff following it (never customers). Existing workflows with this action will start sending mail after upgrading.
+- **Workflow round-robin and least-busy assignment** pick from the same pool as automatic assignment: agents of the ticket's department who can see it, or, for a ticket with no department, staff who can see it.
+- **Scheduled sweeps do not double-act.** Automations and delayed workflow steps claim their row before acting, the recurring commands run `withoutOverlapping()` with locks that expire on the command's cadence (10 to 60 minutes instead of a day) and `onOneServer()`, and delayed steps of a deactivated workflow are cancelled.
+
+### Fixed
+- **@-mentions only notify staff who can see the ticket.** A mention in an internal note or an agent reply now creates a mention and sends the "you were mentioned" email and in-app notification only to agents and admins (under the `escalated-agent` / `escalated-admin` gates) who can see the ticket under `escalated.visibility` and account scoping. Before, under the default visibility (`all`), any user whose name or email matched a handle was notified, so a requester or other customer named in a note got an email with the ticket reference, subject and link (not the note text). The same applied to public replies: a requester named in one now gets only the usual reply email, and other non-staff users get nothing.
+- **Customer ticket links work with any reference prefix.** The portal route only matched upper-case prefixes, so a prefix such as `Help` or `HD2` gave customers a 404; and `LocalDriver::getTicket()` now looks up any non-numeric value as a reference.
+- **SES:** SNS notifications signed with `SignatureVersion` 2 (SHA256, a topic setting) are accepted; only version 1 verified before, so such topics were rejected. An unknown version is refused. The signing certificate and `SubscribeURL` must be plain https URLs on `sns.<region>.amazonaws.com` (no user info, no port), and those requests time out after 10 seconds and do not follow redirects.
 - **Inbound email attachments:** a new ticket opened by email from a registered user now keeps the email's attachments. Only guest tickets and replies stored them before.
 - **Auto-replies:** inbound mail marked as automatic (`Auto-Submitted` other than `no`, `Precedence` bulk, junk or auto_reply, `X-Autoreply`, `X-Autorespond`) is logged with status `ignored` and no longer opens a ticket, adds a reply or reopens a resolved or closed ticket. `Precedence: list` alone does not count, so mail through Google Groups and list forwarders still opens tickets. System notifications (new ticket, status, assignment, SLA, escalation, and replies written by a workflow or the system) now send `Auto-Submitted: auto-generated` so out-of-office responders do not answer them; replies written by agents, customers or guests do not. `escalated:poll-imap` counts ignored mail as handled.
 - **Mailgun:** the sender comes from the `from` field (the From header), not `sender` (the envelope address, which lists and forwarders rewrite). An empty subject no longer fails the webhook with a 500.

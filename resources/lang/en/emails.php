@@ -79,4 +79,25 @@ return [
         'thanks' => 'Thank you',
     ],
 
+    // Agent reply by email. The marker is written as "##- <text> -##";
+    // the inbound side cuts any line between "##-" and "-##".
+    'reply_marker' => 'Reply above this line',
+    'agent_reply_hint' => 'Reply to this email to answer the customer, or start with #note for an internal note.',
+
+    'agent_reply_rejected' => [
+        'subject' => 'Your reply to :reference did not post',
+        'intro' => 'Your emailed reply to ticket :reference did not post: :reason',
+        'next_step' => 'Open the ticket to reply there instead.',
+        'button' => 'View Ticket',
+        'reasons' => [
+            'sender_mismatch' => 'it was sent from an address that does not match your account.',
+            'not_authenticated' => 'your mail server did not prove the message came from your domain (DMARC, or SPF and DKIM, did not pass).',
+            'authentication_not_configured' => 'sender checks for replies by email are not set up yet. An administrator needs to finish the setup under Settings > Replies by Email.',
+            'domain_not_allowed' => 'replies by email are not accepted from your email domain.',
+            'no_access' => 'you no longer have access to this ticket.',
+            'ticket_not_found' => 'the ticket no longer exists.',
+            'empty_body' => 'no new text was found above the quoted message.',
+        ],
+    ],
+
 ];

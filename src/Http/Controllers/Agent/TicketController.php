@@ -21,6 +21,7 @@ use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\AgentInbox;
+use Escalated\Laravel\Services\Ai\AiSettings;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\CustomerPresenceTracker;
 use Escalated\Laravel\Services\MacroService;
@@ -118,6 +119,8 @@ class TicketController extends Controller
             'followers_count' => $ticket->followers()->count(),
             'customActions' => $this->customActionsForTicket($ticket, $request),
             'queue' => $inbox->queueProp($queue),
+            // AI assist (docs/ai-assist.md): null while it is off.
+            'ai' => app(AiSettings::class)->pageProp(),
         ] + $inbox->inboxProp($request->user(), $queue));
     }
 

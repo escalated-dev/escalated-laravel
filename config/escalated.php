@@ -663,6 +663,34 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | MCP server (connect an AI assistant)
+    |--------------------------------------------------------------------------
+    |
+    | A remote MCP endpoint at {api.prefix}/mcp so an agent's own AI assistant
+    | (Claude Code, Claude Desktop, Cursor, VS Code, ...) can read and work
+    | tickets as that agent, with a staff API token the agent creates on the
+    | "Connect an AI assistant" page. It does not need api.enabled.
+    |
+    | These are fallbacks: an admin's choice on Admin > Settings > MCP (the
+    | mcp_enabled, mcp_allow_customer_replies and mcp_allow_ticket_updates
+    | settings) wins once saved. While it is off the endpoint and the agent
+    | page answer 404. See docs/mcp.md.
+    |
+    | `allowed_origins` lists extra browser origins (scheme://host[:port])
+    | allowed to call the endpoint. Requests without an Origin header (every
+    | desktop and command-line client) and from this app's own origin are
+    | always allowed.
+    |
+    */
+    'mcp' => [
+        'enabled' => (bool) env('ESCALATED_MCP_ENABLED', false),
+        'allow_customer_replies' => (bool) env('ESCALATED_MCP_ALLOW_CUSTOMER_REPLIES', false),
+        'allow_ticket_updates' => (bool) env('ESCALATED_MCP_ALLOW_TICKET_UPDATES', true),
+        'allowed_origins' => [],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | Broadcasting / Real-time
     |--------------------------------------------------------------------------
     |
@@ -780,6 +808,46 @@ return [
             'password' => env('ESCALATED_IMAP_PASSWORD'),
             'mailbox' => env('ESCALATED_IMAP_MAILBOX', 'INBOX'),
         ],
+
+        // Agent reply by email (docs/inbound-email.md). While enabled, and
+        // with escalated.email.inbound_secret set, a staff member's
+        // notifications carry a Reply-To bound to them, and their reply
+        // from their own mailbox posts on the ticket and is mailed to the
+        // customer. Off: agent notifications keep the ticket's Reply-To.
+        // Each key below can also be changed on the admin Settings page; a
+        // saved setting wins over this config.
+        'agent_replies' => [
+            'enabled' => env('ESCALATED_AGENT_EMAIL_REPLIES', false),
+            // DMARC must pass, or SPF and DKIM must both pass aligned with
+            // the From domain.
+            'require_authentication' => env('ESCALATED_AGENT_EMAIL_REPLIES_REQUIRE_AUTH', true),
+            // Sender domains allowed to reply, e.g. ['example.com']. Empty: any.
+            'allowed_domains' => [],
+            // Email the staff member (at their stored address) when their
+            // reply is rejected. At most three notices per person per hour.
+            'notify_on_rejection' => true,
+            // Postmark, Mailgun and IMAP report sender checks only through
+            // an Authentication-Results header, which the sender can also
+            // write. Such a header counts only when its authserv-id (the
+            // name your own receiving server writes, e.g. 'mx.example.com')
+            // is listed here. Empty: those replies fail sender
+            // authentication (authentication_not_configured). SES verdicts
+            // do not need this. Comma-separated in the env variable.
+            'trusted_authserv_ids' => array_values(array_filter(array_map('trim', explode(',', (string) env('ESCALATED_AGENT_EMAIL_REPLIES_TRUSTED_AUTHSERV_IDS', ''))))),
+        ],
+
+        // What an emailed reply does to a resolved or closed ticket:
+        // 'always' reopens both, 'resolved_only' reopens a resolved ticket
+        // and leaves a closed one closed, 'never' leaves the status alone.
+        'reopen_on_reply' => [
+            'requester' => env('ESCALATED_REOPEN_ON_REQUESTER_REPLY', 'always'),
+            'agent' => env('ESCALATED_REOPEN_ON_AGENT_REPLY', 'never'),
+        ],
+
+        // Cut quoted history ("On ... wrote:", Outlook's From/Sent block,
+        // the "Reply above this line" marker) from a requester's emailed
+        // reply before it is saved. An agent's emailed reply is always cut.
+        'strip_quoted_requester_replies' => env('ESCALATED_STRIP_QUOTED_REQUESTER_REPLIES', false),
     ],
 
     /*
@@ -846,6 +914,46 @@ return [
             // \App\Models\Project::class,
             // 'project' => \App\Models\Project::class,
         ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | AI assist
+    |--------------------------------------------------------------------------
+    |
+    | Suggest reply, Summarize and Rewrite on the agent ticket page, using a
+    | provider connection the admin adds under Admin > Settings > AI assist
+    | (bring your own key). Off by default: while `enabled` is false no AI
+    | route answers (404) and nothing is sent anywhere.
+    |
+    | Every key below except `timeout` and `max_context_characters` is also an
+    | admin setting (`ai_<key>`, e.g. `ai_enabled`). A value saved in the admin
+    | wins; these are the fallbacks until one is saved. See docs/ai-assist.md.
+    |
+    */
+    'ai' => [
+        'enabled' => (bool) env('ESCALATED_AI_ENABLED', false),
+        'default_connection_id' => null,
+        'feature_suggest_reply' => true,
+        'feature_summarize' => true,
+        'feature_rewrite' => true,
+        // Added to every prompt: tone, company facts, sign-off rules.
+        'instructions' => '',
+        'include_internal_notes' => false,
+        'include_customer_email' => false,
+        // Up to 3 matching published articles in the suggest-reply context.
+        'knowledge_base' => true,
+        'max_output_tokens' => 800,
+        'temperature' => 0.3,
+        // Per agent.
+        'requests_per_minute' => 10,
+        // Store prompt and response text in the usage log (encrypted). Off
+        // keeps metadata only: who, when, which feature, tokens, duration.
+        'log_content' => false,
+        // Seconds to wait for the provider.
+        'timeout' => (int) env('ESCALATED_AI_TIMEOUT', 60),
+        // Ticket context sent to the provider; oldest messages go first.
+        'max_context_characters' => 24000,
     ],
 
 ];

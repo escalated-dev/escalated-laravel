@@ -1,0 +1,20 @@
+I've reset the printer queue. Can you try again and let me know?
+
+Dana
+
+On Tue, Dec 9, 2026 at 10:15 AM Acme Support <
+reply+42.a7.3f9c2b1e8d7a6f50@support.example.com> wrote:
+
+> ##- Reply above this line -##
+>
+> Reply to this email to answer the customer, or start with #note for an
+> internal note.
+>
+> New Reply on ESC-00042
+>
+> A new reply has been added to your support ticket.
+>
+> Subject: Printer on fire
+>
+> It is still smoking.
+>

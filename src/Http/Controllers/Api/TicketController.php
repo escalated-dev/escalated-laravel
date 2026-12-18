@@ -17,6 +17,7 @@ use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\MacroService;
 use Escalated\Laravel\Services\TicketActionRegistry;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\RoutePermissions;
 use Escalated\Laravel\Support\TicketAccounts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -137,6 +138,10 @@ class TicketController extends Controller
 
         // Setting the status a ticket already has is a no-op, not a transition.
         if ($ticket->status !== $target) {
+            if (in_array($target->value, RoutePermissions::CLOSING_STATUSES, true)) {
+                $this->authorizeTicket('close', $ticket);
+            }
+
             // Checked up front against the install's transition table, so an
             // exception from a listener, webhook or workflow fired after a
             // valid change is never reported as a refused transition.

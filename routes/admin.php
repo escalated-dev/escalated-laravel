@@ -1,6 +1,7 @@
 <?php
 
 use Escalated\Laravel\Http\Controllers\Admin\AgentSearchController;
+use Escalated\Laravel\Http\Controllers\Admin\AiAssistSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\ArticleCategoryController;
 use Escalated\Laravel\Http\Controllers\Admin\ArticleController;
 use Escalated\Laravel\Http\Controllers\Admin\AuditLogController;
@@ -21,6 +22,7 @@ use Escalated\Laravel\Http\Controllers\Admin\EmailSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\EscalationRuleController;
 use Escalated\Laravel\Http\Controllers\Admin\ImportController;
 use Escalated\Laravel\Http\Controllers\Admin\MacroController;
+use Escalated\Laravel\Http\Controllers\Admin\McpSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\PublicTicketsSettingsController;
 use Escalated\Laravel\Http\Controllers\Admin\ReportController;
 use Escalated\Laravel\Http\Controllers\Admin\RoleController;
@@ -216,6 +218,10 @@ Route::middleware(EmbedConfig::adminMiddleware([EnsureIsAdmin::class, RequireTwo
         Route::get('/settings/csat', [CsatSettingsController::class, 'index'])->name('escalated.admin.settings.csat');
         Route::post('/settings/csat', [CsatSettingsController::class, 'update'])->name('escalated.admin.settings.csat.update');
 
+        // MCP server (connect an AI assistant), docs/mcp.md
+        Route::get('/settings/mcp', [McpSettingsController::class, 'index'])->name('escalated.admin.settings.mcp');
+        Route::post('/settings/mcp', [McpSettingsController::class, 'update'])->name('escalated.admin.settings.mcp.update');
+
         // Public Ticket (guest policy) settings
         Route::get('/settings/public-tickets', [PublicTicketsSettingsController::class, 'index'])
             ->name('escalated.admin.settings.public-tickets');
@@ -238,6 +244,17 @@ Route::middleware(EmbedConfig::adminMiddleware([EnsureIsAdmin::class, RequireTwo
         // Data Retention
         Route::get('/settings/data-retention', [DataRetentionController::class, 'index'])->name('escalated.admin.settings.data-retention');
         Route::post('/settings/data-retention', [DataRetentionController::class, 'update'])->name('escalated.admin.settings.data-retention.update');
+
+        // AI assist (docs/ai-assist.md). The page stays reachable while the
+        // feature is off, so an admin can set it up and turn it on.
+        Route::get('/settings/ai', [AiAssistSettingsController::class, 'index'])->name('escalated.admin.settings.ai');
+        Route::post('/settings/ai', [AiAssistSettingsController::class, 'update'])->name('escalated.admin.settings.ai.update');
+        Route::get('/settings/ai/usage', [AiAssistSettingsController::class, 'usage'])->name('escalated.admin.settings.ai.usage');
+        Route::post('/settings/ai/test', [AiAssistSettingsController::class, 'test'])->name('escalated.admin.settings.ai.test');
+        Route::post('/settings/ai/models', [AiAssistSettingsController::class, 'models'])->name('escalated.admin.settings.ai.models');
+        Route::post('/settings/ai/connections', [AiAssistSettingsController::class, 'storeConnection'])->name('escalated.admin.settings.ai.connections.store');
+        Route::put('/settings/ai/connections/{connection}', [AiAssistSettingsController::class, 'updateConnection'])->whereNumber('connection')->name('escalated.admin.settings.ai.connections.update');
+        Route::delete('/settings/ai/connections/{connection}', [AiAssistSettingsController::class, 'destroyConnection'])->whereNumber('connection')->name('escalated.admin.settings.ai.connections.destroy');
 
         // Email Channel Settings
         Route::get('/settings/email', [EmailSettingsController::class, 'index'])->name('escalated.admin.settings.email');

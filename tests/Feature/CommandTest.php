@@ -24,7 +24,7 @@ it('check-sla command detects breaches', function () {
 });
 
 it('close-resolved command auto-closes old resolved tickets', function () {
-    config(['escalated.auto_close_resolved_after_days' => 7]);
+    config(['escalated.tickets.auto_close_resolved_after_days' => 7]);
     config(['escalated.transitions' => [
         'resolved' => ['closed', 'reopened'],
     ]]);
@@ -42,7 +42,7 @@ it('close-resolved command auto-closes old resolved tickets', function () {
 });
 
 it('close-resolved skips recently resolved tickets', function () {
-    config(['escalated.auto_close_resolved_after_days' => 7]);
+    config(['escalated.tickets.auto_close_resolved_after_days' => 7]);
 
     $ticket = Ticket::factory()->create([
         'status' => TicketStatus::Resolved,

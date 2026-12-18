@@ -132,6 +132,25 @@ class TicketService
         return $this->changeStatus($ticket, TicketStatus::Reopened, $causer);
     }
 
+    /**
+     * Reopen a resolved or closed ticket after its requester replies, the
+     * rule an inbound email reply follows, so escalated:close-resolved does
+     * not close a ticket the customer is still writing on. A transition the
+     * configured workflow does not allow leaves the status as it is.
+     */
+    public function reopenAfterRequesterReply(Ticket $ticket, ?Ticketable $causer = null): Ticket
+    {
+        if (! in_array($ticket->status, [TicketStatus::Resolved, TicketStatus::Closed], true)) {
+            return $ticket;
+        }
+
+        try {
+            return $this->reopen($ticket, $causer);
+        } catch (\InvalidArgumentException) {
+            return $ticket;
+        }
+    }
+
     public function snoozeTicket(Ticket $ticket, Carbon $until, Ticketable $by): Ticket
     {
         $ticket->update([

@@ -24,9 +24,10 @@ createInertiaApp({
         return resolvePageComponent(`./Pages/${name}.vue`, appPages);
     },
     setup({ el, App, props, plugin }) {
-        createApp({ render: () => h(App, props) })
-            .use(plugin)
-            .mount(el);
+        const app = createApp({ render: () => h(App, props) });
+        app.use(plugin);
+        app.config.globalProperties.route = window.route;
+        app.mount(el);
     },
     progress: { color: '#7c3aed' },
 });

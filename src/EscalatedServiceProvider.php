@@ -58,6 +58,7 @@ use Escalated\Laravel\Support\AgentStatus;
 use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Support\GuestRateLimits;
 use Escalated\Laravel\Support\HookManager;
+use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Support\RecurringCommands;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TwoFactorSession;
@@ -474,6 +475,9 @@ class EscalatedServiceProvider extends ServiceProvider
         // Single sign-on; every route answers 404 while escalated.access.sso is off.
         $this->loadTenantRoutesFrom(__DIR__.'/../routes/sso.php');
 
+        // MCP server; every request answers 404 until an admin turns it on.
+        $this->loadTenantRoutesFrom(__DIR__.'/../routes/mcp.php');
+
         // REST API routes (token auth, no session)
         if (config('escalated.api.enabled', false)) {
             $this->loadTenantRoutesFrom(__DIR__.'/../routes/api.php');
@@ -719,6 +723,12 @@ class EscalatedServiceProvider extends ServiceProvider
             // so the shared frontend never links to a missing page.
             if ($user && $data['is_agent'] && Route::has('escalated.agent.extensions.index')) {
                 $data['browser_extensions_url'] = route('escalated.agent.extensions.index');
+            }
+
+            // The agent's "Connect an AI assistant" page, linked from the
+            // agent rail while an admin has MCP turned on.
+            if ($user && $data['is_agent'] && Route::has('escalated.agent.mcp.index') && McpSettings::enabled()) {
+                $data['mcp_connect_url'] = route('escalated.agent.mcp.index');
             }
 
             // Share plugin UI extensions if plugins are enabled

@@ -1,9 +1,11 @@
 <?php
 
+use Escalated\Laravel\Http\Controllers\Agent\AiAssistController;
 use Escalated\Laravel\Http\Controllers\Agent\BrowserExtensionController;
 use Escalated\Laravel\Http\Controllers\Agent\ChatController;
 use Escalated\Laravel\Http\Controllers\Agent\DashboardController;
 use Escalated\Laravel\Http\Controllers\Agent\KnowledgeBaseSearchController;
+use Escalated\Laravel\Http\Controllers\Agent\McpConnectionController;
 use Escalated\Laravel\Http\Controllers\Agent\NotificationController;
 use Escalated\Laravel\Http\Controllers\Agent\StatusController;
 use Escalated\Laravel\Http\Controllers\Agent\TicketController;
@@ -27,6 +29,9 @@ Route::middleware(array_merge(config('escalated.routes.admin_middleware', ['web'
         Route::post('/notifications/{notification}/read', [NotificationController::class, 'read'])->name('escalated.agent.notifications.read');
         Route::get('/tickets', [TicketController::class, 'index'])->name('escalated.agent.tickets.index');
         Route::post('/tickets/bulk', BulkActionController::class)->name('escalated.agent.tickets.bulk');
+
+        // AI assist rewrite of composer text (docs/ai-assist.md). 404 while off.
+        Route::post('/ai/rewrite', [AiAssistController::class, 'rewrite'])->name('escalated.agent.ai.rewrite');
 
         // Live chat. The same actions as escalated.admin.chat.*, limited to
         // the chats the agent may run (see Agent\ChatController).
@@ -54,6 +59,14 @@ Route::middleware(array_merge(config('escalated.routes.admin_middleware', ['web'
                 ->name('escalated.agent.extensions.destroy');
         }
 
+        // Connect an AI assistant (MCP). Every route answers 404 until an
+        // admin turns MCP on; see docs/mcp.md.
+        Route::get('/ai-assistants', [McpConnectionController::class, 'index'])->name('escalated.agent.mcp.index');
+        Route::post('/ai-assistants/tokens', [McpConnectionController::class, 'store'])->name('escalated.agent.mcp.tokens.store');
+        Route::delete('/ai-assistants/tokens/{token}', [McpConnectionController::class, 'destroy'])
+            ->whereNumber('token')
+            ->name('escalated.agent.mcp.tokens.destroy');
+
         Route::middleware(ResolveTicketByReference::class)->group(function () {
             Route::get('/tickets/{ticket}', [TicketController::class, 'show'])->name('escalated.agent.tickets.show');
             Route::put('/tickets/{ticket}', [TicketController::class, 'update'])->name('escalated.agent.tickets.update');
@@ -74,5 +87,8 @@ Route::middleware(array_merge(config('escalated.routes.admin_middleware', ['web'
             Route::post('/tickets/{ticket}/presence', [TicketController::class, 'presence'])->name('escalated.agent.tickets.presence');
             Route::post('/tickets/{ticket}/replies/{reply}/pin', [TicketController::class, 'pin'])->name('escalated.agent.tickets.pin');
             Route::post('/tickets/{ticket}/typing', [PresenceController::class, 'typing'])->name('escalated.agent.tickets.typing');
+            // AI assist (docs/ai-assist.md). 404 while off.
+            Route::post('/tickets/{ticket}/ai/suggest-reply', [AiAssistController::class, 'suggestReply'])->name('escalated.agent.tickets.ai.suggest-reply');
+            Route::post('/tickets/{ticket}/ai/summarize', [AiAssistController::class, 'summarize'])->name('escalated.agent.tickets.ai.summarize');
         });
     });

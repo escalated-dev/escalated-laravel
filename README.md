@@ -129,6 +129,7 @@
 
 **Email**
 - Inbound via Mailgun, Postmark, SES, IMAP
+- Agents can reply from their own mailbox (opt-in)
 - Per-event notifications and webhooks
 - Correct threading in mail clients
 - Branded templates
@@ -153,9 +154,13 @@
   <a href="https://www.php.net"><img src="https://img.shields.io/badge/PHP_8.2+-777BB4?style=for-the-badge&logo=php&logoColor=white" alt="PHP 8.2+"></a>
   <a href="https://inertiajs.com"><img src="https://img.shields.io/badge/Inertia-9553E9?style=for-the-badge&logo=inertia&logoColor=white" alt="Inertia"></a>
   <a href="https://vuejs.org"><img src="https://img.shields.io/badge/Vue_3-4FC08D?style=for-the-badge&logo=vuedotjs&logoColor=white" alt="Vue 3"></a>
+  <a href="https://packagist.org/packages/escalated-dev/escalated-laravel"><img src="https://img.shields.io/packagist/v/escalated-dev/escalated-laravel?label=Packagist&color=F28D1A&style=for-the-badge&logo=packagist&logoColor=white" alt="escalated-dev/escalated-laravel on Packagist"></a>
+  <a href="https://www.npmjs.com/package/@escalated-dev/escalated"><img src="https://img.shields.io/badge/UI_on_npm-CB3837?style=for-the-badge&logo=npm&logoColor=white" alt="Shared Vue UI on npm"></a>
 </p>
 
 ## Quick start
+
+The agent and admin pages require `@escalated-dev/escalated` 0.12.14 or later.
 
 ```bash
 composer require escalated-dev/escalated-laravel
@@ -182,7 +187,7 @@ Admin > Settings and Reports show a warning when `escalated:check-sla` has not r
 - [Frontend integration and theming](docs/frontend-integration.md) · [Customization](docs/customization.md)
 - [Configuration, hosting modes, events and routes](docs/operations.md) · [Configuration reference](docs/configuration.md)
 - [SLA policies](docs/sla-policies.md) · [Escalation rules](docs/escalation-rules.md) · [Ticket access and routing](docs/ticket-access-and-routing.md)
-- [Inbound email](docs/inbound-email.md) · [Embedding the widget](docs/embedding-the-widget.md) · [Guest access](docs/guest-access.md) · [Browser extension](docs/browser-extension.md)
+- [Inbound email](docs/inbound-email.md) · [Agent reply by email](docs/agent-email-replies.md) · [Embedding the widget](docs/embedding-the-widget.md) · [Guest access](docs/guest-access.md) · [Browser extension](docs/browser-extension.md) · [AI assistants (MCP)](docs/mcp.md)
 - [Plugins](docs/plugin-sdk.md) · [Newsletters](docs/newsletters.md) · [Tenancy](docs/tenancy.md)
 
 Escalated is also available for [Rails](https://github.com/escalated-dev/escalated-rails), [Django](https://github.com/escalated-dev/escalated-django), [NestJS](https://github.com/escalated-dev/escalated-nestjs), [AdonisJS](https://github.com/escalated-dev/escalated-adonis), [Symfony](https://github.com/escalated-dev/escalated-symfony), [Phoenix](https://github.com/escalated-dev/escalated-phoenix), [Go](https://github.com/escalated-dev/escalated-go), [.NET](https://github.com/escalated-dev/escalated-dotnet), [Spring](https://github.com/escalated-dev/escalated-spring), [WordPress](https://github.com/escalated-dev/escalated-wordpress) and [Filament](https://github.com/escalated-dev/escalated-filament). The UI lives in [escalated](https://github.com/escalated-dev/escalated).
