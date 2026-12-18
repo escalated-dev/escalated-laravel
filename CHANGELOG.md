@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Live chat openings and messages no longer send ticket emails to requesters, guests, assignees or followers. In-app notifications continue, and email resumes for replies after the chat ends.
+- Staff ticket emails and mentions now open the agent panel. Requesters still open their own tickets in the customer portal, even if they also work as agents.
+
 ## [1.9.25] - 2026-12-16
 
 ### Changed

@@ -22,10 +22,9 @@ class TicketReplyNotification extends Notification implements ShouldQueue
 
     public function via(object $notifiable): array
     {
-        $channels = $this->channelsFor($notifiable);
+        $channels = $this->channelsFor($notifiable, muteMail: (bool) $this->reply->ticket?->is_live_chat);
 
-        // Staff get an in-app notification only for the customer's replies
-        // (the agent feed); the email is unchanged.
+        // Staff get an in-app notification only for the customer's replies.
         if (! $this->isForRequester($notifiable) && ! TicketReads::isCustomerSide($this->reply)) {
             $channels = array_values(array_diff($channels, ['database']));
         }
