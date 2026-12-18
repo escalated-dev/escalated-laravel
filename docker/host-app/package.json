@@ -15,10 +15,10 @@
         "@vitejs/plugin-vue": "^6.1.1",
         "axios": "^1.22.0",
         "laravel-vite-plugin": "^3.2.1",
-        "playwright-core": "1.65.2",
-        "postcss": "^8.5.34",
+        "playwright-core": "1.66.0",
+        "postcss": "^8.5.35",
         "tailwindcss": "^4.3.5",
-        "vite": "^8.4.1",
+        "vite": "^8.4.3",
         "vue": "^3.5.47"
     }
 }
