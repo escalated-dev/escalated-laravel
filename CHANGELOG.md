@@ -5,10 +5,14 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
-- **SES mail stored in S3.** With `escalated.inbound_email.ses.s3_bucket` (`ESCALATED_SES_S3_BUCKET`) set, a notification from an SES receipt rule's S3 action is read from that bucket, so mail over SNS's roughly 150 KB inline limit, and its attachments, arrive. The object is fetched with a SigV4-signed GET through the framework HTTP client (no AWS SDK needed), only from the configured bucket, using `s3_key` / `s3_secret` / `s3_session_token` (defaulting to the standard `AWS_*` variables) and `s3_region` (defaulting to `ses.region`). A failed read answers 500 so SNS retries. Off unless a bucket is set.
+
+- Read inbound SES messages stored in S3, including attachments. Set `ESCALATED_SES_S3_BUCKET` to opt in. Only the configured bucket is read. A failed or incomplete read returns HTTP 500 so SNS can retry. See the [inbound email guide](docs/inbound-email.md).
 
 ### Fixed
-- **SES Base64 content:** inline content from an SNS action with Base64 encoding is decoded before parsing.
+
+- Decode inline Base64 SES messages before parsing MIME.
+- Live chat openings and messages no longer send ticket emails to requesters, guests, assignees or followers. In-app notifications continue, and email resumes for replies after the chat ends.
+- Staff ticket emails and mentions now open the agent panel. Requesters still open their own tickets in the customer portal, even if they also work as agents.
 
 ## [1.9.25] - 2026-12-16
 
