@@ -132,6 +132,16 @@ it('rejects an incomplete or oversized stored message before ticket creation', f
     'over limit' => [200, 'partial', ['Content-Length' => (string) (S3ObjectFetcher::MAX_BYTES + 1)]],
 ]);
 
+it('rejects unusable object keys on the configured bucket before delivery', function (mixed $key) {
+    config(['escalated.inbound_email.ses.s3_bucket' => 'acme-inbound-mail']);
+    Http::fake(['*' => Http::response(rawMimeWithAttachment())]);
+    $action = ['objectKey' => $key] + S3_ACTION;
+
+    expect(fn () => (new SesAdapter)->parseRequest(sesS3Notification($action)))
+        ->toThrow(RuntimeException::class, 'object key');
+    Http::assertNothingSent();
+})->with([null, '', 123, 'mail/../other', 'mail/./message']);
+
 it('reads a message an S3 action stored, attachments included', function () {
     config(['escalated.inbound_email.ses.s3_bucket' => 'acme-inbound-mail']);
     Http::fake(['acme-inbound-mail.s3.us-east-1.amazonaws.com/*' => Http::response(rawMimeWithAttachment())]);

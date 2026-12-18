@@ -129,7 +129,7 @@ class SesAdapter implements InboundAdapter
     {
         $bucket = (string) config('escalated.inbound_email.ses.s3_bucket', '');
         $notifiedBucket = (string) ($action['bucketName'] ?? '');
-        $key = (string) ($action['objectKey'] ?? '');
+        $key = $action['objectKey'] ?? null;
 
         if ($bucket === '') {
             Log::warning('Escalated: SES stored this message in S3, but escalated.inbound_email.ses.s3_bucket is not set; it is processed without its body.', [
@@ -139,12 +139,17 @@ class SesAdapter implements InboundAdapter
             return null;
         }
 
-        if ($notifiedBucket !== $bucket || $key === '') {
+        if ($notifiedBucket !== $bucket) {
             Log::warning('Escalated: SES notification names a bucket other than escalated.inbound_email.ses.s3_bucket; not fetched.', [
                 'bucket' => $notifiedBucket,
             ]);
 
             return null;
+        }
+
+        // HTTP clients can normalize standalone dot segments to a different object.
+        if (! is_string($key) || $key === '' || preg_match('~(?:^|/)\.{1,2}(?:/|$)~', $key)) {
+            throw new \RuntimeException('Missing or invalid SES S3 object key.');
         }
 
         $fetcher = $this->s3Fetcher();
