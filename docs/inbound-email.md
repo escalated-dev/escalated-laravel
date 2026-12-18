@@ -104,15 +104,18 @@ ESCALATED_SES_S3_SECRET=...                # defaults to AWS_SECRET_ACCESS_KEY
 # ESCALATED_SES_S3_SESSION_TOKEN=...       # defaults to AWS_SESSION_TOKEN
 ```
 
-The credentials need `s3:GetObject` on the bucket (and nothing else). The
-object is read with a Signature Version 4 signed GET through Laravel's HTTP
-client; the AWS SDK is not needed, and credentials from an instance profile
-are not looked up, so set keys (or the standard `AWS_*` variables) explicitly.
-Only the configured bucket is ever read. If S3 refuses or cannot be reached,
-the webhook answers 500 and SNS delivers the notification again later. With
-no bucket configured, a notification from an S3 action is handled as before
-(without its body) and a warning is logged. Delete or expire the stored
-objects with an S3 lifecycle rule; Escalated does not remove them.
+Grant `s3:GetObject` only for the prefix where SES stores mail. Use a receipt
+rule that stores the raw MIME message. Escalated does not decrypt messages
+encrypted on the client by the SES receipt action. The built-in client signs
+requests with Signature Version 4 and reads credentials from the settings
+above. It does not look up instance profile credentials.
+
+Only the configured bucket is read. Set the bucket region correctly, since
+the client refuses redirects. If the read fails, returns an empty or partial
+response, or exceeds 40 MiB, the webhook returns 500 so SNS can retry.
+With no bucket configured or a different bucket in the notification, the
+adapter logs a warning and processes the notification without the body.
+Set an S3 lifecycle rule to expire stored messages. Escalated does not delete them.
 
 An SNS action with **Base64** encoding is also read correctly now.
 

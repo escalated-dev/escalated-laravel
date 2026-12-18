@@ -57,18 +57,41 @@ final class S3ObjectFetcher
         $headers = $this->signedHeaders('GET', $host, $path, new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
         unset($headers['host']);
 
-        $response = Http::withHeaders($headers)->timeout(30)->get('https://'.$host.$path);
+        $response = Http::withHeaders($headers)
+            ->withoutRedirecting()
+            ->timeout(30)
+            ->withOptions(['stream' => true, 'read_timeout' => 30, 'decode_content' => false])
+            ->get('https://'.$host.$path);
 
-        if (! $response->successful()) {
-            throw new \RuntimeException("S3 returned HTTP {$response->status()} for the stored SES message.");
+        $stream = $response->toPsrResponse()->getBody();
+        try {
+            if (! $response->ok()) {
+                throw new \RuntimeException("S3 returned HTTP {$response->status()} for the stored SES message.");
+            }
+            $length = $response->header('Content-Length');
+            if ((int) $length > self::MAX_BYTES) {
+                throw new \RuntimeException('The stored SES message is larger than 40 MB.');
+            }
+
+            $body = '';
+            while (! $stream->eof()) {
+                $chunk = $stream->read(65536);
+                if ($chunk === '' && ! $stream->eof()) {
+                    throw new \RuntimeException('The stored SES message could not be read completely.');
+                }
+                if (strlen($body) + strlen($chunk) > self::MAX_BYTES) {
+                    throw new \RuntimeException('The stored SES message is larger than 40 MB.');
+                }
+                $body .= $chunk;
+            }
+            if ($body === '' || ($length !== '' && (int) $length !== strlen($body))) {
+                throw new \RuntimeException('The stored SES message is empty or incomplete.');
+            }
+
+            return $body;
+        } finally {
+            $stream->close();
         }
-
-        $body = $response->body();
-        if (strlen($body) > self::MAX_BYTES) {
-            throw new \RuntimeException('The stored SES message is larger than 40 MB.');
-        }
-
-        return $body;
     }
 
     /**
@@ -80,7 +103,7 @@ final class S3ObjectFetcher
      */
     public function location(string $bucket, string $key): array
     {
-        $encodedKey = implode('/', array_map('rawurlencode', explode('/', ltrim($key, '/'))));
+        $encodedKey = implode('/', array_map('rawurlencode', explode('/', $key)));
 
         return str_contains($bucket, '.')
             ? ["s3.{$this->region}.amazonaws.com", '/'.rawurlencode($bucket).'/'.$encodedKey]

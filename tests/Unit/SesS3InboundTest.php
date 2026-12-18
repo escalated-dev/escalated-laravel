@@ -103,6 +103,35 @@ it('addresses objects virtual-hosted, or by path for dotted bucket names', funct
         ->and($fetcher->location('mail.acme.com', 'x'))->toBe(['s3.us-east-1.amazonaws.com', '/mail.acme.com/x']);
 });
 
+it('preserves significant leading slashes in object keys', function () {
+    $fetcher = new S3ObjectFetcher('us-east-1', 'k', 's');
+
+    expect($fetcher->location('acme-inbound', '/mail/a+b')[1])->toBe('//mail/a%2Bb');
+});
+
+it('refuses redirects and never sends signed headers to a second destination', function () {
+    Http::fakeSequence()
+        ->push('', 307, ['Location' => 'https://other.example.test/mail'])
+        ->push('message');
+
+    expect(fn () => (new S3ObjectFetcher('us-east-1', 'k', 's', 'token'))->get('acme-inbound', 'mail'))
+        ->toThrow(RuntimeException::class, 'HTTP 307');
+    Http::assertSentCount(1);
+});
+
+it('rejects an incomplete or oversized stored message before ticket creation', function (int $status, string $body, array $headers) {
+    Http::fake(['*' => Http::response($body, $status, $headers)]);
+    config(['escalated.inbound_email.ses.s3_bucket' => 'acme-inbound-mail']);
+
+    expect(fn () => (new SesAdapter)->parseRequest(sesS3Notification(S3_ACTION)))
+        ->toThrow(RuntimeException::class);
+})->with([
+    'empty object' => [200, '', []],
+    'partial response' => [206, 'partial', []],
+    'short read' => [200, 'partial', ['Content-Length' => '300']],
+    'over limit' => [200, 'partial', ['Content-Length' => (string) (S3ObjectFetcher::MAX_BYTES + 1)]],
+]);
+
 it('reads a message an S3 action stored, attachments included', function () {
     config(['escalated.inbound_email.ses.s3_bucket' => 'acme-inbound-mail']);
     Http::fake(['acme-inbound-mail.s3.us-east-1.amazonaws.com/*' => Http::response(rawMimeWithAttachment())]);
