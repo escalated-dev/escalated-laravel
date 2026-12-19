@@ -4,15 +4,27 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.26] - 2026-12-18
+
 ### Added
 
-- Read inbound SES messages stored in S3, including attachments. Set `ESCALATED_SES_S3_BUCKET` to opt in. Only the configured bucket is read. A failed or incomplete read returns HTTP 500 so SNS can retry. See the [inbound email guide](docs/inbound-email.md).
+- Read inbound SES messages stored in S3, including attachments. Set `ESCALATED_SES_S3_BUCKET` to opt in. Only the configured bucket is read. A failed or incomplete read returns HTTP 500 so SNS can retry. See the [inbound email guide](https://github.com/escalated-dev/escalated-laravel/blob/v1.9.26/docs/inbound-email.md).
 
 ### Fixed
 
 - Decode inline Base64 SES messages before parsing MIME.
 - Live chat openings and messages no longer send ticket emails to requesters, guests, assignees or followers. In-app notifications continue, and email resumes for replies after the chat ends.
 - Staff ticket emails and mentions now open the agent panel. Requesters still open their own tickets in the customer portal, even if they also work as agents.
+
+### Upgrading
+
+- This patch adds no database migrations.
+- Use `@escalated-dev/escalated` 0.12.14 or later for shared pages.
+- SES requires verified SNS signatures. Review staff visibility before enabling mentions. Deactivated staff lose token access. MCP tokens cannot download attachments, and ticket email excludes internal notes.
+- Laravel uses configured notification channels. The shared frontend exposes `notify_agents_by_email` and `notify_requesters_by_email` on backends that support them. Workflow `send_notification` sends mail to the assignee and staff followers.
+- S3 retrieval stays off unless you configure a bucket. Allow the reader to access only the mail prefix.
+- AI assist (`ai_enabled`), the MCP server (`mcp_enabled`) and agent replies by email (`agent_replies_enabled`) remain off by default. Each has its own admin setting.
+- For SAML, keep `onelogin/php-saml:^4.3` as a direct Composer requirement in the host application.
 
 ## [1.9.25] - 2026-12-16
 
