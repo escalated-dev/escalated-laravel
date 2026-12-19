@@ -25,7 +25,6 @@ function openFilterSetup(): array
     $byStatus = [];
     foreach (TicketStatus::cases() as $status) {
         $byStatus[$status->value] = Ticket::create([
-            'reference' => 'ESC-'.str_pad((string) random_int(1, 99999), 5, '0', STR_PAD_LEFT),
             'requester_type' => $user->getMorphClass(),
             'requester_id' => $user->getKey(),
             'subject' => 'Ticket '.$status->value,
