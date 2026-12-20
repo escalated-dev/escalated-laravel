@@ -89,7 +89,7 @@ jobs:
       - name: Fetch the conformance suite
         run: |
           git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
-          git -C "$RUNNER_TEMP/ctx" checkout d6c2a3e9d0258ccb3c09b1c3aaed7bba7d24d770
+          git -C "$RUNNER_TEMP/ctx" checkout ad75df9214403cf2a86ab38f568bebf7eaf1ea21
 
       - name: Install the suite
         working-directory: ${{ runner.temp }}/ctx/conformance
