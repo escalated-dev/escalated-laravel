@@ -85,11 +85,11 @@ jobs:
           cut -d= -f1 seed.clean
           rm seed.env seed.clean
 
-      # Pin the staff API, inbound mail, MCP and frontend contracts (developer-context #37).
+      # Pin the staff API, inbound mail, MCP and frontend contracts (developer-context #38).
       - name: Fetch the conformance suite
         run: |
           git clone https://github.com/escalated-dev/escalated-developer-context.git "$RUNNER_TEMP/ctx"
-          git -C "$RUNNER_TEMP/ctx" checkout e78d776c044fbcaa6b841a7d5851edc0de90dcdb
+          git -C "$RUNNER_TEMP/ctx" checkout d6c2a3e9d0258ccb3c09b1c3aaed7bba7d24d770
 
       - name: Install the suite
         working-directory: ${{ runner.temp }}/ctx/conformance
@@ -114,7 +114,7 @@ jobs:
         working-directory: ${{ runner.temp }}/ctx/conformance
         env:
           ESCALATED_CONFORMANCE_URL: http://localhost:8080/support/api/v1
-          ESCALATED_CONFORMANCE_TOKEN: ${{ env.AGENT_TOKEN }}
+          ESCALATED_CONFORMANCE_TOKEN: ${{ env.MAIL_TOKEN }}
           ESCALATED_CONFORMANCE_POSTMARK_PATH: /support/inbound/postmark
         run: npm run test:mail
 
