@@ -205,7 +205,8 @@ class TicketController extends Controller
     {
         $this->authorizeTicket('update', $ticket);
         $validated = $request->validate([
-            'macro_id' => ['required', 'integer', Rule::exists(Macro::class, 'id')],
+            // Unknown, or neither shared nor the caller's: findOrFail gives the same 404 either way.
+            'macro_id' => ['required', 'integer'],
         ]);
 
         $macro = Macro::forAgent($request->user()->getKey())->findOrFail($validated['macro_id']);
