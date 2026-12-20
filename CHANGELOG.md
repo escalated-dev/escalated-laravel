@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `escalated:install` no longer runs migrations unless asked. The prompt now defaults to No, and in production a second confirmation is needed before it runs `migrate --force`. Non-interactive runs still skip migrations; pass the new `--migrate` option to run them. See [Run Migrations](docs/installation.md#run-migrations).
+
 ## [1.9.26] - 2026-12-18
 
 ### Added

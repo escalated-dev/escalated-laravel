@@ -26,6 +26,7 @@ return [
         'runningMigrations' => '마이그레이션 실행 중',
         'seedingPermissions' => '권한과 역할 시딩 중',
         'runMigrationsConfirm' => '지금 마이그레이션을 실행하고 기본 권한을 시드할까요?',
+        'runMigrationsProductionConfirm' => '이 애플리케이션은 프로덕션 환경입니다. 해당 데이터베이스에서 마이그레이션을 실행할까요?',
         'stepSeed' => '기본 권한과 역할 시딩:',
     ],
 

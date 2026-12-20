@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Geçişler çalıştırılıyor',
         'seedingPermissions' => 'İzinler ve roller ekiliyor',
         'runMigrationsConfirm' => 'Geçişleri şimdi çalıştır ve varsayılan izinleri oluştur?',
+        'runMigrationsProductionConfirm' => 'Bu uygulama üretim ortamında. Geçişler veritabanında çalıştırılsın mı?',
         'stepSeed' => 'Varsayılan izinleri ve rolleri ekle:',
     ],
 

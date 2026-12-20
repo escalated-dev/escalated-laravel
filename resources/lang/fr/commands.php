@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Exécution des migrations',
         'seedingPermissions' => 'Création des permissions et rôles',
         'runMigrationsConfirm' => 'Exécuter les migrations et créer les permissions par défaut maintenant ?',
+        'runMigrationsProductionConfirm' => 'Cette application est en production. Exécuter les migrations sur sa base de données ?',
         'stepSeed' => 'Créer les permissions et rôles par défaut :',
     ],
 

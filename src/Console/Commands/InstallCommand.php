@@ -15,6 +15,7 @@ class InstallCommand extends Command
         {--force : Overwrite existing files}
         {--config : Only publish configuration}
         {--migrations : Only publish migrations}
+        {--migrate : Run migrations and seed permissions without asking, also in production}
         {--with-newsletters : Enable the newsletter system non-interactively}
         {--no-newsletters : Disable the newsletter system non-interactively}';
 
@@ -215,19 +216,25 @@ class InstallCommand extends Command
         });
     }
 
+    /**
+     * Migrations run with --force, so they run only when asked: --migrate,
+     * or a yes at the prompt (default No) and, in production, a second yes.
+     * Without --migrate a non-interactive run (CI, --no-interaction) skips
+     * them; the on-screen instructions still say what to run.
+     */
     protected function confirmRunMigrations(): bool
     {
-        // Non-interactive contexts (CI, --no-interaction) opt out of running
-        // migrations automatically. The on-screen instructions still tell the
-        // user what to run themselves.
-        if (! $this->input->isInteractive()) {
+        if ($this->option('migrate')) {
+            return true;
+        }
+
+        if (! $this->input->isInteractive()
+            || ! $this->components->confirm(__('escalated::commands.install.runMigrationsConfirm'), false)) {
             return false;
         }
 
-        return $this->components->confirm(
-            __('escalated::commands.install.runMigrationsConfirm'),
-            true
-        );
+        return ! $this->laravel->environment('production')
+            || $this->components->confirm(__('escalated::commands.install.runMigrationsProductionConfirm'), false);
     }
 
     protected function runMigrations(): bool

@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Esecuzione delle migrazioni',
         'seedingPermissions' => 'Inserimento permessi e ruoli',
         'runMigrationsConfirm' => 'Eseguire ora le migrazioni e creare i permessi predefiniti?',
+        'runMigrationsProductionConfirm' => 'Questa applicazione è in produzione. Eseguire le migrazioni sul suo database?',
         'stepSeed' => 'Inserisci i permessi e ruoli predefiniti:',
     ],
 
