@@ -11,15 +11,16 @@ permissions:
 
 jobs:
   consumer:
-    name: Production install with phpseclib ${{ matrix.major }} (${{ matrix.mode }})
+    name: Production upgrade from ${{ matrix.from }} (${{ matrix.mode }} SAML)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { major: 3, mode: explicit }
-          - { major: 3, mode: transitive }
-          - { major: 4, mode: fresh }
+          - { from: 1.9.24, mode: explicit }
+          - { from: 1.9.24, mode: transitive }
+          # 1.9.25 and 1.9.26 did not require the toolkit, so it is absent before the upgrade.
+          - { from: 1.9.26, mode: transitive }
     steps:
       - uses: actions/checkout@v7
       - uses: shivammathur/setup-php@v2
@@ -30,7 +31,7 @@ jobs:
       - name: Check dependency resolution, cached routes and SAML availability
         env:
           MODE: ${{ matrix.mode }}
-          MAJOR: ${{ matrix.major }}
+          FROM: ${{ matrix.from }}
           ESCALATED_SSO: 'true'
           DB_CONNECTION: sqlite
           DB_DATABASE: ':memory:'
@@ -40,18 +41,15 @@ jobs:
           cp .env.example .env
           jq 'del(.repositories)' composer.json > consumer.json
           mv consumer.json composer.json
-          composer require --no-update "phpseclib/phpseclib:^${MAJOR}.0"
-          if [ "$MODE" != fresh ]; then
-            composer require --no-update escalated-dev/escalated-laravel:1.9.24
-            if [ "$MODE" = explicit ]; then
-              composer require --no-update 'onelogin/php-saml:^4.3'
-            fi
-            composer update --no-dev --no-interaction --prefer-dist
-            composer show onelogin/php-saml
+          composer require --no-update "escalated-dev/escalated-laravel:$FROM"
+          if [ "$MODE" = explicit ]; then
+            composer require --no-update 'onelogin/php-saml:^4.3'
           fi
+          composer update --no-dev --no-interaction --prefer-dist
+          composer show onelogin/php-saml || true
           composer config repositories.local path "$GITHUB_WORKSPACE"
           composer require --no-update 'escalated-dev/escalated-laravel:@dev'
           composer update --no-dev --no-interaction --prefer-dist
           php artisan key:generate
           php artisan route:cache
-          php "$GITHUB_WORKSPACE/tests/Compatibility/saml-host.php" "$MODE" "$MAJOR"
+          php "$GITHUB_WORKSPACE/tests/Compatibility/saml-host.php" "$MODE" "$FROM"
