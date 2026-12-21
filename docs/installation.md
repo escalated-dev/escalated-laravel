@@ -39,6 +39,16 @@ php artisan vendor:publish --tag=escalated-admin-assets
 php artisan migrate
 ```
 
+`escalated:install` can run the migrations and seed the default permissions
+for you. It asks first, and the answer defaults to No. When `APP_ENV` is
+`production` it asks a second time before touching the database. A
+non-interactive run (`--no-interaction`, CI) skips them unless you pass
+`--migrate`, which runs them without asking in any environment:
+
+```bash
+php artisan escalated:install --no-interaction --migrate
+```
+
 ## Implement the Ticketable Interface
 
 The install command will offer to automatically add the `Ticketable` interface and `HasTickets` trait to your User model. If you skipped this step or use a custom user model, add them manually:

@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'تشغيل الترحيلات',
         'seedingPermissions' => 'زرع الأذونات والأدوار',
         'runMigrationsConfirm' => 'هل تريد تشغيل الترحيلات وزرع الأذونات الافتراضية الآن؟',
+        'runMigrationsProductionConfirm' => 'هذا التطبيق في بيئة الإنتاج. هل تريد تشغيل الترحيلات على قاعدة بياناته؟',
         'stepSeed' => 'زرع الأذونات والأدوار الافتراضية:',
     ],
 

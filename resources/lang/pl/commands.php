@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Uruchamianie migracji',
         'seedingPermissions' => 'Tworzenie uprawnień i ról',
         'runMigrationsConfirm' => 'Uruchomić migracje i utworzyć domyślne uprawnienia teraz?',
+        'runMigrationsProductionConfirm' => 'Ta aplikacja działa w środowisku produkcyjnym. Uruchomić migracje na jej bazie danych?',
         'stepSeed' => 'Utwórz domyślne uprawnienia i role:',
     ],
 

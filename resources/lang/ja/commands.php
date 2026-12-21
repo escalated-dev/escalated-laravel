@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'マイグレーションを実行中',
         'seedingPermissions' => '権限とロールをシード中',
         'runMigrationsConfirm' => '今すぐマイグレーションを実行し、デフォルトの権限をシードしますか？',
+        'runMigrationsProductionConfirm' => 'このアプリケーションは本番環境です。そのデータベースでマイグレーションを実行しますか？',
         'stepSeed' => 'デフォルトの権限とロールをシードする：',
     ],
 

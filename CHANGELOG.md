@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `escalated:install` no longer runs migrations unless asked. The prompt now defaults to No, and in production a second confirmation is needed before it runs `migrate --force`. Non-interactive runs still skip migrations; pass the new `--migrate` option to run them. See [Run Migrations](docs/installation.md#run-migrations).
+
 ### Fixed
 
 - An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.

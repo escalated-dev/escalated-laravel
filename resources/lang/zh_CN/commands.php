@@ -26,6 +26,7 @@ return [
         'runningMigrations' => '正在运行迁移',
         'seedingPermissions' => '正在初始化权限和角色',
         'runMigrationsConfirm' => '现在运行迁移并初始化默认权限？',
+        'runMigrationsProductionConfirm' => '此应用处于生产环境。要在其数据库上运行迁移吗？',
         'stepSeed' => '初始化默认权限和角色：',
     ],
 

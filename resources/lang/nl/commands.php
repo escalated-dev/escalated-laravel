@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Migraties worden uitgevoerd',
         'seedingPermissions' => 'Permissies en rollen zaaien',
         'runMigrationsConfirm' => 'Migraties uitvoeren en standaardrechten nu aanmaken?',
+        'runMigrationsProductionConfirm' => 'Deze applicatie draait in productie. Migraties uitvoeren op de database?',
         'stepSeed' => 'Standaardrechten en -rollen aanmaken:',
     ],
 
