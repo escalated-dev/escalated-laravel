@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.
+- Chats waiting in a queue (offline behaviour `queue`) no longer wait forever after the visitor leaves. Once the visitor has not been seen for `escalated.chat.abandoned_timeout_minutes` (default 10), `escalated:cleanup-abandoned-chats` turns the chat into an open ticket, so later replies are emailed. The command now reads that setting instead of a fixed 10 minutes.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
 
 ### Upgrading

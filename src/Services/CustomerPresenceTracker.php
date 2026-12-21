@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Services;
 
+use Carbon\CarbonInterface;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\CustomerPresence;
 use Escalated\Laravel\Models\Ticket;
@@ -67,6 +68,18 @@ class CustomerPresenceTracker
             $ticket->setAttribute('requester_online', $lastSeen !== null && $lastSeen->greaterThanOrEqualTo($since));
             $ticket->setAttribute('requester_last_seen_at', $lastSeen?->toIso8601String());
         }
+    }
+
+    /** When the ticket's customer was last seen, or null if never. */
+    public function lastSeen(Ticket $ticket): ?CarbonInterface
+    {
+        if (! $subject = $this->subject($ticket)) {
+            return null;
+        }
+
+        return CustomerPresence::query()
+            ->where('subject_type', $subject[0])->where('subject_id', (string) $subject[1])
+            ->first(['last_seen_at'])?->last_seen_at;
     }
 
     public function window(): int
