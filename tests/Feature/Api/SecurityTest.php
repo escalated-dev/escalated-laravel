@@ -10,6 +10,7 @@
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Support\Facades\Gate;
@@ -273,15 +274,31 @@ it('rejects non-existent tag IDs on tag sync', function () {
         ->assertJsonValidationErrors('tag_ids.0');
 });
 
-it('rejects non-existent macro_id on apply macro', function () {
+it('answers 404 alike for an unknown macro and another agent\'s private macro', function () {
+    // Staff API contract v1: the same 404 either way, so private macro ids cannot be probed.
     $agent = secAgent();
+    $other = secAgent();
     $ticket = secTicket($agent['user'], ['reference' => 'ESC-SEC06']);
+    $private = Macro::create([
+        'name' => 'Private',
+        'actions' => [['type' => 'priority', 'value' => 'urgent']],
+        'is_shared' => false,
+        'created_by' => $other['user']->getKey(),
+    ]);
+
+    foreach ([99999, $private->id] as $id) {
+        $this->postJson('/support/api/v1/tickets/ESC-SEC06/macro', [
+            'macro_id' => $id,
+        ], $agent['headers'])
+            ->assertNotFound();
+    }
 
     $this->postJson('/support/api/v1/tickets/ESC-SEC06/macro', [
-        'macro_id' => 99999,
+        'macro_id' => 'abc',
     ], $agent['headers'])
         ->assertStatus(422)
         ->assertJsonValidationErrors('macro_id');
+    expect($ticket->fresh()->priority)->not->toBe(TicketPriority::Urgent);
 });
 
 // ========================================================================
