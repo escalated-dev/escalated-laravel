@@ -11,6 +11,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
+use Escalated\Laravel\Listeners\SendNewTicketNotifications;
 use Escalated\Laravel\Services\GuestEmailVerification;
 use Escalated\Laravel\Services\TicketReads;
 use Escalated\Laravel\Services\TicketSubjectResolver;
@@ -117,6 +118,17 @@ class Ticket extends Model
                 Events\TicketCreated::dispatch($ticket);
             }
         });
+
+        // A live chat mutes its new-ticket email. Leaving Live for anything
+        // but resolved or closed (an unanswered chat turned into a ticket)
+        // makes it an email ticket, so the requester gets that email now.
+        // Nothing moves a ticket back to Live, so this happens once.
+        static::updated(function (self $ticket) {
+            if ($ticket->channel === TicketChannel::Chat && $ticket->wasChanged('status')
+                && $ticket->getOriginal('status') === TicketStatus::Live && $ticket->status->isOpen()) {
+                $ticket->runAfterCommit(fn (self $current) => app(SendNewTicketNotifications::class)->afterLiveChat($current));
+            }
+        });
     }
 
     public function getRouteKeyName(): string
@@ -172,13 +184,22 @@ class Ticket extends Model
 
     public function dispatchCreatedAfterCommit(): void
     {
+        $this->runAfterCommit(fn (self $ticket) => Events\TicketCreated::dispatch($ticket));
+    }
+
+    /**
+     * Run $callback with this ticket freshly loaded once the transaction
+     * commits (at once outside one), in the ticket's tenant.
+     */
+    protected function runAfterCommit(callable $callback): void
+    {
         $tenant = app(TenantContext::class)->enabled() ? (string) $this->tenant_id : null;
         $id = $this->getKey();
         $connection = $this->getConnectionName();
-        $this->getConnection()->afterCommit(static function () use ($tenant, $id, $connection) {
-            $dispatch = static function () use ($id, $connection) {
+        $this->getConnection()->afterCommit(static function () use ($tenant, $id, $connection, $callback) {
+            $dispatch = static function () use ($id, $connection, $callback) {
                 if ($ticket = static::on($connection)->find($id)) {
-                    Events\TicketCreated::dispatch($ticket);
+                    $callback($ticket);
                 }
             };
             if ($tenant !== null) {
