@@ -16,11 +16,17 @@ class NewTicketNotification extends Notification implements ShouldQueue
 {
     use GuardsTenantNotification, MailsGuests, Queueable;
 
-    public function __construct(public Ticket $ticket) {}
+    /**
+     * $mailOnly sends just the email: for a live chat that became an
+     * ordinary ticket, whose in-app notification went out when it opened.
+     */
+    public function __construct(public Ticket $ticket, public bool $mailOnly = false) {}
 
     public function via(object $notifiable): array
     {
-        return $this->channelsFor($notifiable, muteMail: $this->ticket->is_live_chat);
+        $channels = $this->channelsFor($notifiable, muteMail: $this->ticket->is_live_chat);
+
+        return $this->mailOnly ? array_values(array_intersect($channels, ['mail'])) : $channels;
     }
 
     public function toMail(object $notifiable): MailMessage
