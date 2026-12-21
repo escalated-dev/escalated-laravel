@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Executando migrações',
         'seedingPermissions' => 'Semeando permissões e funções',
         'runMigrationsConfirm' => 'Executar migrações e semear permissões padrão agora?',
+        'runMigrationsProductionConfirm' => 'Esta aplicação está em produção. Executar as migrações no banco de dados dela?',
         'stepSeed' => 'Semear permissões e funções padrão:',
     ],
 

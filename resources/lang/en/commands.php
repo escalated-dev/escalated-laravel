@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Running migrations',
         'seedingPermissions' => 'Seeding permissions and roles',
         'runMigrationsConfirm' => 'Run migrations and seed default permissions now?',
+        'runMigrationsProductionConfirm' => 'This application is in production. Run the migrations against its database?',
         'stepSeed' => 'Seed default permissions and roles:',
     ],
 

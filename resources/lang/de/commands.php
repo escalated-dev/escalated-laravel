@@ -26,6 +26,7 @@ return [
         'runningMigrations' => 'Migrationen werden ausgeführt',
         'seedingPermissions' => 'Berechtigungen und Rollen werden eingerichtet',
         'runMigrationsConfirm' => 'Migrationen jetzt ausführen und Standardberechtigungen anlegen?',
+        'runMigrationsProductionConfirm' => 'Diese Anwendung läuft in Produktion. Migrationen auf ihrer Datenbank ausführen?',
         'stepSeed' => 'Standardberechtigungen und -rollen anlegen:',
     ],
 
