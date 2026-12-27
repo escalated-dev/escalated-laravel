@@ -8,11 +8,11 @@
 
 {{ __('escalated::emails.reply.intro') }}
 
-**{{ __('escalated::emails.reply.subject_label') }}:** {{ $ticket->subject }}
+**{{ __('escalated::emails.reply.subject_label') }}:** {{ \Escalated\Laravel\Mail\MarkdownText::inline($ticket->subject) }}
 
 ---
 
-{{ $reply->body }}
+{{ \Escalated\Laravel\Mail\MarkdownText::block($reply->body) }}
 
 ---
 

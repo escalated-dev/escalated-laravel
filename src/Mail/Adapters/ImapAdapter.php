@@ -29,12 +29,73 @@ class ImapAdapter implements InboundAdapter
         return false;
     }
 
+    /** Whether the PHP extension this adapter needs is loaded. */
+    public function available(): bool
+    {
+        return function_exists('imap_open');
+    }
+
     /**
-     * Connect to the IMAP server and fetch unread messages.
+     * Connect to the IMAP server and fetch unread messages, marking each one
+     * read. Use poll() to mark a message read only once it was handled.
      *
      * @return InboundMessage[]
      */
     public function fetchMessages(): array
+    {
+        $messages = [];
+        $this->poll(function (?InboundMessage $message, ?\Throwable $error) use (&$messages) {
+            if ($message === null) {
+                Log::error('Escalated: Failed to parse IMAP message.', ['error' => $error?->getMessage()]);
+
+                return false;
+            }
+            $messages[] = $message;
+
+            return true;
+        });
+
+        return $messages;
+    }
+
+    /**
+     * Hand unread messages to $handle one at a time, oldest first. A message
+     * is downloaded only when its turn comes, and marked read only when
+     * $handle returns true. One that cannot be read is passed as null with
+     * the error.
+     *
+     * @param  callable(?InboundMessage, ?\Throwable): bool  $handle
+     * @param  int|null  $limit  Most messages to hand over; null for all.
+     * @return int How many messages were unread.
+     */
+    public function poll(callable $handle, ?int $limit = null): int
+    {
+        $connection = $this->connect();
+
+        try {
+            $unread = $this->unreadMessages($connection);
+
+            foreach (array_slice($unread, 0, $limit) as $messageNum) {
+                $message = $error = null;
+                try {
+                    $message = $this->parseImapMessage($connection, $messageNum)
+                        ?? throw new \RuntimeException('The message has no readable header.');
+                } catch (\Throwable $e) {
+                    $error = $e;
+                }
+
+                if ($handle($message, $error)) {
+                    $this->markSeen($connection, $messageNum);
+                }
+            }
+
+            return count($unread);
+        } finally {
+            $this->disconnect($connection);
+        }
+    }
+
+    protected function connect(): mixed
     {
         $config = config('escalated.inbound_email.imap');
 
@@ -49,19 +110,30 @@ class ImapAdapter implements InboundAdapter
             throw new \RuntimeException('IMAP configuration is incomplete. Check host, username, and password.');
         }
 
-        $connectionString = $this->buildConnectionString($host, $port, $encryption, $mailbox);
-        $connection = @imap_open($connectionString, $username, $password);
+        $connection = @imap_open($this->buildConnectionString($host, $port, $encryption, $mailbox), $username, $password);
 
         if ($connection === false) {
             $error = imap_last_error() ?: 'Unknown error';
             throw new \RuntimeException("Failed to connect to IMAP server: {$error}");
         }
 
-        try {
-            return $this->processUnreadMessages($connection);
-        } finally {
-            imap_close($connection);
-        }
+        return $connection;
+    }
+
+    protected function disconnect(mixed $connection): void
+    {
+        imap_close($connection);
+    }
+
+    /** @return list<int> Message numbers, oldest first. */
+    protected function unreadMessages(mixed $connection): array
+    {
+        return imap_search($connection, 'UNSEEN') ?: [];
+    }
+
+    protected function markSeen(mixed $connection, int $messageNum): void
+    {
+        imap_setflag_full($connection, (string) $messageNum, '\\Seen');
     }
 
     /**
@@ -86,39 +158,6 @@ class ImapAdapter implements InboundAdapter
         $mailbox = preg_replace('/[{}\x00-\x1f]/', '', $mailbox);
 
         return "{{$host}:{$port}{$flags}}{$mailbox}";
-    }
-
-    /**
-     * Process all unread messages from the IMAP connection.
-     *
-     * @return InboundMessage[]
-     */
-    protected function processUnreadMessages($connection): array
-    {
-        $messages = [];
-        $messageIds = imap_search($connection, 'UNSEEN');
-
-        if ($messageIds === false) {
-            return [];
-        }
-
-        foreach ($messageIds as $messageId) {
-            try {
-                $message = $this->parseImapMessage($connection, $messageId);
-                if ($message) {
-                    $messages[] = $message;
-                    // Mark as seen after successful parsing
-                    imap_setflag_full($connection, (string) $messageId, '\\Seen');
-                }
-            } catch (\Throwable $e) {
-                Log::error('Escalated: Failed to parse IMAP message.', [
-                    'message_id' => $messageId,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        return $messages;
     }
 
     /**
@@ -290,10 +329,10 @@ class ImapAdapter implements InboundAdapter
             }
         }
 
-        // Fetch the part content
+        // Fetch the part content. FT_PEEK leaves the message unread.
         $content = $partNumber
-            ? imap_fetchbody($connection, $messageNum, $partNumber)
-            : imap_body($connection, $messageNum);
+            ? imap_fetchbody($connection, $messageNum, $partNumber, FT_PEEK)
+            : imap_body($connection, $messageNum, FT_PEEK);
 
         // Decode based on encoding
         $content = $this->decodePartContent($content, $structure->encoding ?? 0);

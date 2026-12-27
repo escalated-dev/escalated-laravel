@@ -9,7 +9,7 @@
 {{ __('escalated::emails.status_changed.intro') }}
 
 **{{ __('escalated::emails.status_changed.reference_label') }}:** {{ $ticket->reference }}
-**{{ __('escalated::emails.status_changed.subject_label') }}:** {{ $ticket->subject }}
+**{{ __('escalated::emails.status_changed.subject_label') }}:** {{ \Escalated\Laravel\Mail\MarkdownText::inline($ticket->subject) }}
 **{{ __('escalated::emails.status_changed.previous_status_label') }}:** {{ $oldStatus->label() }}
 **{{ __('escalated::emails.status_changed.new_status_label') }}:** {{ $newStatus->label() }}
 

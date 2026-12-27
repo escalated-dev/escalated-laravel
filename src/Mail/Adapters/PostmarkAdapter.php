@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Mail\Adapters;
 
+use Escalated\Laravel\Mail\AddressParser;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -28,6 +29,8 @@ class PostmarkAdapter implements InboundAdapter
         $fromEmail = $fromFull['Email'] ?? ($data['From'] ?? '');
         $fromName = $fromFull['Name'] ?? ($data['FromName'] ?? null);
 
+        $sender = AddressParser::sender((string) $fromEmail);
+
         $toFull = $data['ToFull'] ?? [];
         $toEmail = ! empty($toFull) ? ($toFull[0]['Email'] ?? '') : ($data['To'] ?? '');
 
@@ -38,9 +41,9 @@ class PostmarkAdapter implements InboundAdapter
         $attachments = $this->parseAttachments($data['Attachments'] ?? []);
 
         return new InboundMessage(
-            fromEmail: $this->extractEmail($fromEmail),
-            fromName: ! empty($fromName) ? $fromName : null,
-            toEmail: $this->extractEmail($toEmail),
+            fromEmail: $sender['email'],
+            fromName: ! empty($fromName) ? $fromName : ($sender['name'] ?: null),
+            toEmail: AddressParser::firstEmail((string) $toEmail),
             subject: $data['Subject'] ?? '',
             bodyText: $data['TextBody'] ?? null,
             bodyHtml: $data['HtmlBody'] ?? null,
@@ -96,18 +99,6 @@ class PostmarkAdapter implements InboundAdapter
 
         // Fallback: check query parameter
         return hash_equals($configuredToken, $request->query('token', ''));
-    }
-
-    /**
-     * Extract email address from a string that might contain "Name <email>" format.
-     */
-    protected function extractEmail(string $email): string
-    {
-        if (preg_match('/<([^>]+)>/', $email, $matches)) {
-            return $matches[1];
-        }
-
-        return trim($email);
     }
 
     /**

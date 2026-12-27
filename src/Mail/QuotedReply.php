@@ -88,7 +88,7 @@ final class QuotedReply
 
         $document = new \DOMDocument;
         $previous = libxml_use_internal_errors(true);
-        $loaded = $document->loadHTML('<?xml encoding="UTF-8"?><div id="escalated-quoted-reply-root">'.$html.'</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
+        $loaded = $document->loadHTML('<?xml encoding="UTF-8"?><div id="escalated-quoted-reply-root">'.HtmlSanitizer::limitAttributes($html).'</div>', LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD | LIBXML_NONET);
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
 

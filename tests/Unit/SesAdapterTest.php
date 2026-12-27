@@ -1,6 +1,7 @@
 <?php
 
 use Escalated\Laravel\Mail\Adapters\SesAdapter;
+use Escalated\Laravel\Mail\SenderAuthentication;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 
@@ -254,3 +255,25 @@ it('parses notification without raw content', function () {
     expect($message->bodyText)->toBeNull();
     expect($message->bodyHtml)->toBeNull();
 });
+
+it('takes the sender only when the From header names one mailbox', function (array $from, ?array $received, string $email) {
+    $headers = array_map(fn ($value) => ['name' => 'From', 'value' => $value], $received ?? []);
+    $payload = ['Type' => 'Notification', 'Message' => json_encode([
+        'mail' => ['source' => 'bounce@example.org', 'headers' => $headers, 'commonHeaders' => ['from' => $from, 'to' => ['Support <support@test.com>'], 'subject' => 'Hi']],
+        'receipt' => ['dmarcVerdict' => ['status' => 'PASS']],
+    ])];
+    $request = Request::create('/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+
+    $message = (new SesAdapter)->parseRequest($request);
+
+    expect($message->fromEmail)->toBe($email)
+        ->and($message->toEmail)->toBe('support@test.com')
+        ->and(SenderAuthentication::passes($message->authentication, 'example.com'))->toBeTrue()
+        ->and(SenderAuthentication::passes($message->authentication, $message->fromDomain()))->toBe($email !== '');
+})->with([
+    'address in the display name' => [['"<staff@example.com>" <jane@example.org>'], null, 'jane@example.org'],
+    'same address in both' => [['Jürgen <jane@example.org>'], ["=?UTF-8?Q?J=C3=BCrgen?=\r\n <Jane@example.org>"], 'jane@example.org'],
+    'several listed' => [['staff@example.com', 'jane@example.org'], null, ''],
+    'two From headers' => [['staff@example.com'], ['staff@example.com', 'jane@example.org'], ''],
+    'headers disagree' => [['staff@example.com'], ['jane@example.org'], ''],
+]);

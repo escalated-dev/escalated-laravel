@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Notifications;
 
+use Escalated\Laravel\Mail\MarkdownText;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Notifications\Concerns\GuardsTenantNotification;
 use Illuminate\Bus\Queueable;
@@ -28,8 +29,8 @@ class MentionNotification extends Notification implements ShouldQueue
 
         return (new MailMessage)
             ->subject("You were mentioned in ticket #{$ticket->reference}")
-            ->greeting("Hello {$notifiable->name},")
-            ->line("{$authorName} mentioned you in ticket #{$ticket->reference}: {$ticket->subject}")
+            ->greeting(MarkdownText::inline("Hello {$notifiable->name},"))
+            ->line(MarkdownText::inline("{$authorName} mentioned you in ticket #{$ticket->reference}: {$ticket->subject}"))
             ->action('View Ticket', $url)
             ->line('Thank you for using our support system.');
     }

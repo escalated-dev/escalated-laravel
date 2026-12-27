@@ -9,7 +9,7 @@
 {{ __('escalated::emails.assigned.intro') }}
 
 **{{ __('escalated::emails.assigned.reference_label') }}:** {{ $ticket->reference }}
-**{{ __('escalated::emails.assigned.subject_label') }}:** {{ $ticket->subject }}
+**{{ __('escalated::emails.assigned.subject_label') }}:** {{ \Escalated\Laravel\Mail\MarkdownText::inline($ticket->subject) }}
 **{{ __('escalated::emails.assigned.priority_label') }}:** {{ $ticket->priority->label() }}
 **{{ __('escalated::emails.assigned.status_label') }}:** {{ $ticket->status->label() }}
 

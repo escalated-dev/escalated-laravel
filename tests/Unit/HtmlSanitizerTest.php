@@ -1,0 +1,87 @@
+<?php
+
+use Escalated\Laravel\Mail\HtmlSanitizer;
+use Escalated\Laravel\Mail\QuotedReply;
+
+it('keeps ordinary email formatting', function (string $html) {
+    expect(HtmlSanitizer::sanitize($html))->toBe($html);
+})->with([
+    '<p>Hello <b>world</b></p>',
+    'Plain text, then <strong>bold</strong><br>and a line',
+    '<p>Grüße aus Köln, 日本語 and 😀</p>',
+    '<a href="https://example.com/a?b=1&amp;c=2">link</a> <a href="mailto:a@example.com">mail</a>',
+    '<img width="10" src="cid:logo@example.com" alt="Logo">',
+    '<table border="0" cellpadding="2"><tr><td style="color: #333; padding: 4px" align="left" colspan="2">x</td></tr></table>',
+    '<ul><li>one</li><li>two</li></ul><blockquote>quoted</blockquote><pre>a  b
+c</pre>',
+    '<p>5 &lt; 6 &amp; 7 &gt; 2</p>',
+]);
+
+it('keeps only listed attributes and url schemes', function (string $html, string $expected) {
+    expect(HtmlSanitizer::sanitize($html))->toBe($expected);
+})->with([
+    ['<img src="x"onerror="a()">', '<img>'],
+    ['<img src="https://example.com/x.png"/onerror=a()>', '<img src="https://example.com/x.png">'],
+    ['<a href="java&#115;cript:a()">x</a>', '<a>x</a>'],
+    ["<a href=\"java\tscript:a()\">x</a>", '<a>x</a>'],
+    ['<a href=" &#1;javascript:a()">x</a>', '<a>x</a>'],
+    ['<a href="data:text/html,x">x</a>', '<a>x</a>'],
+    ['<img src="data:image/svg+xml;base64,AAAA">', '<img>'],
+    ['<img src="data:image/png;base64,AAAA">', '<img src="data:image/png;base64,AAAA">'],
+    ['<p class="fixed" id="app" style="position:fixed;color:red;background:url(https://example.com/a)">x</p>', '<p style="color: red">x</p>'],
+    ['<p style="margin-top:-500px;font-family:\'Segoe UI\', Arial">x</p>', '<p style="font-family: &#039;Segoe UI&#039;, Arial">x</p>'],
+    ['<p title="&quot;&gt;&lt;script&gt;">x</p>', '<p title="&quot;&gt;&lt;script&gt;">x</p>'],
+]);
+
+it('drops scripts, styles and comments but keeps the text of other tags', function () {
+    $html = '<html><head><title>T</title><meta charset="iso-8859-1"><style>p{}</style></head><body><!-- c --><center>Hällo</center><script>a()</script><svg><style><img src=x></style></svg></div><p>End</p></body></html>';
+
+    expect(HtmlSanitizer::sanitize($html))->toBe('Hällo<p>End</p>');
+});
+
+it('reads attributes however they are quoted', function () {
+    expect(HtmlSanitizer::sanitize("<img src='https://example.com/a?b=1&amp;c=2'alt=Logo width = 10><br/><a title='say \"hi\" > <b>' href=https://example.com/>x</a>"))
+        ->toBe('<img width="10" src="https://example.com/a?b=1&amp;c=2" alt="Logo"><br><a title="say &quot;hi&quot; &gt; &lt;b&gt;" href="https://example.com/">x</a>');
+});
+
+it('gives the same result when run twice', function () {
+    $once = HtmlSanitizer::sanitize('<div><p>a<div>b</div>&lt;img src=x&gt;<table><td>c</table><b><i>d</b></i>');
+
+    expect(HtmlSanitizer::sanitize($once))->toBe($once)->and($once)->toContain('&lt;img src=x&gt;');
+});
+
+it('keeps text whatever charset the message declares', function () {
+    $html = '<html><head><meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1"></head><body><p>Grüße 日本</p></body></html>';
+
+    expect(HtmlSanitizer::sanitize($html))->toBe('<p>Grüße 日本</p>');
+});
+
+/** One tag with 40,000 different attributes. */
+function manyAttributes(): string
+{
+    return '<p '.implode(' ', array_map(fn ($i) => "a{$i}=1", range(1, 40000))).'>x</p>';
+}
+
+it('cuts quoted history from a very long body in linear time', function () {
+    $start = microtime(true);
+    $kept = QuotedReply::stripHtml(manyAttributes().'<div class="gmail_quote">old</div>');
+
+    expect(microtime(true) - $start)->toBeLessThan(5.0)->and(strip_tags($kept))->toBe('x');
+});
+
+it('handles a very long body in linear time', function (string $html) {
+    $start = microtime(true);
+    $result = HtmlSanitizer::sanitize($html);
+
+    expect(microtime(true) - $start)->toBeLessThan(5.0)->and($result)->toBeString();
+})->with([
+    fn () => 'href='.str_repeat(' ', 500000).'x javascript : data:',
+    fn () => '<p style="'.str_repeat('color:red;', 50000).'">x</p>',
+    fn () => str_repeat('<b>', 20000).'x',
+    fn () => str_repeat('<div>', 20000).'x',
+    fn () => str_repeat('<p>a</p>', 20000),
+    fn () => str_repeat('<', 100000),
+    fn () => '<p '.str_repeat('a', 100000),
+    fn () => '<p a="'.str_repeat('<p a="', 50000),
+    fn () => manyAttributes(),
+]);

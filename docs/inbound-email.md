@@ -139,6 +139,12 @@ Schedule the poll command:
 Schedule::command('escalated:poll-imap')->everyMinute();
 ```
 
+Each run takes up to 50 unread messages, oldest first (`--limit=50`); the rest
+stay unread for the next run. A message is marked read once there is a record of
+the outcome in `escalated_inbound_emails`, a failed one included, so one bad
+message is not tried forever. To try it again, mark it unread in the mailbox.
+`--dry-run` lists messages and leaves them unread.
+
 ### Webhook URL
 
 ```
@@ -157,6 +163,8 @@ decides IMAP polling and which credentials the Settings page shows.
 - **Thread detection** via the signed Reply-To address, or (without an inbound secret) the `In-Reply-To` / `References` headers and subject reference pattern (`[ESC-00001]`); replies are accepted only from the ticket's requester
 - **Guest tickets** for unknown senders — display name derived from email (e.g., `john.doe@example.com` → `John Doe`)
 - **Subject sanitization** — strips `RE:`, `FW:`, `FWD:` prefixes (including stacked)
+- **HTML sanitizing** — HTML bodies keep ordinary formatting only: a fixed list of tags, attributes, style properties and URL schemes (`http`, `https`, `mailto`, `tel`, `cid`, inline images). The allowlist is in `src/Mail/HtmlSanitizer.php`
+- **One sender** — text in a quoted display name or a comment is never read as the address. A `From` header with several mailboxes, or (SES) one that differs from the received header, has no identified sender: it becomes a guest ticket with no email address
 - **HTML fallback** — uses stripped HTML body when plain text is empty
 - **Duplicate detection** — skips messages with duplicate `Message-ID` headers
 - **Attachment handling** — stores attachments respecting `max_attachment_size_kb` and `max_attachments_per_reply`

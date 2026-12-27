@@ -9,10 +9,10 @@
 {{ __('escalated::emails.escalated.intro') }}
 
 **{{ __('escalated::emails.escalated.reference_label') }}:** {{ $ticket->reference }}
-**{{ __('escalated::emails.escalated.subject_label') }}:** {{ $ticket->subject }}
+**{{ __('escalated::emails.escalated.subject_label') }}:** {{ \Escalated\Laravel\Mail\MarkdownText::inline($ticket->subject) }}
 **{{ __('escalated::emails.escalated.priority_label') }}:** {{ $ticket->priority->label() }}
 @if($reason)
-**{{ __('escalated::emails.escalated.reason_label') }}:** {{ $reason }}
+**{{ __('escalated::emails.escalated.reason_label') }}:** {{ \Escalated\Laravel\Mail\MarkdownText::inline($reason) }}
 @endif
 
 {{ __('escalated::emails.escalated.attention_note') }}
