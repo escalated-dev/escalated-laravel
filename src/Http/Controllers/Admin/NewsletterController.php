@@ -35,6 +35,11 @@ class NewsletterController extends Controller
         );
     }
 
+    private function requireEditable(Newsletter $newsletter): void
+    {
+        abort_unless(in_array($newsletter->status, ['draft', 'scheduled'], true), 422, 'Only drafts and scheduled newsletters can be edited');
+    }
+
     public function index(Request $request): mixed
     {
         $tab = $request->query('tab', 'drafts');
@@ -92,15 +97,18 @@ class NewsletterController extends Controller
 
     public function edit(Newsletter $newsletter): mixed
     {
-        abort_unless(in_array($newsletter->status, ['draft', 'scheduled'], true), 422, 'Only drafts and scheduled newsletters can be edited');
+        $this->requireEditable($newsletter);
 
         return $this->ui->render('Escalated/Admin/Newsletters/Edit', $this->composeProps() + ['newsletter' => $newsletter]);
     }
 
     public function update(Newsletter $newsletter, Request $request, NewsletterPlannerService $planner): mixed
     {
+        $this->requireEditable($newsletter);
         $data = $this->validateForm($request);
-        if (in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
+        // A scheduled newsletter goes out as it stands, so changing one is
+        // as good as sending it.
+        if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
             $this->requireSendPermission();
         }
         $newsletter->update($data);

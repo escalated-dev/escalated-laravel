@@ -75,9 +75,12 @@ class AttachmentService
         return $attachments;
     }
 
+    /** The record stays when its file could not be deleted, so the delete can be tried again. */
     public function delete(Attachment $attachment): bool
     {
-        Storage::disk($attachment->disk)->delete($attachment->path);
+        if (! Storage::disk($attachment->disk)->delete($attachment->path)) {
+            return false;
+        }
 
         return $attachment->delete();
     }

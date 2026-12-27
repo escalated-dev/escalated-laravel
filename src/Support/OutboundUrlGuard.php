@@ -69,6 +69,28 @@ class OutboundUrlGuard
     }
 
     /**
+     * HTTP client options that pin the connection to the address that was
+     * checked, so a DNS answer that changes between the check and the request
+     * cannot substitute a private one. Not needed when the URL's host is
+     * already an IP.
+     *
+     * @return array<string, mixed>
+     */
+    public function connectTo(string $url, string $address): array
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+
+        if (! defined('CURLOPT_RESOLVE') || filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        $port = parse_url($url, PHP_URL_PORT)
+            ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https' ? 443 : 80);
+
+        return ['curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$address}"]]];
+    }
+
+    /**
      * Every address the host resolves to. An IP literal resolves to itself.
      *
      * @return list<string>

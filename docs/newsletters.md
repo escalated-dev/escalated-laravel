@@ -30,3 +30,32 @@ ESP webhook endpoints for outbound events:
 - `POST /escalated/webhooks/newsletter/mailgun`
 - `POST /escalated/webhooks/newsletter/ses`
 - `POST /escalated/webhooks/newsletter/sendgrid`
+
+### Webhook verification
+
+Each endpoint checks that a request comes from the provider and answers 403
+until its key is set. Bounces and complaints are not recorded before then.
+
+| Provider | Set | Where the value comes from |
+|----------|-----|----------------------------|
+| Postmark | `ESCALATED_POSTMARK_INBOUND_TOKEN` (shared with inbound email) | A secret you choose. Send it from Postmark as the custom header `X-Postmark-Token`, or add `?token=<secret>` to the webhook URL. |
+| Mailgun | `ESCALATED_MAILGUN_SIGNING_KEY` (shared with inbound email) | The HTTP webhook signing key of your Mailgun account. |
+| Amazon SES | `ESCALATED_NEWSLETTER_SES_TOPIC_ARN` | The ARN of the SNS topic that carries the SES events. Falls back to the inbound email topic. Leave "raw message delivery" off: raw messages are not signed. The subscription is confirmed automatically once the ARN is set. |
+| SendGrid | `ESCALATED_NEWSLETTER_SENDGRID_PUBLIC_KEY` | Turn on the signed event webhook in SendGrid and copy its verification key. |
+
+If you published `config/escalated.php`, add the `newsletters.webhooks` block
+from the package's config file. Without it the SES topic and SendGrid key are
+not read from the environment.
+
+## Click tracking
+
+Links in a newsletter go through `/escalated/n/c/{token}`, which redirects only
+to links the newsletter contains: each one is signed with `APP_KEY`. An
+unsigned link, from mail sent before links were signed, or a link signed with
+an earlier `APP_KEY`, still works while its newsletter, contact and content are
+unchanged.
+
+## Editing
+
+Drafts and scheduled newsletters can be edited. Changing a scheduled one needs
+`newsletters.send`, since it goes out as it stands.

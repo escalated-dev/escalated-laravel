@@ -17,8 +17,8 @@ use ZipArchive;
  *   php artisan escalated:plugin:install <slug>
  *
  * Calls the marketplace manifest endpoint, downloads the artifact,
- * verifies the published sha256 (and the optional RSA-SHA256
- * signature if a public key is configured), extracts the tarball
+ * verifies the published sha256 (and, when a public key is
+ * configured, the RSA-SHA256 signature, which is then required), extracts the tarball
  * into the configured plugin path, and asks the PluginService to
  * register any service-provider declared by the manifest.
  *
@@ -78,7 +78,7 @@ class PluginInstallCommand extends Command
             return self::FAILURE;
         }
 
-        if ($signatureB64 && ! $this->verifySignature($tempPath, (string) $signatureB64)) {
+        if (! $this->verifySignature($tempPath, (string) $signatureB64)) {
             File::delete($tempPath);
 
             return self::FAILURE;
@@ -248,6 +248,10 @@ class PluginInstallCommand extends Command
             ?: config('escalated.marketplace.public_key_path');
 
         if (! $keyPath) {
+            if ($signatureBase64 === '') {
+                return true;
+            }
+
             $this->warn('Skipping signature verification: no --public-key path provided and escalated.marketplace.public_key_path is unset.');
 
             return true;
@@ -255,6 +259,12 @@ class PluginInstallCommand extends Command
 
         if (! File::exists($keyPath)) {
             $this->error("Public key not found at {$keyPath}.");
+
+            return false;
+        }
+
+        if ($signatureBase64 === '') {
+            $this->error('The marketplace returned no signature for this artifact, and a public key is configured.');
 
             return false;
         }

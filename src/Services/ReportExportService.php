@@ -39,13 +39,13 @@ class ReportExportService
             // Write header row from first item keys
             $first = reset($data);
             if (is_array($first)) {
-                fputcsv($handle, array_keys($this->flattenRow($first)));
+                fputcsv($handle, array_map($this->csvCell(...), array_keys($this->flattenRow($first))));
             }
 
             // Write data rows
             foreach ($data as $row) {
                 if (is_array($row)) {
-                    fputcsv($handle, array_values($this->flattenRow($row)));
+                    fputcsv($handle, array_map($this->csvCell(...), array_values($this->flattenRow($row))));
                 }
             }
         }
@@ -151,6 +151,17 @@ class ReportExportService
                 "Unsupported report type: {$type}. Supported types: ".implode(', ', self::SUPPORTED_TYPES)
             );
         }
+    }
+
+    /**
+     * Text a spreadsheet would read as a formula gets a leading apostrophe,
+     * which shows it as text. Numbers are left alone, negative ones too.
+     */
+    protected function csvCell(mixed $value): mixed
+    {
+        return is_string($value) && ! is_numeric($value) && preg_match('/^\s*[=+\-@]|^[\t\r]/', $value) === 1
+            ? "'".$value
+            : $value;
     }
 
     /**

@@ -2,9 +2,14 @@
 
 namespace Escalated\Laravel\Http\Controllers\Webhooks;
 
+use Escalated\Laravel\Mail\Adapters\MailgunAdapter;
+use Escalated\Laravel\Mail\Adapters\PostmarkAdapter;
+use Escalated\Laravel\Mail\Adapters\SesAdapter;
 use Escalated\Laravel\Services\Newsletter\NewsletterTrackerService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Log;
 
 class NewsletterEspWebhookController extends Controller
 {
@@ -12,6 +17,10 @@ class NewsletterEspWebhookController extends Controller
 
     public function postmark(Request $request): mixed
     {
+        if (! (new PostmarkAdapter)->verifyRequest($request)) {
+            return $this->refuse($request, 'postmark');
+        }
+
         $type = (string) $request->input('RecordType');
         $token = $this->tokenFromMessageId((string) $request->input('MessageID'));
         match ($type) {
@@ -31,6 +40,12 @@ class NewsletterEspWebhookController extends Controller
 
     public function mailgun(Request $request): mixed
     {
+        // Event webhooks sign the same way as inbound mail, one level deeper.
+        $signature = array_filter((array) $request->input('signature'), 'is_scalar');
+        if (! (new MailgunAdapter)->verifyRequest(Request::create('/', 'POST', array_map('strval', $signature)))) {
+            return $this->refuse($request, 'mailgun');
+        }
+
         $event = (string) $request->input('event-data.event');
         $messageId = (string) $request->input('event-data.message.headers.message-id');
         $token = $this->tokenFromMessageId($messageId);
@@ -49,7 +64,20 @@ class NewsletterEspWebhookController extends Controller
 
     public function ses(Request $request): mixed
     {
-        $body = $request->input('Message');
+        $adapter = new SesAdapter;
+        if (! $adapter->verifyRequest($request, config('escalated.newsletters.webhooks.ses_topic_arn') ?: null)) {
+            return $this->refuse($request, 'ses');
+        }
+
+        // SNS sends JSON as text/plain, so the body is read as JSON here.
+        $payload = $request->json()->all();
+        if (($payload['Type'] ?? null) === 'SubscriptionConfirmation') {
+            $adapter->confirmSubscription($payload);
+
+            return response()->json(['ok' => true]);
+        }
+
+        $body = $payload['Message'] ?? null;
         if (is_string($body)) {
             $body = json_decode($body, true);
         }
@@ -71,6 +99,10 @@ class NewsletterEspWebhookController extends Controller
 
     public function sendgrid(Request $request): mixed
     {
+        if (! $this->signedBySendgrid($request)) {
+            return $this->refuse($request, 'sendgrid');
+        }
+
         foreach ((array) $request->json()->all() as $event) {
             $messageId = $event['smtp-id'] ?? $event['sg_message_id'] ?? '';
             $token = $this->tokenFromMessageId($messageId);
@@ -89,6 +121,29 @@ class NewsletterEspWebhookController extends Controller
         }
 
         return response()->json(['ok' => true]);
+    }
+
+    private function refuse(Request $request, string $provider): JsonResponse
+    {
+        Log::warning('Escalated: Newsletter webhook verification failed.', ['provider' => $provider, 'ip' => $request->ip()]);
+
+        return response()->json(['error' => __('escalated::messages.inbound_email.invalid_signature')], 403);
+    }
+
+    /** SendGrid signs the timestamp header plus the raw body with an ECDSA key. */
+    private function signedBySendgrid(Request $request): bool
+    {
+        $key = preg_replace('/-----[^-]+-----|\s+/', '', (string) config('escalated.newsletters.webhooks.sendgrid_public_key'));
+        $signature = base64_decode((string) $request->header('X-Twilio-Email-Event-Webhook-Signature'), true);
+        $timestamp = (string) $request->header('X-Twilio-Email-Event-Webhook-Timestamp');
+        if ($key === '' || ! $signature || $timestamp === '') {
+            return false;
+        }
+
+        $publicKey = openssl_pkey_get_public("-----BEGIN PUBLIC KEY-----\n".chunk_split($key, 64, "\n").'-----END PUBLIC KEY-----');
+
+        return $publicKey !== false
+            && openssl_verify($timestamp.$request->getContent(), $signature, $publicKey, OPENSSL_ALGO_SHA256) === 1;
     }
 
     private function isHardBounce(?string $postmarkType): bool

@@ -193,21 +193,22 @@ class SesAdapter implements InboundAdapter
      * Validates:
      * 1. The TopicArn matches the configured ARN
      * 2. The message signature is valid using the SNS signing certificate
+     *
+     * @param  string|null  $topicArn  The topic to accept; the inbound email topic when null.
      */
-    public function verifyRequest(Request $request): bool
+    public function verifyRequest(Request $request, ?string $topicArn = null): bool
     {
         $payload = $request->json()->all();
 
         // Verify the TopicArn matches configuration (required — reject if not configured)
-        $configuredArn = EscalatedSettings::get('ses_topic_arn', config('escalated.inbound_email.ses.topic_arn'));
+        $configuredArn = $topicArn ?? EscalatedSettings::get('ses_topic_arn', config('escalated.inbound_email.ses.topic_arn'));
         if (empty($configuredArn)) {
             Log::warning('Escalated: SES Topic ARN not configured — rejecting request.');
 
             return false;
         }
 
-        $topicArn = $payload['TopicArn'] ?? '';
-        if ($topicArn !== $configuredArn) {
+        if (($payload['TopicArn'] ?? '') !== $configuredArn) {
             return false;
         }
 
@@ -219,7 +220,7 @@ class SesAdapter implements InboundAdapter
      * Confirm an SNS subscription by visiting the SubscribeURL.
      * Validates the URL is a legitimate Amazon SNS endpoint before fetching (SSRF prevention).
      */
-    protected function confirmSubscription(array $payload): void
+    public function confirmSubscription(array $payload): void
     {
         $subscribeUrl = $payload['SubscribeURL'] ?? null;
 

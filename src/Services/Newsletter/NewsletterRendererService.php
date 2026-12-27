@@ -22,6 +22,18 @@ class NewsletterRendererService
 
     public function render(NewsletterDelivery $delivery): string
     {
+        $themed = $this->renderUntracked($delivery);
+
+        if (config('escalated.newsletters.tracking_enabled', true)) {
+            $themed = $this->rewriteLinks($themed, $delivery);
+            $themed = $this->injectPixel($themed, $delivery);
+        }
+
+        return $themed;
+    }
+
+    private function renderUntracked(NewsletterDelivery $delivery): string
+    {
         $newsletter = $delivery->newsletter;
         $contact = $delivery->contact;
 
@@ -33,7 +45,7 @@ class NewsletterRendererService
         $bodyHtml = (string) $this->markdown->convert($bodyMarkdown);
         $bodyHtml = $this->resolveMergeFields($bodyHtml, $contact, $delivery);
 
-        $themed = View::make("escalated::newsletters.themes.{$themeSlug}", [
+        return View::make("escalated::newsletters.themes.{$themeSlug}", [
             'subject' => $newsletter->subject,
             'body' => $bodyHtml,
             'unsubscribe_url' => $this->unsubscribeUrl($delivery),
@@ -41,13 +53,54 @@ class NewsletterRendererService
             'tracking_pixel' => $this->trackingPixelHtml($delivery),
             'brand' => $this->brand(),
         ])->render();
+    }
 
-        if (config('escalated.newsletters.tracking_enabled', true)) {
-            $themed = $this->rewriteLinks($themed, $delivery);
-            $themed = $this->injectPixel($themed, $delivery);
+    /** The click-tracking URL for a link: its target, signed for this delivery. */
+    private function clickUrl(NewsletterDelivery $delivery, string $target): string
+    {
+        return url("/escalated/n/c/{$delivery->tracking_token}")
+            .'?u='.rtrim(strtr(base64_encode($target), '+/', '-_'), '=')
+            .'&s='.$this->clickSignature((string) $delivery->tracking_token, $target);
+    }
+
+    /**
+     * Whether a click-tracking request may be sent on to $target: the link is
+     * signed, or (mail sent before links were signed) the newsletter that
+     * went out with this token contains that link.
+     */
+    public function isTrackedLink(string $token, string $target, string $signature): bool
+    {
+        if (hash_equals($this->clickSignature($token, $target), $signature)) {
+            return true;
         }
 
-        return $themed;
+        $delivery = NewsletterDelivery::where('tracking_token', $token)->first();
+        if (! $delivery?->newsletter || ! $delivery->contact) {
+            return false;
+        }
+
+        foreach ($this->document($this->renderUntracked($delivery))->getElementsByTagName('a') as $node) {
+            if ($node->getAttribute('href') === $target) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function clickSignature(string $token, string $target): string
+    {
+        return substr(hash_hmac('sha256', "newsletter-click|{$token}|{$target}", (string) config('app.key')), 0, 32);
+    }
+
+    private function document(string $html): \DOMDocument
+    {
+        $dom = new \DOMDocument;
+        libxml_use_internal_errors(true);
+        $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        libxml_clear_errors();
+
+        return $dom;
     }
 
     private function resolveMergeFields(string $html, $contact, NewsletterDelivery $delivery): string
@@ -112,10 +165,7 @@ class NewsletterRendererService
         $unsubPrefix = $this->unsubscribeUrl($delivery);
         $viewPrefix = $this->viewInBrowserUrl($delivery);
 
-        $dom = new \DOMDocument;
-        libxml_use_internal_errors(true);
-        $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
-        libxml_clear_errors();
+        $dom = $this->document($html);
 
         foreach ($dom->getElementsByTagName('a') as $node) {
             if (! $node->hasAttribute('href')) {
@@ -137,8 +187,7 @@ class NewsletterRendererService
             if (str_starts_with($href, $unsubPrefix) || str_starts_with($href, $viewPrefix)) {
                 continue;
             }
-            $tracked = url("/escalated/n/c/{$delivery->tracking_token}").'?u='.rtrim(strtr(base64_encode($href), '+/', '-_'), '=');
-            $node->setAttribute('href', $tracked);
+            $node->setAttribute('href', $this->clickUrl($delivery, $href));
         }
 
         $output = $dom->saveHTML();

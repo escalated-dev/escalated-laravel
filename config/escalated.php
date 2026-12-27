@@ -599,7 +599,8 @@ return [
     | `escalated:plugin:install` calls `hosted.api_url`.
     |
     | `public_key_path` is the key `escalated:plugin:install` verifies artifact
-    | signatures with. Without one, verification is skipped with a warning.
+    | signatures with. When it is set, an artifact without a valid signature is
+    | refused. Without one, verification is skipped with a warning.
     |
     | `version` is sent as the `X-Escalated-Version` header. `null` sends the
     | built-in default.
@@ -876,6 +877,17 @@ return [
         'brand_accent' => env('ESCALATED_NEWSLETTER_BRAND_ACCENT', '#2563eb'),
         'brand_logo_url' => env('ESCALATED_NEWSLETTER_BRAND_LOGO_URL'),
         'brand_physical_address' => env('ESCALATED_NEWSLETTER_BRAND_PHYSICAL_ADDRESS'),
+
+        // The provider event webhooks refuse every request until the key for
+        // that provider is set. Postmark and Mailgun use the inbound email
+        // keys (ESCALATED_POSTMARK_INBOUND_TOKEN, ESCALATED_MAILGUN_SIGNING_KEY).
+        // See docs/newsletters.md.
+        'webhooks' => [
+            // SNS topic for SES events; the inbound email topic when empty.
+            'ses_topic_arn' => env('ESCALATED_NEWSLETTER_SES_TOPIC_ARN'),
+            // The verification key SendGrid shows for its signed event webhook.
+            'sendgrid_public_key' => env('ESCALATED_NEWSLETTER_SENDGRID_PUBLIC_KEY'),
+        ],
     ],
 
     // Native Slack ingress supports tenant routing independently of plugins.

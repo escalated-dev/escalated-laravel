@@ -1081,3 +1081,26 @@ it('mails the workflow notification with the ticket and the message', function (
         ->and($mail->introLines)->toContain('Call them back')
         ->and($mail->actionUrl)->toContain($ticket->reference);
 });
+
+it('connects a send_webhook request to the address it checked', function () {
+    $options = null;
+    Http::fake(function ($request, $sent) use (&$options) {
+        $options = $sent;
+
+        return Http::response('ok');
+    });
+    $engine = new class extends WorkflowEngine
+    {
+        protected function resolveHost(string $host): string
+        {
+            return '93.184.215.14';
+        }
+    };
+
+    $engine->executeAction(engineTestWorkflow(), Ticket::factory()->create(), [
+        'type' => 'send_webhook',
+        'value' => 'https://hooks.example.com/escalated',
+    ]);
+
+    expect($options['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['hooks.example.com:443:93.184.215.14']);
+});
