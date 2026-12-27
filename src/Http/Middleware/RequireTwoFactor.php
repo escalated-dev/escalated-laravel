@@ -24,27 +24,30 @@ class RequireTwoFactor
 {
     public function handle(Request $request, Closure $next): Response
     {
-        $user = $request->user();
+        return match (self::pending($request, $request->user())) {
+            'challenge' => $this->deny($request, 'escalated.two-factor.challenge', 'Two-factor authentication is required.'),
+            'enrol' => $request->routeIs('escalated.admin.two-factor.*')
+                ? $next($request)
+                : $this->deny($request, 'escalated.admin.two-factor.index', 'Set up two-factor authentication to continue.'),
+            default => $next($request),
+        };
+    }
 
+    /**
+     * What the user still has to do in this session: 'challenge', 'enrol' or
+     * null for nothing. Requests without a session (token APIs) have nothing.
+     */
+    public static function pending(Request $request, mixed $user): ?string
+    {
         if (! AccessFeatures::twoFactor() || ! $user || ! $request->hasSession()) {
-            return $next($request);
+            return null;
         }
 
         if (TwoFactorService::confirmedFor($user)) {
-            if (TwoFactorSession::passed($request->session(), $user)) {
-                return $next($request);
-            }
-
-            return $this->deny($request, 'escalated.two-factor.challenge', 'Two-factor authentication is required.');
+            return TwoFactorSession::passed($request->session(), $user) ? null : 'challenge';
         }
 
-        if (TwoFactorService::required()
-            && StaffAccess::isStaff($user)
-            && ! $request->routeIs('escalated.admin.two-factor.*')) {
-            return $this->deny($request, 'escalated.admin.two-factor.index', 'Set up two-factor authentication to continue.');
-        }
-
-        return $next($request);
+        return TwoFactorService::required() && StaffAccess::isStaff($user) ? 'enrol' : null;
     }
 
     protected function deny(Request $request, string $route, string $message): Response

@@ -7,6 +7,7 @@ use Escalated\Laravel\Services\SsoMessageIds;
 use Escalated\Laravel\Services\SsoService;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Escalated\Laravel\Tests\Support\SamlIdp;
+use Escalated\Laravel\Tests\TestDatabase;
 use Firebase\JWT\JWT;
 use GuzzleHttp\Client;
 use GuzzleHttp\Handler\MockHandler;
@@ -426,3 +427,12 @@ it('maps the role claim only with roles on and role sync on', function () {
     $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken(['role' => 'no-such-role'])]));
     expect(CheckPermission::userPermissions($user->getKey()))->toContain('reply.create_internal');
 });
+
+it('refuses an email that matches more than one user', function () {
+    jwtOn();
+    ssoUser('person@example.com');
+    ssoUser('Person@Example.com');
+
+    $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken(['email' => 'person@example.com'])]))->assertForbidden();
+    $this->assertGuest();
+})->skip(fn () => in_array(TestDatabase::driver(), ['mysql', 'mariadb'], true), 'the users table does not allow both addresses on this driver');

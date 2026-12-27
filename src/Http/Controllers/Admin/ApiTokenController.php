@@ -4,12 +4,15 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\ValidationException;
 
 class ApiTokenController extends Controller
 {
@@ -70,6 +73,7 @@ class ApiTokenController extends Controller
 
         $userModel = Escalated::newUserModel();
         $user = Escalated::userQuery()->findOrFail($validated['user_id']);
+        $this->ensureMayActAs($request, $user, 'user_id');
 
         $expiresAt = ! empty($validated['expires_in_days'])
             ? now()->addDays($validated['expires_in_days'])
@@ -93,6 +97,13 @@ class ApiTokenController extends Controller
             'abilities.*' => 'string|in:agent,admin,*',
         ]);
 
+        // Adding abilities is as good as a new token; a rename or fewer
+        // abilities needs no check.
+        $current = $token->abilities ?? [];
+        if (! in_array('*', $current, true) && array_diff($validated['abilities'] ?? [], $current) !== []) {
+            $this->ensureMayActAs($request, $token->tokenable, 'abilities');
+        }
+
         $token->update($validated);
 
         return back()->with('success', 'Token updated.');
@@ -103,5 +114,25 @@ class ApiTokenController extends Controller
         ApiToken::findOrFail($id)->delete();
 
         return back()->with('success', 'Token revoked.');
+    }
+
+    /**
+     * A token acts as its owner, so the owner must be staff and, while roles
+     * & permissions is on, hold no permission the signed-in admin lacks.
+     *
+     * @throws ValidationException
+     */
+    protected function ensureMayActAs(Request $request, mixed $owner, string $field): void
+    {
+        if (! StaffAccess::isStaff($owner)) {
+            throw ValidationException::withMessages([$field => 'API tokens can only be given to staff.']);
+        }
+
+        if (AccessFeatures::rolesPermissions() && array_diff(
+            CheckPermission::userPermissions($owner->getKey()),
+            CheckPermission::userPermissions($request->user()->getKey()),
+        ) !== []) {
+            throw ValidationException::withMessages([$field => 'This user has permissions you do not have.']);
+        }
     }
 }

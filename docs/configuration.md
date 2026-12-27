@@ -79,6 +79,25 @@ true). Its routes under `api.mobile_prefix` (register, login, customer
 tickets, knowledge base, guest tickets) do not run `customer_middleware`;
 switched off, none of them are registered. The staff REST API is unaffected.
 
+## Mobile API accounts and limits
+
+- `PUT {mobile_prefix}/auth/profile` needs `current_password` when `email`
+  changes (422 on that field without it, 429 after 5 wrong ones in a minute).
+  `email_verified_at` is cleared, and a user model implementing
+  `MustVerifyEmail` is sent its verification mail.
+- Registration fires Laravel's `Registered` event. Email addresses are unique
+  whatever their letter case.
+- With `MustVerifyEmail`, mail to the help desk from an unverified account's
+  address opens a guest ticket, not one of that account's.
+- Failed sign-ins are limited to 5 a minute per email and IP, and to 500 an
+  hour per email. The second limit does not apply to an IP that signed in to
+  the account in the last 30 days.
+- Signed-in requests count towards `escalated.api.rate_limit` per token;
+  public ones, token refreshes and refused tokens count per IP.
+- Laravel's `PasswordReset` event deletes the user's mobile tokens. If your
+  app changes passwords another way, fire that event or delete them yourself.
+  Browser extension, MCP and staff tokens are kept.
+
 ## Scheduling
 
 ```php

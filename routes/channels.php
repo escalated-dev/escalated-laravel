@@ -1,5 +1,6 @@
 <?php
 
+use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\StaffAccess;
@@ -10,16 +11,18 @@ use Illuminate\Support\Facades\Gate;
 
 $isAgent = static fn ($user): bool => StaffAccess::isStaff($user);
 $isUser = static fn ($user, $id): bool => $id !== null && $id !== '' && (string) $user->getAuthIdentifier() === (string) $id;
+// The host's broadcast auth route does not run RequireTwoFactor.
+$twoFactorPending = static fn ($user): bool => RequireTwoFactor::pending(request(), $user) !== null && StaffAccess::isStaff($user);
 $isPresence = static fn (): bool => str_starts_with((string) request('channel_name', ''), 'presence-');
 
 // Register both forms so route caches do not embed the tenancy feature flag.
 // Legacy channels fail closed whenever tenant isolation is enabled.
 foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $prefix => $namespaced) {
-    $register = static function (string $suffix, Closure $callback) use ($prefix, $namespaced) {
-        Broadcast::channel($prefix.'.'.$suffix, static function ($user, ...$parameters) use ($callback, $namespaced) {
+    $register = static function (string $suffix, Closure $callback) use ($prefix, $namespaced, $twoFactorPending) {
+        Broadcast::channel($prefix.'.'.$suffix, static function ($user, ...$parameters) use ($callback, $namespaced, $twoFactorPending) {
             $namespace = $namespaced ? array_shift($parameters) : null;
 
-            return TenantBroadcast::authorize($user, $namespace, fn () => $callback($user, ...$parameters));
+            return TenantBroadcast::authorize($user, $namespace, fn () => $twoFactorPending($user) ? false : $callback($user, ...$parameters));
         });
     };
     $register('tickets', fn ($user) => ! $isPresence() && $isAgent($user) && ! TicketVisibility::restricted($user));

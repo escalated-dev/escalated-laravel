@@ -18,6 +18,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\AgentEmailReplyRejectedNotification;
 use Escalated\Laravel\Support\InboundEmailSettings;
 use Escalated\Laravel\Support\StaffAccess;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Gate;
@@ -575,6 +576,8 @@ class InboundEmailService
 
     /**
      * Find an Eloquent user by email address using the configured user model.
+     * A user who must verify their address and has not is no match: the mail
+     * is handled as a guest's.
      */
     protected function findUserByEmail(string $email): ?Ticketable
     {
@@ -582,6 +585,10 @@ class InboundEmailService
 
         try {
             $user = Escalated::userQuery()->where('email', $email)->first();
+
+            if ($user instanceof MustVerifyEmail && ! $user->hasVerifiedEmail()) {
+                return null;
+            }
 
             if ($user && $user instanceof Ticketable) {
                 return $user;

@@ -4103,8 +4103,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.mobile.auth.me": {
@@ -4115,8 +4116,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.mobile.auth.profile": {
@@ -4126,8 +4128,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.mobile.auth.refresh": {
@@ -4158,8 +4161,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.mobile.departments": {
@@ -4288,8 +4292,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTicketByReference"
         ]
     },
@@ -4301,8 +4306,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.mobile.tickets.rate": {
@@ -4312,8 +4318,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTicketByReference"
         ]
     },
@@ -4324,8 +4331,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTicketByReference"
         ]
     },
@@ -4336,8 +4344,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTicketByReference"
         ]
     },
@@ -4349,8 +4358,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTicketByReference"
         ]
     },
@@ -4361,8 +4371,9 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
-            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
+            "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer",
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
         ]
     },
     "escalated.api.realtime": {

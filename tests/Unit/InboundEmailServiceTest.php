@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\InboundEmailService;
+use Escalated\Laravel\Tests\Fixtures\VerifiableTestUser;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 
@@ -849,4 +850,19 @@ it('takes over a message left pending for more than ten minutes', function () {
         ->and($retry->status)->toBe('processed')
         ->and($retry->ticket_id)->not->toBeNull()
         ->and(Ticket::count())->toBe(1);
+});
+
+it('opens a guest ticket when the matching account has not verified its address', function () {
+    config(['escalated.user_model' => VerifiableTestUser::class]);
+    $user = VerifiableTestUser::create(['name' => 'Unverified', 'email' => 'customer@example.com', 'password' => 'x']);
+    $send = fn (string $subject) => Ticket::find(app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com', fromName: 'Customer', toEmail: 'support@example.com',
+        subject: $subject, bodyText: 'Body', bodyHtml: null,
+    ), 'mailgun')->ticket_id);
+
+    $guest = $send('Before verification');
+    expect($guest->requester_id)->toBeNull()->and($guest->guest_email)->toBe('customer@example.com');
+
+    $user->forceFill(['email_verified_at' => now()])->save();
+    expect($send('After verification')->requester_id)->toBe($user->id);
 });

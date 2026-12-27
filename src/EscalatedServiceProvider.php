@@ -74,6 +74,7 @@ use Escalated\Laravel\Tenancy\UnconfiguredTenantResolver;
 use Escalated\Laravel\UI\InertiaUiRenderer;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -772,6 +773,7 @@ class EscalatedServiceProvider extends ServiceProvider
                 TwoFactorSession::forget($this->app['session.store']);
             }
         });
+        Event::listen(PasswordReset::class, Listeners\DeleteMobileTokens::class);
         Event::listen(RequestHandled::class, [WidgetCors::class, 'decorateEarlyResponse']);
         if (config('escalated.api.enabled', false)) {
             Event::listen(RequestHandled::class, [DenyFraming::class, 'decorateEarlyResponse']);

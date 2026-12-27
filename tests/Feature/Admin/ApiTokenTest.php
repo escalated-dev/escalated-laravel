@@ -1,6 +1,9 @@
 <?php
 
+use Escalated\Laravel\Database\Seeders\PermissionSeeder;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Permission;
+use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Support\Facades\Gate;
 
@@ -129,4 +132,68 @@ it('shows each token\'s kind and extension id on the admin list', function () {
         ->and($tokens['Desktop App']['extension_id'])->toBeNull()
         ->and($tokens['Browser extension (Escalated for Chrome)']['kind'])->toBe('browser_extension')
         ->and($tokens['Browser extension (Escalated for Chrome)']['extension_id'])->toBe(str_repeat('a', 32));
+});
+
+it('creates tokens only for staff', function () {
+    $customer = TestUser::create(['name' => 'Customer', 'email' => 'customer@example.com', 'password' => 'x']);
+
+    $this->actingAs(adminUser())
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $customer->getKey(), 'abilities' => ['*']])
+        ->assertSessionHasErrors('user_id');
+
+    expect(ApiToken::count())->toBe(0);
+});
+
+function tokenRole(TestUser $user, array $permissions): void
+{
+    $role = Role::create(['name' => 'Role '.$user->getKey(), 'slug' => 'role-'.$user->getKey()]);
+    $role->permissions()->sync(Permission::whereIn('slug', $permissions)->pluck('id'));
+    $role->users()->attach($user->getKey());
+}
+
+it('with roles on, refuses a token for someone with permissions the creator lacks', function () {
+    (new PermissionSeeder)->run();
+    config(['escalated.access.roles_permissions' => true]);
+    [$creator, $peer, $senior] = [adminUser(), agentUser(), adminUser()];
+    tokenRole($creator, ['api_token.view', 'api_token.manage', 'ticket.view']);
+    tokenRole($peer, ['ticket.view']);
+    tokenRole($senior, ['ticket.view', 'ticket.delete']);
+    $create = fn (TestUser $target) => $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $target->getKey(), 'abilities' => ['agent']]);
+
+    $create($senior)->assertSessionHasErrors('user_id');
+    expect(ApiToken::count())->toBe(0);
+
+    $create($peer)->assertSessionHasNoErrors();
+    $create($creator)->assertSessionHasNoErrors();
+    expect(ApiToken::count())->toBe(2);
+});
+
+it('checks the token owner again before adding abilities, not for a rename or fewer abilities', function () {
+    (new PermissionSeeder)->run();
+    config(['escalated.access.roles_permissions' => true]);
+    [$creator, $senior] = [adminUser(), adminUser()];
+    tokenRole($creator, ['api_token.view', 'api_token.manage']);
+    tokenRole($senior, ['ticket.delete']);
+    $token = ApiToken::createToken($senior, 'Senior', ['agent'])['token'];
+    $update = fn (array $data) => $this->actingAs($creator)->patch('/support/admin/api-tokens/'.$token->id, $data);
+
+    $update(['abilities' => ['agent', 'admin']])->assertSessionHasErrors('abilities');
+    $update(['abilities' => ['*']])->assertSessionHasErrors('abilities');
+    expect($token->fresh()->abilities)->toBe(['agent']);
+
+    $update(['name' => 'Renamed', 'abilities' => ['agent']])->assertSessionHasNoErrors();
+    $token->update(['abilities' => ['*']]);
+    $update(['abilities' => ['agent']])->assertSessionHasNoErrors();
+    expect($token->fresh()->name)->toBe('Renamed')->and($token->fresh()->abilities)->toBe(['agent']);
+});
+
+it('does not add staff abilities to a customer\'s token', function () {
+    $customer = TestUser::create(['name' => 'Customer', 'email' => 'customer@example.com', 'password' => 'x']);
+    $token = ApiToken::createToken($customer, 'Mobile Login', ['customer'])['token'];
+
+    $this->actingAs(adminUser())->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
+
+    expect($token->fresh()->abilities)->toBe(['customer']);
 });
