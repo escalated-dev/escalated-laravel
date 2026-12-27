@@ -250,13 +250,14 @@ class ChatSessionService
     }
 
     /**
-     * Rate a completed chat session.
+     * Rate a completed chat session. The first rating stands.
      */
     public function rateChat(ChatSession $session, int $rating, ?string $comment = null): void
     {
-        $session->update([
+        ChatSession::whereKey($session->getKey())->whereNull('rating')->update([
             'rating' => $rating,
             'rating_comment' => $comment,
         ]);
+        $session->refresh();
     }
 }

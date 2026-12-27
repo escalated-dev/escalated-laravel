@@ -6,6 +6,7 @@ use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -78,11 +79,10 @@ class KnowledgeBaseController extends Controller
             'helpful' => ['required', 'boolean'],
         ]);
 
-        if ($validated['helpful']) {
-            $article->markHelpful();
-        } else {
-            $article->markNotHelpful();
-        }
+        $user = $request->user();
+        $article->recordVote((bool) $validated['helpful'], $user
+            ? $user->getMorphClass().'|'.$user->getKey()
+            : ClientAddress::key($request->ip()));
 
         return back()->with('success', 'Thank you for your feedback!');
     }

@@ -86,3 +86,15 @@ it('KB settings default to true when not set', function () {
     expect(EscalatedSettings::knowledgeBasePublic())->toBeTrue();
     expect(EscalatedSettings::knowledgeBaseFeedbackEnabled())->toBeTrue();
 });
+
+it('counts one article vote per signed-in user', function () {
+    $article = Article::create(['title' => 'Guide', 'slug' => 'guide', 'body' => 'Text', 'status' => 'published']);
+    [$first, $second] = [$this->createTestUser(), $this->createTestUser(['email' => 'second@example.com'])];
+
+    foreach ([[$first, true], [$first, true], [$first, false], [$second, false]] as [$user, $helpful]) {
+        $this->actingAs($user)->post(route('escalated.customer.kb.feedback', 'guide'), ['helpful' => $helpful])->assertRedirect();
+    }
+
+    expect($article->fresh()->helpful_count)->toBe(1)
+        ->and($article->fresh()->not_helpful_count)->toBe(1);
+});

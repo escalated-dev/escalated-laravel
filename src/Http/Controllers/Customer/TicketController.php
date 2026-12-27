@@ -40,7 +40,7 @@ class TicketController extends Controller
         );
 
         return $this->renderer->render('Escalated/Customer/Index', [
-            'tickets' => $tickets,
+            'tickets' => $tickets->through(fn (Ticket $ticket) => CustomerTicketPayload::listItem($ticket)),
             'filters' => $request->only($filterKeys),
         ]);
     }

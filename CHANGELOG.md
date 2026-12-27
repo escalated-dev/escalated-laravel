@@ -12,12 +12,23 @@ All notable changes to this project will be documented in this file.
 
 - An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.
 - Chats waiting in a queue (offline behaviour `queue`) no longer wait forever after the visitor leaves. Once the visitor has not been seen for `escalated.chat.abandoned_timeout_minutes` (default 10), `escalated:cleanup-abandoned-chats` turns the chat into an open ticket, so later replies are emailed. The command now reads that setting instead of a fixed 10 minutes.
+- Security: the customer ticket list sends only the fields its page shows.
+- Security: ticket channel broadcasts no longer include staff ids or escalation reasons.
+- Security: the mobile knowledge base requires a valid API token while the knowledge base is not public.
+- Security: mentions are read only in staff replies and parsed in linear time. Ticket descriptions and replies are limited to 65,535 characters.
+- Security: per-client limits count an IPv6 client by its /64 network.
+- Security: guest uploads accept the same file types as customer uploads.
+- Customer and guest forms accept only active departments, and the widget only those it offers.
+- Mobile knowledge base pages are limited to 100 articles. Mobile attachments show their original file name.
+- Article feedback counts once per reader, and a chat can be rated once.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
 
 ### Upgrading
 
 - The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
+- Custom Echo listeners on ticket channels no longer receive `agent_id`, `causer_id`, `assigned_to` or `reason`, and get a null `author_id` for staff replies. Reload the ticket instead. Custom customer list pages receive only the fields of the shared page.
+- Mobile clients must send their token to read a private knowledge base.
 
 ## [1.9.26] - 2026-12-18
 

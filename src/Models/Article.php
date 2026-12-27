@@ -4,12 +4,16 @@ namespace Escalated\Laravel\Models;
 
 use Escalated\Laravel\Concerns\UsesEscalatedConnection;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Cache;
 
 class Article extends Model
 {
     use UsesEscalatedConnection;
+
+    private const VOTE_MEMORY_DAYS = 365;
 
     protected $guarded = ['id'];
 
@@ -81,6 +85,21 @@ class Article extends Model
     public function incrementViews(): void
     {
         $this->increment('view_count');
+    }
+
+    /**
+     * Count a reader's helpful / not helpful vote. A voter (a user or a
+     * client address) counts once per article for as long as the cache
+     * remembers them, up to VOTE_MEMORY_DAYS; later votes are ignored.
+     */
+    public function recordVote(bool $helpful, string $voter): void
+    {
+        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.$this->getKey().'.'.hash('sha256', $voter));
+
+        // Cache::add() is atomic: only the first vote gets through.
+        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS))) {
+            $helpful ? $this->markHelpful() : $this->markNotHelpful();
+        }
     }
 
     public function markHelpful(): void

@@ -79,6 +79,9 @@ true). Its routes under `api.mobile_prefix` (register, login, customer
 tickets, knowledge base, guest tickets) do not run `customer_middleware`;
 switched off, none of them are registered. The staff REST API is unaffected.
 
+The mobile knowledge base follows the admin settings: 404 while the knowledge
+base is off, and 401 without a valid API token while it is not public.
+
 ## Scheduling
 
 ```php

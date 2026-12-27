@@ -2,7 +2,7 @@
 
 namespace Escalated\Laravel\Http\Requests;
 
-use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Support\UploadRules;
 use Illuminate\Foundation\Http\FormRequest;
 
 class ReplyToTicketRequest extends FormRequest
@@ -14,13 +14,9 @@ class ReplyToTicketRequest extends FormRequest
 
     public function rules(): array
     {
-        $maxSize = EscalatedSettings::maxAttachmentSizeKb();
-        $maxFiles = EscalatedSettings::maxAttachmentsPerReply();
-
         return [
-            'body' => ['required', 'string'],
-            'attachments' => ['nullable', 'array', 'max:'.$maxFiles],
-            'attachments.*' => ['file', 'max:'.$maxSize, 'mimes:jpg,jpeg,png,gif,webp,pdf,doc,docx,xls,xlsx,csv,txt,zip,mp4,mp3'],
+            'body' => ['required', 'string', 'max:65535'],
+            ...UploadRules::attachments(),
         ];
     }
 }

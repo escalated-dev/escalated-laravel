@@ -6,6 +6,7 @@ use Escalated\Laravel\Mail\GuestVerificationCode;
 use Escalated\Laravel\Models\Attachment;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\GuestVerification;
 use Escalated\Laravel\Models\Reply;
@@ -145,4 +146,26 @@ it('suppresses the creation event when an enclosing transaction rolls back', fun
     expect(Ticket::count())->toBe(0)->and(Contact::count())->toBe(0);
     expect(GuestVerification::find($proof['verification_id'])->used_at)->toBeNull();
     Event::assertNotDispatched(TicketCreated::class);
+});
+
+it('refuses departments that are not active on guest forms', function (string $path) {
+    $department = Department::factory()->create(['is_active' => false]);
+    $this->postJson($path, ['department_id' => $department->id])->assertJsonValidationErrors('department_id');
+
+    $department->update(['is_active' => true]);
+    $this->postJson($path, ['department_id' => $department->id])->assertJsonMissingValidationErrors('department_id');
+})->with(['/support/guest', '/support/api/v1/mobile/guest/tickets']);
+
+it('accepts the same upload types from guests as from customers', function () {
+    $token = $this->guestToken(Ticket::factory()->create());
+    $paths = [
+        '/support/guest', '/support/api/v1/mobile/guest/tickets',
+        "/support/guest/{$token}/reply", "/support/api/v1/mobile/guest/tickets/{$token}/replies",
+    ];
+    foreach ($paths as $path) {
+        $this->postJson($path, ['attachments' => [UploadedFile::fake()->create('page.html', 1, 'text/html')]])
+            ->assertJsonValidationErrors('attachments.0');
+        $this->postJson($path, ['attachments' => [UploadedFile::fake()->create('invoice.pdf', 1, 'application/pdf')]])
+            ->assertJsonMissingValidationErrors('attachments.0');
+    }
 });
