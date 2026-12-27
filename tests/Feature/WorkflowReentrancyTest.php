@@ -11,6 +11,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 
 function reentrantWorkflow(string $event, array $actions): Workflow
 {
@@ -69,6 +70,7 @@ it('resolves through the domain when a workflow changes status', function () {
 });
 
 it('assigns and moves department through the domain from a workflow', function () {
+    Gate::define('escalated-agent', fn ($user) => $user->is_agent);
     Event::fake([TicketAssigned::class, DepartmentChanged::class]);
     $agent = $this->createAgent();
     $department = Department::factory()->create();

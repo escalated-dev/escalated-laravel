@@ -3,13 +3,16 @@
 namespace Escalated\Laravel\Services;
 
 use Escalated\Laravel\Contracts\Ticketable;
+use Escalated\Laravel\Drivers\CloudDriver;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\EscalatedManager;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\StaffDirectory;
 use Escalated\Laravel\Support\TicketVisibility;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 
 class AssignmentService
 {
@@ -18,9 +21,18 @@ class AssignmentService
         protected ?SkillRoutingService $skillRoutingService = null,
     ) {}
 
+    /** @throws InvalidAssigneeException when the user may not be assigned the ticket */
     public function assign(Ticket $ticket, int|string $agentId, ?Ticketable $causer = null): Ticket
     {
-        return $this->manager->driver()->assignTicket($ticket, $agentId, $causer);
+        $driver = $this->manager->driver();
+
+        // A hosted ticket's agent is an account on the hosted service, which
+        // checks it. The local users table does not list it.
+        if (! $driver instanceof CloudDriver) {
+            $this->ensureAssignable($ticket, $agentId);
+        }
+
+        return $driver->assignTicket($ticket, $agentId, $causer);
     }
 
     public function unassign(Ticket $ticket, ?Ticketable $causer = null): Ticket
@@ -28,16 +40,40 @@ class AssignmentService
         return $this->manager->driver()->unassignTicket($ticket, $causer);
     }
 
+    /** @throws InvalidAssigneeException when the user may not be assigned the ticket */
     public function reassign(Ticket $ticket, int|string $agentId, ?Ticketable $causer = null): Ticket
     {
-        return $this->manager->driver()->assignTicket($ticket, $agentId, $causer);
+        return $this->assign($ticket, $agentId, $causer);
+    }
+
+    /**
+     * Tickets go only to staff who can see them, the people the assignee
+     * pickers offer (AssignableAgents).
+     *
+     * @throws InvalidAssigneeException
+     */
+    public function ensureAssignable(Ticket $ticket, int|string $agentId): void
+    {
+        $user = Escalated::findUser($agentId);
+
+        if (! $user) {
+            throw new InvalidAssigneeException("No user found with ID {$agentId}");
+        }
+        if (! $this->canTake($user, $ticket)) {
+            throw new InvalidAssigneeException('That user cannot be assigned this ticket.');
+        }
+    }
+
+    protected function canTake(Model $agent, Ticket $ticket): bool
+    {
+        return StaffDirectory::includes($agent) && TicketVisibility::agentCanAccess($agent->getKey(), $ticket);
     }
 
     public function autoAssign(Ticket $ticket): ?Ticket
     {
         $skillRouting = $this->skillRoutingService ??= app(SkillRoutingService::class);
         $matchedAgent = $skillRouting->findMatchingAgents($ticket)
-            ->first(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket));
+            ->first(fn ($agent) => $this->canTake($agent, $ticket));
         if ($matchedAgent) {
             return $this->assign($ticket, $matchedAgent->getKey());
         }
@@ -55,8 +91,8 @@ class AssignmentService
     }
 
     /**
-     * The agents of the ticket's department who can see the ticket: who
-     * automatic assignment may pick. None when the ticket has no department.
+     * The agents of the ticket's department who are staff and can see the
+     * ticket: who automatic assignment may pick. None when the ticket has no department.
      */
     public function departmentAgents(Ticket $ticket): Collection
     {
@@ -67,7 +103,7 @@ class AssignmentService
         }
 
         return $department->agents
-            ->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket))
+            ->filter(fn ($agent) => $this->canTake($agent, $ticket))
             ->values();
     }
 

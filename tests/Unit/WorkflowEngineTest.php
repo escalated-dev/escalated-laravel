@@ -10,6 +10,7 @@ use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
 use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Services\WorkflowEngine;
+use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
@@ -359,6 +360,7 @@ it('executes remove_tag action', function () {
 });
 
 it('executes assign_agent action with agent_id', function () {
+    Gate::define('escalated-agent', fn ($user) => $user->is_agent);
     $agent = $this->createAgent();
     $ticket = Ticket::factory()->create();
     $workflow = Workflow::create([
@@ -1080,4 +1082,57 @@ it('mails the workflow notification with the ticket and the message', function (
         ->and($mail->subject)->toContain($ticket->reference)->toContain('Printer on fire')
         ->and($mail->introLines)->toContain('Call them back')
         ->and($mail->actionUrl)->toContain($ticket->reference);
+});
+
+// --- Requester and department condition fields ---
+
+function ticketRequestedBy(TestUser $requester, array $attributes = []): Ticket
+{
+    return Ticket::factory()->create(array_merge([
+        'requester_type' => $requester->getMorphClass(),
+        'requester_id' => $requester->getKey(),
+    ], $attributes));
+}
+
+it('resolves the listed requester and department fields', function () {
+    $department = Department::create(['name' => 'Support Desk']);
+    $requester = $this->createTestUser(['name' => 'Rita', 'email' => 'rita@example.com']);
+    $ticket = ticketRequestedBy($requester, ['department_id' => $department->id]);
+
+    expect($this->engine->resolveFieldValue('requester.id', $ticket))->toBe($requester->getKey())
+        ->and($this->engine->resolveFieldValue('requester.name', $ticket))->toBe('Rita')
+        ->and($this->engine->resolveFieldValue('requester.email', $ticket))->toBe('rita@example.com')
+        ->and($this->engine->resolveFieldValue('department.id', $ticket))->toBe($department->id)
+        ->and($this->engine->resolveFieldValue('department.slug', $ticket))->toBe('support-desk');
+});
+
+it('resolves only listed requester and department fields', function () {
+    $department = Department::create(['name' => 'Support Desk']);
+    $ticket = ticketRequestedBy($this->createTestUser(), ['department_id' => $department->id]);
+
+    expect($this->engine->resolveFieldValue('requester.password', $ticket))->toBeNull()
+        ->and($this->engine->resolveFieldValue('requester.created_at', $ticket))->toBeNull()
+        ->and($this->engine->resolveFieldValue('department.agents', $ticket))->toBeNull();
+});
+
+it('leaves an unlisted requester field out of a dry run', function () {
+    $ticket = ticketRequestedBy($this->createTestUser());
+    $workflow = engineTestWorkflow(['conditions' => ['all' => [
+        ['field' => 'requester.password', 'operator' => 'is_not_empty'],
+    ]]]);
+
+    $result = $this->engine->dryRun($workflow, $ticket);
+
+    expect($result['conditions_matched'])->toBeFalse()
+        ->and($result['condition_details'][0]['actual'])->toBeNull();
+});
+
+it('resolves requester fields the host adds, except hidden attributes', function () {
+    config(['escalated.workflows.condition_fields.requester' => ['email', 'is_agent', 'password']]);
+    $requester = $this->createAgent();
+    $ticket = ticketRequestedBy($requester);
+    $ticket->setRelation('requester', $requester->makeHidden('password'));
+
+    expect($this->engine->resolveFieldValue('requester.is_agent', $ticket))->toBeTrue()
+        ->and($this->engine->resolveFieldValue('requester.password', $ticket))->toBeNull();
 });

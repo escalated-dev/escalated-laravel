@@ -11,6 +11,7 @@ use Escalated\Laravel\Support\WidgetOrigins;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\ValidationException;
 
 class SettingsController extends Controller
 {
@@ -143,6 +144,10 @@ class SettingsController extends Controller
 
         $sensitiveKeys = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
 
+        if ($this->movesImapPassword($validated)) {
+            throw ValidationException::withMessages(['imap_password' => 'Enter the IMAP password again to change its server.']);
+        }
+
         foreach ($validated as $key => $value) {
             // Skip sensitive fields that still contain the masked placeholder
             if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
@@ -157,6 +162,31 @@ class SettingsController extends Controller
         }
 
         return redirect()->back()->with('success', __('escalated::messages.settings.updated'));
+    }
+
+    /**
+     * Whether the saved IMAP password would be sent to a different server, or
+     * with different encryption, than it was saved for. An admin has to type
+     * it again, since the page never shows it to them.
+     */
+    protected function movesImapPassword(array $validated): bool
+    {
+        $config = config('escalated.inbound_email.imap');
+        $password = EscalatedSettings::get('imap_password', $config['password'] ?? '');
+        $keepsPassword = ! array_key_exists('imap_password', $validated) || $this->isMaskedValue($validated['imap_password']);
+
+        if (! $keepsPassword || (string) $password === '') {
+            return false;
+        }
+
+        foreach (['host' => '', 'port' => 993, 'encryption' => 'ssl'] as $key => $default) {
+            if (array_key_exists("imap_{$key}", $validated)
+                && (string) $validated["imap_{$key}"] !== (string) EscalatedSettings::get("imap_{$key}", $config[$key] ?? $default)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function getSettings(): array

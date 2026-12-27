@@ -7,8 +7,10 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\TicketService;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 
 it('completes full ticket lifecycle: create → assign → reply → resolve → close', function () {
+    Gate::define('escalated-agent', fn ($user) => $user->is_agent);
     Event::fake([
         Events\TicketCreated::class,
         Events\TicketAssigned::class,

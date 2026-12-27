@@ -73,6 +73,21 @@ class ChatSession extends Model
         return $query->where('agent_id', $agentId);
     }
 
+    /**
+     * Give the chat to an agent if it is still waiting. The check and the
+     * write are one statement, so only one of two agents can get it.
+     */
+    public function claim(int|string $agentId): bool
+    {
+        $claimed = $this->newQueryWithoutScopes()->waiting()->whereKey($this->getKey())->update([
+            'agent_id' => $agentId,
+            'status' => ChatSessionStatus::Active->value,
+        ]);
+        $this->refresh();
+
+        return $claimed === 1;
+    }
+
     protected static function newFactory(): ChatSessionFactory
     {
         return ChatSessionFactory::new();

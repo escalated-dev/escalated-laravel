@@ -2,7 +2,6 @@
 
 namespace Escalated\Laravel\Services;
 
-use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Enums\RoutingStrategy;
 use Escalated\Laravel\Escalated;
@@ -74,12 +73,7 @@ class ChatRoutingService
 
         $agent = $this->findAvailableAgent($session->ticket->department_id ?? null);
 
-        if ($agent) {
-            $session->update([
-                'agent_id' => $agent->id,
-                'status' => ChatSessionStatus::Active,
-            ]);
-
+        if ($agent && $session->claim($agent->id)) {
             $session->ticket->update(['assigned_to' => $agent->id]);
         }
     }

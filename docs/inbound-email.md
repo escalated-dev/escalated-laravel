@@ -152,6 +152,9 @@ rejects a request that does not carry its own signature or token, so a
 provider whose credentials are not set receives nothing. The selected provider
 decides IMAP polling and which credentials the Settings page shows.
 
+Changing the IMAP host, port or encryption in Settings asks for the IMAP
+password again.
+
 ### Processing Features
 
 - **Thread detection** via the signed Reply-To address, or (without an inbound secret) the `In-Reply-To` / `References` headers and subject reference pattern (`[ESC-00001]`); replies are accepted only from the ticket's requester

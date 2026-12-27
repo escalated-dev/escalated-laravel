@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TicketLink;
 use Illuminate\Http\JsonResponse;
@@ -11,11 +12,14 @@ use Illuminate\Routing\Controller;
 
 class TicketLinkController extends Controller
 {
+    use AuthorizesTickets;
+
     /**
      * Get all links for a ticket.
      */
     public function index(Ticket $ticket): JsonResponse
     {
+        $this->authorizeTicket('view', $ticket);
         $asParent = TicketLink::where('parent_ticket_id', $ticket->id)
             ->with('childTicket:id,reference,subject,status,type')
             ->get();
@@ -52,6 +56,7 @@ class TicketLinkController extends Controller
      */
     public function store(Request $request, Ticket $ticket): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $request->validate([
             'target_reference' => 'required|string',
             'link_type' => 'required|string|in:problem_incident,parent_child,related',
@@ -88,6 +93,8 @@ class TicketLinkController extends Controller
      */
     public function destroy(Ticket $ticket, TicketLink $link): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
+        abort_unless(in_array((string) $ticket->getKey(), [(string) $link->parent_ticket_id, (string) $link->child_ticket_id], true), 404);
         $link->delete();
 
         return back()->with('success', 'Ticket link removed.');

@@ -13,11 +13,13 @@ use Escalated\Laravel\Events\ChatMessage;
 use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
+use Escalated\Laravel\Http\Controllers\Agent\ChatController;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\RoutePermissions;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
@@ -279,4 +281,24 @@ it('filters the agent ticket list to chats in progress', function () {
         ->json('props.tickets.data');
 
     expect(collect($tickets)->pluck('id')->all())->toBe([$chat->ticket_id]);
+});
+
+it('gives a waiting chat to one agent when two accept it together', function () {
+    $first = $this->createAgent();
+    $second = $this->createAgent(['email' => 'second@example.com']);
+    $session = liveChat();
+    // Loaded while the chat was still waiting, as a concurrent request would.
+    $stale = ChatSession::find($session->id);
+    $stale->load('ticket');
+
+    $this->actingAs($first)->postJson(route('escalated.agent.chat.accept', $session))->assertOk();
+
+    $request = Request::create('/', 'POST');
+    $request->setUserResolver(fn () => $second);
+    $response = app(ChatController::class)->accept($stale, $request);
+
+    expect($response->getStatusCode())->toBe(422)
+        ->and((string) $session->fresh()->agent_id)->toBe((string) $first->id)
+        ->and((string) $session->ticket->fresh()->assigned_to)->toBe((string) $first->id);
+    Event::assertDispatchedTimes(ChatAssigned::class, 1);
 });

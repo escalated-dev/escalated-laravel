@@ -165,7 +165,8 @@ The bell in the agent panel lists the agent's in-app notifications. They are
 Laravel database notifications in the host's `notifications` table, which
 Escalated already writes through the `database` channel in
 `escalated.notifications.channels` (on by default). The feed lists only
-Escalated's own notification classes.
+Escalated's own notification classes. Assignees and followers who are no longer
+staff are not notified.
 
 The feed is **available** while `database` is one of the channels and the
 `notifications` table exists. Otherwise the routes answer 404 and the shared

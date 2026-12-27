@@ -6,6 +6,7 @@ use Escalated\Laravel\Events\TicketAssigned;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\SatisfactionRating;
 use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
@@ -179,4 +180,18 @@ it('preserves customer ownership and configured gates', function () {
     Gate::define('custom-agent', fn ($user) => $user->id === $this->agent->id);
     Gate::define('custom-admin', fn () => false);
     $this->actingAs($this->agent)->getJson(route('escalated.agent.tickets.index'))->assertOk()->assertJsonPath('tickets.total', 1);
+});
+
+it('pins a note only through its own ticket', function () {
+    $note = Reply::create(['ticket_id' => $this->hidden->id, 'body' => 'Note', 'is_internal_note' => true, 'is_pinned' => false]);
+    $own = Reply::create(['ticket_id' => $this->visible->id, 'body' => 'Note', 'is_internal_note' => true, 'is_pinned' => false]);
+
+    $this->actingAs($this->agent)
+        ->post(route('escalated.agent.tickets.pin', [$this->visible->reference, $note->id]))->assertNotFound();
+    $this->post(route('escalated.agent.tickets.pin', [$this->visible->reference, $own->id]))->assertRedirect();
+    $this->actingAs($this->createAdmin())
+        ->post(route('escalated.admin.tickets.pin', [$this->visible->reference, $note->id]))->assertNotFound();
+
+    expect($note->fresh()->is_pinned)->toBeFalse()
+        ->and($own->fresh()->is_pinned)->toBeTrue();
 });

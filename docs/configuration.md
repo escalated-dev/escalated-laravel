@@ -177,6 +177,32 @@ Set `agent_scope` if you have more users than that. Without a scope, the skill
 form still lists users by their `is_agent` / `is_admin` columns when the table
 has them.
 
+Tickets can be assigned only to those staff, and only if they can see the
+ticket. Any other assignee is refused with a validation error on `agent_id`;
+automatic assignment, rules and bulk actions skip it. Assignee and follower
+notifications go only to users who are still staff when they are sent.
+
+The panels, bulk actions, staff API and MCP server all ask the ticket policy
+(`view`, `update`, `reply`, `addNote`, `assign`, `close`, `delete`), so a rule
+you add with `Gate::before` or your own policy applies to each of them.
+
+## Workflow conditions
+
+A workflow condition can read the ticket's requester (`requester.<field>`) and
+department (`department.<field>`). Only the listed fields can be read:
+
+```php
+'workflows' => [
+    'condition_fields' => [
+        'requester' => ['id', 'name', 'email'],
+        'department' => ['id', 'name', 'slug', 'description', 'is_active'],
+    ],
+],
+```
+
+Add your own user columns to `requester` to use them. Any other field reads as
+empty, and so does an attribute in your model's `$hidden`, listed or not.
+
 ### Host user schema
 
 Escalated only assumes your users table has its key and `email`:

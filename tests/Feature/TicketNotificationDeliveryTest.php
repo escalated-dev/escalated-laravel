@@ -99,3 +99,43 @@ it('links staff mentions to the agent ticket under the configured prefix', funct
     expect((new MentionNotification($reply))->toMail($this->createAgent())->actionUrl)
         ->toBe(url('desk/agent/tickets/'.$ticket->reference));
 });
+
+it('stops notifying a follower and an assignee who are no longer staff', function () {
+    $customer = $this->createTestUser();
+    $assignee = $this->createAgent();
+    $follower = $this->createAgent(['email' => 'follower@example.test']);
+    $other = $this->createAgent(['email' => 'other@example.test']);
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $customer->getMorphClass(),
+        'requester_id' => $customer->getKey(),
+        'assigned_to' => $assignee->getKey(),
+    ]);
+    $ticket->follow($follower->getKey());
+    $ticket->follow($other->getKey());
+
+    $assignee->update(['is_agent' => false]);
+    $follower->update(['is_agent' => false]);
+    Notification::fake();
+
+    $ticket = $ticket->fresh();
+    $ticket->addReply($customer, 'Hello');
+    $ticket->transitionTo(TicketStatus::InProgress);
+
+    Notification::assertNothingSentTo($assignee);
+    Notification::assertNothingSentTo($follower);
+    Notification::assertSentTo($other, TicketReplyNotification::class);
+    Notification::assertSentTo($other, TicketStatusChangedNotification::class);
+    Notification::assertSentTo($customer, TicketStatusChangedNotification::class);
+});
+
+it('notifies followers listed by the host agent scope', function () {
+    Gate::define('escalated-agent', fn ($user) => false);
+    config(['escalated.authorization.agent_scope' => fn ($query) => $query->where('is_agent', true)]);
+    $follower = $this->createAgent();
+    $ticket = Ticket::factory()->create();
+    $ticket->follow($follower->getKey());
+
+    $ticket->addReply($this->createTestUser(), 'Hello');
+
+    Notification::assertSentTo($follower, TicketReplyNotification::class);
+});

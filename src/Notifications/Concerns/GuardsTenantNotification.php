@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Notifications\Concerns;
 
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications;
+use Escalated\Laravel\Support\StaffDirectory;
 use Escalated\Laravel\Support\TicketVisibility;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
@@ -14,9 +15,17 @@ trait GuardsTenantNotification
 {
     public function shouldSend(object $notifiable, string $channel): bool
     {
+        $record = $this->ticket ?? $this->reply ?? null;
+        $ticket = $record instanceof Ticket ? $record : $record?->ticket;
+
+        // Everyone but the requester is notified as staff (assignee, follower,
+        // mentioned agent). Someone who has left the staff since is not.
+        if ($ticket && $notifiable instanceof Model
+            && ! $ticket->isRequesterIdentity($notifiable->getMorphClass(), $notifiable->getKey())
+            && ! StaffDirectory::includes($notifiable)) {
+            return false;
+        }
         if (TicketVisibility::restricted($notifiable)) {
-            $record = $this->ticket ?? $this->reply ?? null;
-            $ticket = $record instanceof Ticket ? $record : $record?->ticket;
             if (! $ticket || ! TicketVisibility::allows($notifiable, $ticket)) {
                 return false;
             }

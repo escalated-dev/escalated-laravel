@@ -6,6 +6,7 @@ use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\SkillRoutingService;
+use Illuminate\Support\Facades\Gate;
 
 it('orders matching agents by skill coverage, proficiency, then load', function () {
     $department = Department::factory()->create(['name' => 'Billing']);
@@ -52,6 +53,7 @@ it('orders matching agents by skill coverage, proficiency, then load', function 
 });
 
 it('auto assign prefers skill-matched agents before department load balancing', function () {
+    Gate::define('escalated-agent', fn ($user) => $user->is_agent);
     $customer = $this->createTestUser(['email' => 'customer@example.com']);
     $department = Department::factory()->create(['name' => 'Technical']);
     $departmentOnlyAgent = $this->createAgent(['name' => 'Department Only', 'email' => 'dept@example.com']);

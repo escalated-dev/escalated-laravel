@@ -111,7 +111,7 @@ Staff list endpoints accept `account_type` and `account_id` together as query pa
 
 Enable `accounts.scope_agents` to restrict each agent to the account returned by that same resolver. A missing account grants no access, including to unallocated tickets. If department visibility is also enabled, both restrictions must match. Administrators still retain access within their tenant. Existing data needs a host-managed backfill before enabling either restriction if agents should retain access to those tickets.
 
-Automatic skill and department assignment skips agents who cannot access the ticket under the configured restrictions.
+Automatic skill and department assignment skips users who are not staff and agents who cannot access the ticket under the configured restrictions.
 
 Business event ingestion, domain relationships, staff membership synchronization, and account mapping remain host responsibilities.
 

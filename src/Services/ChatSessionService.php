@@ -129,6 +129,21 @@ class ChatSessionService
     }
 
     /**
+     * Give a waiting chat to the agent who accepts it. False when it is no
+     * longer waiting; of two agents accepting together, one gets it.
+     */
+    public function acceptChat(ChatSession $session, int|string $agentId): bool
+    {
+        if (! $session->claim($agentId)) {
+            return false;
+        }
+
+        $this->assignAgent($session, $agentId);
+
+        return true;
+    }
+
+    /**
      * Assign an agent to a chat session.
      */
     public function assignAgent(ChatSession $session, int|string $agentId): void

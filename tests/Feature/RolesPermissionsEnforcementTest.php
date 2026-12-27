@@ -1,9 +1,13 @@
 <?php
 
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Enums\ChatSessionStatus;
+use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Models\Ticket;
@@ -316,4 +320,54 @@ it('does not let a role manager remove their own role management', function () {
         ->assertSessionHas('error');
 
     expect(CheckPermission::userPermissions($admin->getKey()))->toContain('role.manage');
+});
+
+it('needs macro.manage to create a shared macro', function () {
+    rpEnforce();
+    $admin = rpUser('admin');
+    rpRoleWith(['macro.create'])->users()->attach($admin->getKey());
+    $manager = rpUser('admin');
+    rpRoleWith(['macro.create', 'macro.manage'])->users()->attach($manager->getKey());
+    $macro = ['name' => 'Triage', 'actions' => [['type' => 'priority', 'value' => 'high']]];
+    $url = route('escalated.admin.macros.store');
+
+    $this->actingAs($admin)->post($url, [...$macro, 'is_shared' => true])->assertForbidden();
+    // Left out, a macro is shared.
+    $this->post($url, $macro)->assertForbidden();
+    expect(Macro::count())->toBe(0);
+    $this->post($url, [...$macro, 'is_shared' => false])->assertRedirect();
+    $this->actingAs($manager)->post($url, [...$macro, 'is_shared' => true])->assertRedirect();
+
+    expect(Macro::where('is_shared', false)->count())->toBe(1)
+        ->and(Macro::where('is_shared', true)->count())->toBe(1);
+});
+
+it('needs reply.create_internal, not reply.create, for notes through the API and chat', function () {
+    rpEnforce();
+    $replier = rpUser('agent');
+    rpRoleWith(['ticket.view', 'reply.create'])->users()->attach($replier->getKey());
+    $noter = rpUser('agent');
+    rpRoleWith(['ticket.view', 'reply.create_internal'])->users()->attach($noter->getKey());
+
+    foreach ([[$replier, 201, 403], [$noter, 403, 201]] as [$user, $reply, $note]) {
+        $ticket = Ticket::factory()->create();
+        $headers = ['Authorization' => 'Bearer '.ApiToken::createToken($user, 'T', ['agent'])['plainTextToken']];
+        $url = "/support/api/v1/tickets/{$ticket->reference}/reply";
+        $this->postJson($url, ['body' => 'Hi'], $headers)->assertStatus($reply);
+        $this->postJson($url, ['body' => 'Hi', 'is_internal_note' => true], $headers)->assertStatus($note);
+
+        $chat = ChatSession::factory()->create([
+            'ticket_id' => Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat'])->id,
+            'agent_id' => $user->getKey(),
+            'status' => ChatSessionStatus::Active,
+        ]);
+        $url = route('escalated.agent.chat.message', $chat);
+        $this->actingAs($user)->postJson($url, ['body' => 'Hi'])->assertStatus($reply === 201 ? 200 : 403);
+        $this->postJson($url, ['body' => 'Hi', 'is_internal_note' => true])->assertStatus($note === 201 ? 200 : 403);
+    }
+
+    // The panel's reply route always writes a public reply.
+    $this->actingAs($noter)
+        ->post(route('escalated.agent.tickets.reply', $ticket->reference), ['body' => 'Hi', 'is_internal_note' => true])
+        ->assertForbidden();
 });

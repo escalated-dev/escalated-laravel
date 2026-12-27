@@ -161,3 +161,43 @@ it('default ticket list excludes snoozed tickets', function () {
     expect($references)->toContain('SNZ-00051');
     expect($references)->not->toContain('SNZ-00050');
 });
+
+it('keeps a status that changed while the ticket was snoozed', function () {
+    $agent = $this->createAgent();
+    $service = app(TicketService::class);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open]);
+
+    $snoozed = $service->snoozeTicket($ticket, now()->addDay(), $agent);
+    $closed = $service->close($snoozed, $agent);
+    $unsnoozed = $service->unsnoozeTicket($closed, $agent);
+
+    expect($unsnoozed->status)->toBe(TicketStatus::Closed)
+        ->and($unsnoozed->snoozed_until)->toBeNull();
+});
+
+it('keeps a changed status when the scheduler wakes the ticket', function () {
+    $agent = $this->createAgent();
+    $service = app(TicketService::class);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open]);
+    $service->close($service->snoozeTicket($ticket, now()->addHour(), $agent), $agent);
+
+    $this->travel(2)->hours();
+    $this->artisan('escalated:wake-snoozed-tickets')->assertSuccessful();
+
+    expect($ticket->fresh()->status)->toBe(TicketStatus::Closed)
+        ->and($ticket->fresh()->snoozed_until)->toBeNull();
+});
+
+it('lets an admin snooze and unsnooze a ticket', function () {
+    $ticket = Ticket::factory()->create();
+    $until = now()->addDay()->startOfMinute();
+
+    $this->actingAs($this->createAdmin())
+        ->post(route('escalated.admin.tickets.snooze', $ticket), ['snoozed_until' => $until->toDateTimeString()])
+        ->assertSessionHasNoErrors()
+        ->assertRedirect();
+    expect($ticket->fresh()->snoozed_until->equalTo($until))->toBeTrue();
+
+    $this->post(route('escalated.admin.tickets.unsnooze', $ticket))->assertRedirect();
+    expect($ticket->fresh()->snoozed_until)->toBeNull();
+});

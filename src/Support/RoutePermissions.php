@@ -21,6 +21,9 @@ final class RoutePermissions
     /** Statuses whose change needs ticket.close as well as ticket.edit. */
     public const CLOSING_STATUSES = ['resolved', 'closed', 'reopened'];
 
+    /** Routes that write an internal note instead of a reply when `is_internal_note` is set. */
+    private const NOTE_FLAG_ROUTES = ['escalated.api.tickets.reply', 'escalated.*.chat.message'];
+
     /** Bulk actions => the permission each needs. */
     public const BULK_ACTIONS = [
         'status' => ['ticket.edit'],
@@ -165,7 +168,8 @@ final class RoutePermissions
             ...self::resource('plugins', 'plugin'),
             ...self::resource('canned-responses', 'macro'),
 
-            // Macros: anyone who may create one may save it; shared edits manage.
+            // Macros: anyone who may create one may save it; sharing it, edits and
+            // deletes manage (see requiredFor()).
             'escalated.admin.macros.index' => ['macro.view'],
             'escalated.admin.macros.store' => ['macro.create'],
             'escalated.admin.macros.*' => ['macro.manage'],
@@ -225,6 +229,11 @@ final class RoutePermissions
             if ($action === 'status') {
                 $required = [...$required, ...self::closing($request->input('value'))];
             }
+        } elseif ($routeName === 'escalated.admin.macros.store') {
+            // A macro is shared unless the request says otherwise.
+            $required = $request->boolean('is_shared', true) ? [...$required, 'macro.manage'] : $required;
+        } elseif (Str::is(self::NOTE_FLAG_ROUTES, $routeName)) {
+            $required = $request->boolean('is_internal_note') ? ['reply.create_internal'] : $required;
         } elseif ($request->has('status') && in_array('ticket.edit', $required, true)) {
             $required = [...$required, ...self::closing($request->input('status'))];
         }

@@ -354,3 +354,34 @@ class FakeLeakTestAdapter implements ImportAdapter
         return new ExtractResult([], null);
     }
 }
+
+it('asks for the IMAP password again when the server changes', function (array $change) {
+    config(['escalated.inbound_email.imap' => ['host' => 'imap.example.com', 'port' => 993, 'encryption' => 'ssl', 'username' => 'help', 'password' => 'env-password']]);
+    $url = route('escalated.admin.settings.update');
+    $this->actingAs($this->admin);
+
+    foreach ([[], ['imap_password' => '********']] as $password) {
+        $this->post($url, [...$change, ...$password])->assertSessionHasErrors('imap_password');
+    }
+    expect(EscalatedSettings::get(array_key_first($change)))->toBeNull();
+
+    $this->post($url, [...$change, 'imap_password' => 'new-password'])->assertSessionHasNoErrors();
+    expect((string) EscalatedSettings::get(array_key_first($change)))->toBe((string) reset($change))
+        ->and(EscalatedSettings::get('imap_password'))->toBe('new-password');
+})->with([
+    'host' => [['imap_host' => 'mail.example.net']],
+    'port' => [['imap_port' => 143]],
+    'encryption' => [['imap_encryption' => 'none']],
+]);
+
+it('keeps the IMAP password when the server stays the same or none is stored', function () {
+    $url = route('escalated.admin.settings.update');
+    $server = ['imap_host' => 'imap.example.com', 'imap_port' => '993', 'imap_encryption' => 'ssl'];
+    $this->actingAs($this->admin)->post($url, $server)->assertSessionHasNoErrors();
+
+    EscalatedSettings::set('imap_password', 'stored-password');
+    $this->post($url, [...$server, 'imap_mailbox' => 'Support', 'imap_password' => '********'])->assertSessionHasNoErrors();
+
+    expect(EscalatedSettings::get('imap_password'))->toBe('stored-password')
+        ->and(EscalatedSettings::get('imap_mailbox'))->toBe('Support');
+});

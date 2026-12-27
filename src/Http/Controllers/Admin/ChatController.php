@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\AgentStatus;
@@ -50,11 +51,9 @@ class ChatController extends Controller
      */
     public function accept(ChatSession $session, Request $request): JsonResponse
     {
-        if ($session->status !== ChatSessionStatus::Waiting) {
+        if (! $this->chatSessionService->acceptChat($session, $request->user()->id)) {
             return response()->json(['message' => 'Chat is not in the queue.'], 422);
         }
-
-        $this->chatSessionService->assignAgent($session, $request->user()->id);
 
         return response()->json(['message' => 'Chat accepted.', 'session' => $session->fresh()]);
     }
@@ -85,6 +84,10 @@ class ChatController extends Controller
 
         if (empty($validated['agent_id']) && empty($validated['department_id'])) {
             return response()->json(['message' => 'Provide an agent_id or department_id.'], 422);
+        }
+
+        if (! empty($validated['agent_id'])) {
+            app(AssignmentService::class)->ensureAssignable($session->ticket, $validated['agent_id']);
         }
 
         $this->chatSessionService->transferChat(

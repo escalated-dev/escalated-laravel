@@ -35,6 +35,11 @@ role.
 - Bulk actions need the permission of the action: `assign` needs
   `ticket.assign`, `delete` needs `ticket.delete`, the rest `ticket.edit`.
 - Applying a macro needs `macro.view` and `ticket.edit`.
+- Creating a macro needs `macro.create`, plus `macro.manage` when it is shared.
+  A request that leaves `is_shared` out creates a shared macro.
+- A reply needs `reply.create` and an internal note `reply.create_internal`,
+  also when the note is sent with `is_internal_note` through the staff API or
+  the chat composer.
 - API tokens act as their owner, so the staff API checks the owner's
   permissions as well as the token's abilities.
 - The newsletter screens check `newsletters.manage` and `newsletters.send` only

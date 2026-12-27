@@ -6,6 +6,7 @@ use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Http\Client\HostedApiClient;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\AssignmentService;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
@@ -182,4 +183,13 @@ it('raises a RequestException when the cloud responds with an error', function (
 
     expect(fn () => $this->driver->createTicket($customer, ['subject' => 'x', 'description' => 'y']))
         ->toThrow(RequestException::class);
+});
+
+it('leaves the check of an assignee to the hosted service', function () {
+    Http::fake(['cloud.escalated.dev/api/v1/commands' => Http::response(cloudTicket(['assigned_to' => 9001]))]);
+    $ticket = (new Ticket)->forceFill(['id' => 501, 'reference' => 'ESC-00007']);
+
+    app(AssignmentService::class)->assign($ticket, 9001);
+
+    Http::assertSent(fn (Request $request) => str_contains($request->body(), '9001'));
 });

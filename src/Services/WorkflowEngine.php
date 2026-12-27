@@ -17,6 +17,7 @@ use Escalated\Laravel\Support\OutboundUrlGuard;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TicketAccounts;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
@@ -31,6 +32,12 @@ class WorkflowEngine
      * run further workflows, but only to this depth.
      */
     public const MAX_DEPTH = 3;
+
+    /** Requester and department fields a condition may read when the config lists none. */
+    private const CONDITION_FIELDS = [
+        'requester' => ['id', 'name', 'email'],
+        'department' => ['id', 'name', 'slug', 'description', 'is_active'],
+    ];
 
     /**
      * Events whose workflows are running, per ticket, innermost last.
@@ -225,10 +232,7 @@ class WorkflowEngine
     public function resolveFieldValue(string $field, Ticket $ticket): mixed
     {
         if (Str::startsWith($field, 'department.')) {
-            $sub = Str::after($field, 'department.');
-            $department = $ticket->department;
-
-            return $department?->{$sub};
+            return $this->relatedFieldValue('department', Str::after($field, 'department.'), $ticket->department);
         }
 
         if (Str::startsWith($field, 'requester.')) {
@@ -236,7 +240,7 @@ class WorkflowEngine
             $requester = $ticket->requester;
 
             if ($requester) {
-                return $requester->{$sub};
+                return $this->relatedFieldValue('requester', $sub, $requester);
             }
 
             if ($sub === 'email') {
@@ -289,6 +293,22 @@ class WorkflowEngine
                 ? ($ticket->{$field} ?? null)
                 : null,
         };
+    }
+
+    /**
+     * A field of the ticket's requester or department, when it is listed in
+     * `escalated.workflows.condition_fields`. The requester is a host model,
+     * so any other name, and any attribute the model hides, reads as null.
+     */
+    protected function relatedFieldValue(string $relation, string $field, ?Model $model): mixed
+    {
+        $allowed = config("escalated.workflows.condition_fields.{$relation}", self::CONDITION_FIELDS[$relation]);
+
+        if ($model === null || ! in_array($field, (array) $allowed, true) || in_array($field, $model->getHidden(), true)) {
+            return null;
+        }
+
+        return $model->getAttribute($field);
     }
 
     protected function getCustomFieldValue(Ticket $ticket, string $fieldName): mixed
