@@ -104,7 +104,8 @@ feedback, and one that is not valid is ignored.
 - Failed sign-ins are limited to 5 a minute per email and IP, and to 500 an
   hour per email. The second limit does not apply to an IP that signed in to
   the account in the last 30 days. Sign-ins in progress count until they
-  succeed.
+  succeed. Here and below, an IPv6 client counts by its /64 network, because
+  devices change their address within it.
 - Signed-in requests count towards `escalated.api.rate_limit` per token;
   public ones, token refreshes and refused tokens (401 or 403) count per IP.
   Over that limit, refused tokens are no longer logged. In tenant mode,

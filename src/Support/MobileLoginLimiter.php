@@ -14,6 +14,9 @@ use Illuminate\Support\Str;
  *   addresses cannot share the work. An address that has signed in to the
  *   account before is not held to this one, so failures elsewhere do not
  *   lock its owner out there.
+ *
+ * An IPv6 client counts by its /64 network in both, as devices change their
+ * address within it.
  */
 class MobileLoginLimiter
 {
