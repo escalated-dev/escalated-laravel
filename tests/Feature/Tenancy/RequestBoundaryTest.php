@@ -282,3 +282,16 @@ it('signs in the token checked while resolving the tenant, not the host\'s user'
 
     expect($voters)->toHaveCount(1);
 });
+
+it('never falls back to the session when a download names a bearer token', function () {
+    Storage::fake('local');
+    $url = $this->context->run('a', fn () => app(AttachmentService::class)->store(
+        $this->ticketA, UploadedFile::fake()->create('parcel.txt', 1),
+    )->url);
+    $this->resolver->selected = 'a';
+    $this->actingAs($this->agentA)->get($url)->assertOk();
+
+    foreach (['Bearer wrong', 'Basic abc, Bearer wrong', 'Basic abc, Bearer '.$this->tokenA] as $header) {
+        $this->actingAs($this->agentA)->get($url, ['Authorization' => $header])->assertUnauthorized();
+    }
+});
