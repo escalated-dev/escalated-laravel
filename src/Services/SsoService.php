@@ -386,7 +386,10 @@ class SsoService
         // added. The assertion must name the same request, as SAML requires,
         // unless the whole response is signed.
         $named = false;
-        foreach ($doc->getElementsByTagNameNS(SamlConstants::NS_SAML, 'SubjectConfirmationData') as $confirmation) {
+        $xpath = new \DOMXPath($doc);
+        $xpath->registerNamespace('p', SamlConstants::NS_SAMLP);
+        $xpath->registerNamespace('a', SamlConstants::NS_SAML);
+        foreach ($xpath->query('/p:Response/a:Assertion/a:Subject/a:SubjectConfirmation/a:SubjectConfirmationData') as $confirmation) {
             $signed = trim($confirmation->getAttribute('InResponseTo'));
             if ($signed !== '' && $signed !== $value) {
                 throw new SsoException('SAML refused: the response and its assertion name different requests.');

@@ -394,7 +394,8 @@ it('sends no session cookie with a refused link, also to a browser that has one'
 
     $names = fn ($response) => array_map(fn ($cookie) => $cookie->getName(), $response->headers->getCookies());
     expect($names($browser->get($link)->assertRedirect()))->toContain(config('session.cookie'))
-        ->and($names($browser->get($link)->assertForbidden()))->not->toContain(config('session.cookie'));
+        ->and($names($browser->get($link)->assertForbidden()))->not->toContain(config('session.cookie'))
+        ->and($names(samlPost($browser, 'x')->assertForbidden()))->not->toContain(config('session.cookie'));
 });
 
 it('does not keep the link in the session', function () {
@@ -428,6 +429,37 @@ it('keeps at most five started sign-ins, each in a small cookie', function () {
     $cookies = (fn () => $this->defaultCookies)->call($this);
     expect($cookies)->toHaveCount(5)
         ->and(max(array_map('strlen', $cookies)))->toBeLessThan(200);
+});
+
+it('leaves a long destination to the session', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $page = 'http://localhost/support/agent/tickets?search='.str_repeat('x', 1000);
+    $this->withSession(['url.intended' => $page]);
+
+    $this->get(samlLink($this, $idp))->assertRedirect($page);
+});
+
+it('keeps the link short whatever the provider sends', function () {
+    $link = app(SsoHandoff::class)->seal('saml', '_'.str_repeat('a', 40), [
+        'email' => str_repeat('a', 64).'@example.com', 'name' => str_repeat('é', 5000), 'role' => str_repeat('admins,', 5000),
+    ]);
+
+    expect(strlen($link))->toBeLessThan(2500);
+});
+
+it('ignores a request named outside the assertion', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $id = samlStart($this);
+    $xml = $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => $id, 'assertion_names_request' => false]);
+    $xml = str_replace('</samlp:Status>', '<samlp:StatusDetail><saml:SubjectConfirmationData InResponseTo="'.$id.'"/></samlp:StatusDetail></samlp:Status>', $xml, $count);
+    expect($count)->toBe(1);
+
+    samlPost($this, $xml)->assertForbidden();
+    $this->assertGuest();
 });
 
 it('refuses an assertion that does not name the request unless the whole response is signed', function (bool $signed) {

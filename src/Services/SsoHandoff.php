@@ -30,8 +30,11 @@ class SsoHandoff
     /** Sign-ins one browser may have open. */
     protected const MAX_PENDING = 5;
 
-    /** A longer destination is not remembered, to keep the cookie small. */
-    protected const MAX_DESTINATION = 1000;
+    /**
+     * A longer destination is left to the session. Encrypted, all cookies
+     * together have to fit in the headers a web server accepts.
+     */
+    protected const MAX_DESTINATION = 250;
 
     public function __construct(
         protected TenantContext $tenants,
@@ -53,26 +56,30 @@ class SsoHandoff
         Cookie::queue(Cookie::make($this->cookie($this->purpose($provider), $id), json_encode([
             'expires' => time() + $lifetime,
             // Each tab goes back to the page it asked for.
-            'destination' => strlen($destination) <= self::MAX_DESTINATION ? $destination : '',
+            'destination' => strlen($destination) <= self::MAX_DESTINATION ? $destination : null,
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), intdiv($lifetime, 60)));
     }
 
     /** @param  array{email: string, name: string, role: string}  $identity */
     public function seal(string $provider, string $id, array $identity): string
     {
+        // The link has to fit in a URL. A role this long names none of ours.
+        $identity['name'] = mb_substr($identity['name'], 0, 255);
+        $identity['role'] = strlen($identity['role']) <= 255 ? $identity['role'] : '';
+
         return Crypt::encryptString(json_encode([
             'for' => $this->purpose($provider),
             'id' => $id,
             'expires' => time() + self::LINK_TTL,
             'identity' => $identity,
-        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE));
+        ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_UNESCAPED_UNICODE));
     }
 
     /**
-     * The identity in a sealed link and the page to go to, once, in the
-     * browser that started the sign-in.
+     * The identity in a sealed link and the page to go to (null: the one noted
+     * in the session), once, in the browser that started the sign-in.
      *
-     * @return array{identity: array{email: string, name: string, role: string}, destination: string}
+     * @return array{identity: array{email: string, name: string, role: string}, destination: string|null}
      *
      * @throws SsoException
      */
@@ -117,7 +124,7 @@ class SsoHandoff
         return $pending;
     }
 
-    /** @return array{expires: int, destination: string}|null */
+    /** @return array{expires: int, destination: string|null}|null */
     protected function read(Request $request, string $cookie): ?array
     {
         $value = $request->cookies->get($cookie);
@@ -127,7 +134,7 @@ class SsoHandoff
             return null;
         }
 
-        return ['expires' => (int) $started['expires'], 'destination' => (string) ($started['destination'] ?? '')];
+        return ['expires' => (int) $started['expires'], 'destination' => isset($started['destination']) ? (string) $started['destination'] : null];
     }
 
     /** Named after the request, so it only answers for the same provider and tenant. */

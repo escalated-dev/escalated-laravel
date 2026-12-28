@@ -90,9 +90,7 @@ class SsoController extends Controller
         $provider = $this->sso->getProvider();
         abort_unless(in_array($provider, ['saml', 'jwt'], true), 404);
 
-        // Two requests may open one link. The refused one must not bring back
-        // the session the other has just replaced.
-        KeepBrowserSession::discard($request, always: true);
+        KeepBrowserSession::discard($request);
 
         $token = $this->text($request, 'token');
         // Laravel notes the current URL in the session. Leave the token out.
@@ -146,6 +144,8 @@ class SsoController extends Controller
                 throw new SsoException('JWT refused: no state. The identity provider must send the user back to return_to as it was given.');
             }
 
+            // As in OAuth, the state need not be signed: it is random, and only
+            // this browser and the identity provider know it.
             return $this->handOff('jwt', $state, $this->sso->validateJwtToken($token));
         } catch (SsoException $e) {
             return $this->refuse($e);

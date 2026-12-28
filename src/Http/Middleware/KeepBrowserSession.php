@@ -11,19 +11,18 @@ use Symfony\Component\HttpFoundation\Response;
  * priority (see EscalatedServiceProvider). An identity provider's cross-site POST
  * arrives without the session cookie, so Laravel starts an empty session. Its
  * cookie would replace the one of the session that started the sign-in, so a
- * controller that has nothing to keep in it calls discard().
+ * controller that has nothing to keep in it calls discard(). A step that does
+ * not sign in does so too when the browser sent its session: its answer may
+ * arrive after another request has signed in and replaced that session.
  */
 class KeepBrowserSession
 {
     protected const DISCARD = 'escalated.discard_new_session';
 
-    /**
-     * Send no session cookie with the response. Unless $always, only when the
-     * request came without one.
-     */
-    public static function discard(Request $request, bool $always = false): void
+    /** Send no session cookie with the response. */
+    public static function discard(Request $request): void
     {
-        $request->attributes->set(self::DISCARD, $always ? 'always' : 'new');
+        $request->attributes->set(self::DISCARD, true);
     }
 
     /** The session is in use after all. */
@@ -35,11 +34,9 @@ class KeepBrowserSession
     public function handle(Request $request, Closure $next): Response
     {
         $session = (string) config('session.cookie');
-        $hadSession = $request->cookies->has($session);
         $response = $next($request);
 
-        $discard = $request->attributes->get(self::DISCARD);
-        if ($discard === 'always' || ($discard === 'new' && ! $hadSession)) {
+        if ($request->attributes->get(self::DISCARD) === true) {
             // The cookie session driver keeps the data in a cookie named by the ID.
             $names = [$session, 'XSRF-TOKEN', $request->hasSession() ? $request->session()->getId() : $session];
             foreach ($response->headers->getCookies() as $cookie) {
