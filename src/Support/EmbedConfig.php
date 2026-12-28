@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Support;
 use Escalated\Laravel\Http\Middleware\ApplyEmbedContext;
 use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
 use Escalated\Laravel\Http\Middleware\EnsureTicketableActor;
+use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Http\Request;
 
@@ -136,6 +137,25 @@ final class EmbedConfig
     public static function isEmbeddedRequest(?Request $request): bool
     {
         return $request !== null && $request->attributes->get(self::REQUEST_ATTRIBUTE) === true;
+    }
+
+    /**
+     * Whether the host's middleware admitted this user to the embedded admin
+     * route being handled, in place of Escalated's admin gate. Only the
+     * request's own user counts, and only on those routes: ApplyEmbedContext
+     * marks the request after the host's middleware has let it through.
+     */
+    public static function hostAdmits(mixed $user): bool
+    {
+        if (! self::enabled() || ! self::replacesAdminGate() || ! self::isEmbeddedRequest(request())) {
+            return false;
+        }
+
+        $actor = request()->user();
+
+        return $user instanceof Authenticatable && $actor instanceof Authenticatable
+            && $actor::class === $user::class
+            && (string) $actor->getAuthIdentifier() === (string) $user->getAuthIdentifier();
     }
 
     /**

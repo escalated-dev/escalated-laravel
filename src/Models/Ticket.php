@@ -697,8 +697,9 @@ class Ticket extends Model
 
     public function getRelatedTicketsAttribute(): array
     {
-        $parentIds = $this->linksAsChild()->pluck('parent_ticket_id');
-        $childIds = $this->linksAsParent()->pluck('child_ticket_id');
+        // Loaded links may have been narrowed to the tickets a user may view.
+        $parentIds = ($this->relationLoaded('linksAsChild') ? $this->linksAsChild : $this->linksAsChild())->pluck('parent_ticket_id');
+        $childIds = ($this->relationLoaded('linksAsParent') ? $this->linksAsParent : $this->linksAsParent())->pluck('child_ticket_id');
 
         return self::whereIn('id', $parentIds->merge($childIds))
             ->get(['id', 'reference', 'subject', 'status'])

@@ -5,8 +5,13 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Contracts\Ticketable;
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\AccessFeatures;
+use Escalated\Laravel\Support\RoutePermissions;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Support\Facades\Gate;
 
 class MacroService
 {
@@ -15,8 +20,16 @@ class MacroService
         protected AssignmentService $assignmentService,
     ) {}
 
+    /**
+     * Apply a macro for the user. Every action is checked first, so a macro
+     * with one they may not take changes nothing.
+     *
+     * @throws AuthorizationException
+     */
     public function apply(Macro $macro, Ticket $ticket, Ticketable $causer): Ticket
     {
+        $this->authorize($macro, $ticket, $causer);
+
         foreach ($macro->actions as $action) {
             $type = $action['type'] ?? null;
             $value = $action['value'] ?? null;
@@ -36,5 +49,43 @@ class MacroService
         }
 
         return $ticket;
+    }
+
+    /**
+     * The checks each action gets on its own route: the ticket policy and,
+     * while roles & permissions is on, the user's permissions.
+     */
+    protected function authorize(Macro $macro, Ticket $ticket, Ticketable $causer): void
+    {
+        $gate = Gate::forUser($causer);
+        $granted = AccessFeatures::rolesPermissions() ? CheckPermission::userPermissions($causer->getKey()) : null;
+        $status = $ticket->status;
+
+        foreach ($macro->actions as $action) {
+            $type = (string) ($action['type'] ?? '');
+            $value = $action['value'] ?? null;
+
+            foreach ($granted === null ? [] : RoutePermissions::forMacroAction($type, $value) as $slug) {
+                if (! in_array($slug, $granted, true)) {
+                    throw new AuthorizationException('You do not have the required permission: '.$slug);
+                }
+            }
+
+            match ($type) {
+                'status', 'priority', 'tags', 'department' => $gate->authorize('update', $ticket),
+                'assign' => $gate->authorize('assign', $ticket),
+                'reply' => $gate->authorize('reply', $ticket),
+                'note' => $gate->authorize('addNote', $ticket),
+                default => null,
+            };
+
+            if ($type === 'status') {
+                $next = TicketStatus::from($value);
+                if ($next !== $status && in_array($next->value, RoutePermissions::CLOSING_STATUSES, true)) {
+                    $gate->authorize('close', $ticket);
+                }
+                $status = $next;
+            }
+        }
     }
 }

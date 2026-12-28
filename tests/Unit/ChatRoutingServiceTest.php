@@ -9,12 +9,16 @@ use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\ChatRoutingService;
+use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 
 beforeEach(function () {
     Event::fake([ChatStarted::class, ChatAssigned::class]);
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
 });
 
 it('finds an available agent when agents are online', function () {
@@ -126,4 +130,73 @@ it('gets routing rule for department', function () {
 
     expect($rule)->not->toBeNull();
     expect($rule->id)->toBe($globalRule->id);
+});
+
+function onlineAgent(TestUser $user): TestUser
+{
+    AgentProfile::forUser($user->id)->update(['chat_status' => ChatStatus::Online]);
+
+    return $user;
+}
+
+function routableChat(array $ticket = []): ChatSession
+{
+    return ChatSession::factory()->waiting()->create([
+        'ticket_id' => Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null, ...$ticket])->id,
+    ]);
+}
+
+it('routes a chat past people who are no longer staff', function (RoutingStrategy $strategy) {
+    ChatRoutingRule::create(['routing_strategy' => $strategy, 'offline_behavior' => 'queue', 'is_active' => true]);
+    onlineAgent($this->createTestUser());
+    $agent = onlineAgent($this->createAgent());
+    $session = routableChat();
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($session->fresh()->agent_id)->toBe($agent->id)
+        ->and($session->fresh()->ticket->assigned_to)->toBe($agent->id);
+})->with([RoutingStrategy::RoundRobin, RoutingStrategy::LeastBusy, RoutingStrategy::SkillBased, RoutingStrategy::AutoAssign]);
+
+it('routes a chat only to agents who can see its ticket', function () {
+    config(['escalated.visibility' => 'department']);
+    $department = Department::factory()->create();
+    onlineAgent($this->createAgent());
+    $session = routableChat(['department_id' => $department->id]);
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+    expect($session->fresh()->status)->toBe(ChatSessionStatus::Waiting)
+        ->and($session->fresh()->agent_id)->toBeNull()
+        ->and($session->fresh()->ticket->assigned_to)->toBeNull();
+
+    $inside = onlineAgent($this->createAgent(['email' => 'inside@example.com']));
+    $department->agents()->attach($inside);
+    app(ChatRoutingService::class)->evaluateRouting($session);
+    expect($session->fresh()->agent_id)->toBe($inside->id);
+});
+
+it('asks the host ticket policy before routing a chat to an agent', function () {
+    $denied = onlineAgent($this->createAgent());
+    Gate::before(fn ($user, $ability) => $ability === 'view' && $user->is($denied) ? false : null);
+    $session = routableChat();
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($session->fresh()->status)->toBe(ChatSessionStatus::Waiting);
+});
+
+it('routes to the agent who had a chat the longest ago', function () {
+    $first = onlineAgent($this->createAgent());
+    $second = onlineAgent($this->createAgent(['email' => 'second@example.com']));
+    $ended = fn (TestUser $agent, int $minutes) => ChatSession::factory()->create([
+        'ticket_id' => Ticket::factory()->create()->id, 'agent_id' => $agent->id,
+        'status' => ChatSessionStatus::Ended, 'created_at' => now()->subMinutes($minutes),
+    ]);
+    $ended($first, 5);
+    $ended($second, 50);
+
+    expect(app(ChatRoutingService::class)->findAvailableAgent()->id)->toBe($second->id);
+
+    $third = onlineAgent($this->createAgent(['email' => 'third@example.com']));
+    expect(app(ChatRoutingService::class)->findAvailableAgent()->id)->toBe($third->id);
 });

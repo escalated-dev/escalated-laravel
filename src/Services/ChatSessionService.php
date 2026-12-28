@@ -13,6 +13,7 @@ use Escalated\Laravel\Events\ChatMessage;
 use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Reply;
@@ -181,31 +182,45 @@ class ChatSessionService
     }
 
     /**
-     * Transfer a chat to another agent or department.
+     * Transfer a chat to another agent or department. An agent must be able
+     * to take the ticket in the department it ends up in.
+     *
+     * @throws InvalidAssigneeException when the agent may not take the chat
      */
     public function transferChat(ChatSession $session, int|string|null $toAgentId = null, int|string|null $toDepartmentId = null): void
     {
         $fromAgentId = $session->agent_id;
+        $ticket = $session->ticket;
+
+        if ($toAgentId) {
+            $moved = clone $ticket;
+            if ($toDepartmentId) {
+                $moved->unsetRelation('department')->setAttribute('department_id', $toDepartmentId);
+            }
+            app(AssignmentService::class)->ensureAssignable($moved, $toAgentId);
+        }
 
         $updates = [];
 
         if ($toAgentId) {
             $updates['agent_id'] = $toAgentId;
-            $session->ticket->update(['assigned_to' => $toAgentId]);
+            $ticket->update(['assigned_to' => $toAgentId]);
         }
 
         if ($toDepartmentId) {
-            $session->ticket->update(['department_id' => $toDepartmentId]);
+            $ticket->update(['department_id' => $toDepartmentId]);
 
             if (! $toAgentId) {
                 $updates['agent_id'] = null;
                 $updates['status'] = ChatSessionStatus::Waiting;
-                $session->ticket->update(['assigned_to' => null]);
+                $ticket->update(['assigned_to' => null]);
             }
         }
 
         $session->update($updates);
         $session->refresh();
+        // The signed-in agent may not see the ticket in its new department.
+        $session->setRelation('ticket', $ticket);
 
         ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
 

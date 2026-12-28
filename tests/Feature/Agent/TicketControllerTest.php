@@ -6,6 +6,8 @@ use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Events\InternalNoteAdded;
 use Escalated\Laravel\Events\ReplyCreated;
 use Escalated\Laravel\Events\TicketCustomActionTriggered;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
+use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Reply;
@@ -15,6 +17,7 @@ use Escalated\Laravel\Models\TicketLink;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\SystemTicketActions;
 use Escalated\Laravel\Services\TicketActionRegistry;
+use Escalated\Laravel\Support\AssignableAgents;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
@@ -446,4 +449,160 @@ it('changes side conversations and links only through their own ticket', functio
     $this->post(route('escalated.admin.tickets.side-conversations.close', [$ticket->reference, $conversation->id]))->assertRedirect();
     $this->delete(route('escalated.admin.tickets.links.destroy', [$ticket->reference, $link->id]))->assertRedirect();
     expect($conversation->fresh()->status)->toBe('closed')->and($link->fresh())->toBeNull();
+});
+
+it('assigns only to staff the host ticket policy lets view the ticket', function () {
+    $department = Department::factory()->create();
+    $denied = $this->createAgent();
+    $agent = $this->createAgent(['email' => 'allowed@example.com']);
+    $department->agents()->attach([$denied->id, $agent->id]);
+    Gate::before(fn ($user, $ability) => $ability === 'view' && $user->is($denied) ? false : null);
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+    $ticket->updateQuietly(['department_id' => $department->id]);
+
+    $this->actingAs($this->createAdmin())
+        ->post(route('escalated.agent.tickets.assign', $ticket->reference), ['agent_id' => $denied->id])
+        ->assertSessionHasErrors('agent_id');
+    expect($ticket->fresh()->assigned_to)->toBeNull()
+        ->and(array_column(AssignableAgents::for($ticket), 'id'))->not->toContain($denied->id)
+        ->and(app(AssignmentService::class)->candidates($ticket)->modelKeys())->toBe([$agent->id]);
+
+    app(AssignmentService::class)->autoAssign($ticket);
+    expect($ticket->fresh()->assigned_to)->toBe($agent->id);
+});
+
+it('asks the host ticket policy about users listed by the agent scope', function () {
+    config(['escalated.authorization.agent_scope' => fn ($query) => $query->where('name', 'Scoped')]);
+    $scoped = $this->createTestUser(['name' => 'Scoped']);
+    Gate::policy(Ticket::class, get_class(new class
+    {
+        public function view($user): bool
+        {
+            return $user->name !== 'Scoped';
+        }
+    }));
+
+    expect(fn () => app(AssignmentService::class)->assign(Ticket::factory()->create(), $scoped->id))
+        ->toThrow(InvalidAssigneeException::class);
+});
+
+it('assigns to the least busy eligible agent, asking about no more agents than needed', function () {
+    $department = Department::factory()->create();
+    $agents = collect(range(1, 4))->map(fn ($n) => $this->createAgent(['email' => "agent{$n}@example.com"]));
+    $department->agents()->attach($agents->pluck('id')->all());
+    Ticket::factory()->count(2)->create(['assigned_to' => $agents[0]->id, 'status' => TicketStatus::Open]);
+    $ticket = Ticket::factory()->create(['department_id' => null]);
+    $ticket->updateQuietly(['department_id' => $department->id]);
+    $asked = [];
+    Gate::before(function ($user, $ability) use (&$asked, $agents) {
+        if ($ability === 'view') {
+            $asked[] = $user->getKey();
+
+            return $user->is($agents[1]) ? false : null;
+        }
+    });
+
+    app(AssignmentService::class)->autoAssign($ticket);
+
+    expect($ticket->fresh()->assigned_to)->toBe($agents[2]->id)
+        ->and(array_values(array_unique($asked)))->toBe([$agents[1]->id, $agents[2]->id]);
+});
+
+it('refuses a macro with an action the ticket policy denies and changes nothing', function (string $panel, string $ability, array $action) {
+    Gate::before(fn ($user, $asked) => $asked === $ability ? false : null);
+    $admin = $this->createAdmin();
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open, 'priority' => 'low', 'assigned_to' => null]);
+    $value = $action['type'] === 'assign' ? $admin->id : $action['value'];
+    $macro = Macro::create(['name' => 'Wrap up', 'actions' => [['type' => 'priority', 'value' => 'urgent'], ['type' => $action['type'], 'value' => $value]], 'is_shared' => true, 'created_by' => $admin->id]);
+
+    if ($panel === 'api') {
+        $this->postJson(route('escalated.api.tickets.macro', $ticket->reference), ['macro_id' => $macro->id], [
+            'Authorization' => 'Bearer '.ApiToken::createToken($admin, 'Test', ['agent'])['plainTextToken'],
+        ])->assertForbidden();
+    } else {
+        $this->actingAs($admin)
+            ->post(route("escalated.{$panel}.tickets.macro", $ticket->reference), ['macro_id' => $macro->id])
+            ->assertForbidden();
+    }
+
+    expect($ticket->fresh()->only(['status', 'priority', 'assigned_to']))
+        ->toBe(['status' => TicketStatus::Open, 'priority' => TicketPriority::Low, 'assigned_to' => null])
+        ->and($ticket->replies()->count())->toBe(0);
+})->with(['agent', 'admin', 'api'])->with([
+    'close' => ['close', ['type' => 'status', 'value' => 'closed']],
+    'assign' => ['assign', ['type' => 'assign']],
+    'reply' => ['reply', ['type' => 'reply', 'value' => 'Done']],
+    'note' => ['addNote', ['type' => 'note', 'value' => 'Done']],
+]);
+
+it('applies every action of a macro the agent may take', function () {
+    $agent = $this->createAgent();
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open, 'priority' => 'low', 'assigned_to' => null]);
+    $macro = Macro::create(['name' => 'Wrap up', 'actions' => [
+        ['type' => 'priority', 'value' => 'high'],
+        ['type' => 'assign', 'value' => $agent->id],
+        ['type' => 'reply', 'value' => 'Done'],
+        ['type' => 'note', 'value' => 'Checked'],
+        ['type' => 'status', 'value' => 'closed'],
+    ], 'is_shared' => true, 'created_by' => $agent->id]);
+
+    $this->actingAs($agent)
+        ->post(route('escalated.agent.tickets.macro', $ticket->reference), ['macro_id' => $macro->id])
+        ->assertRedirect();
+
+    expect($ticket->fresh()->only(['status', 'priority', 'assigned_to']))
+        ->toBe(['status' => TicketStatus::Closed, 'priority' => TicketPriority::High, 'assigned_to' => $agent->id])
+        ->and($ticket->replies()->count())->toBe(2);
+});
+
+it('checks closing again when a macro reopens a closed ticket first', function () {
+    Gate::before(fn ($user, $asked) => $asked === 'close' ? false : null);
+    $agent = $this->createAgent();
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Closed]);
+    $macro = Macro::create(['name' => 'Again', 'actions' => [
+        ['type' => 'status', 'value' => 'open'], ['type' => 'status', 'value' => 'closed'],
+    ], 'is_shared' => true, 'created_by' => $agent->id]);
+
+    $this->actingAs($agent)
+        ->post(route('escalated.agent.tickets.macro', $ticket->reference), ['macro_id' => $macro->id])
+        ->assertForbidden();
+});
+
+it('shows and creates ticket links only to tickets the policy lets the user view', function () {
+    $this->app->bind(EscalatedUiRenderer::class, fn () => new class implements EscalatedUiRenderer
+    {
+        public function render(string $page, array $props = []): mixed
+        {
+            return response()->json($props);
+        }
+    });
+    [$ticket, $open, $locked, $lockedParent, $unlinked] = Ticket::factory()->count(5)->create();
+    $locked->update(['subject' => 'Payroll', 'guest_name' => 'Locked']);
+    $lockedParent->update(['subject' => 'Payroll', 'guest_name' => 'Locked']);
+    $unlinked->update(['guest_name' => 'Locked']);
+    foreach ([[$ticket, $open], [$ticket, $locked], [$lockedParent, $ticket]] as [$parent, $child]) {
+        TicketLink::create(['parent_ticket_id' => $parent->id, 'child_ticket_id' => $child->id, 'link_type' => 'related']);
+    }
+    // The policy reads a column the links endpoint does not return.
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && ($arguments[0] ?? null) instanceof Ticket
+        && $arguments[0]->guest_name === 'Locked' ? false : null);
+    $this->actingAs($this->createAdmin());
+
+    $this->getJson(route('escalated.admin.tickets.links.index', $ticket->reference))
+        ->assertOk()
+        ->assertJsonCount(1, 'links')
+        ->assertJsonPath('links.0.ticket.reference', $open->reference)
+        ->assertJsonMissingPath('links.0.ticket.description');
+    foreach (['agent', 'admin'] as $panel) {
+        $this->getJson(route("escalated.{$panel}.tickets.show", $ticket->reference))
+            ->assertOk()
+            ->assertJsonCount(1, 'ticket.links_as_parent')
+            ->assertJsonCount(0, 'ticket.links_as_child')
+            ->assertJsonCount(1, 'ticket.related_tickets')
+            ->assertDontSee('Payroll');
+    }
+
+    $url = route('escalated.admin.tickets.links.store', $ticket->reference);
+    $this->post($url, ['target_reference' => $unlinked->reference, 'link_type' => 'related'])->assertNotFound();
+    expect(TicketLink::count())->toBe(3);
 });

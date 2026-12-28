@@ -36,6 +36,17 @@ final class RoutePermissions
         'mark_unread' => [],
     ];
 
+    /** Macro actions => the permission each needs, as on its own route. */
+    private const MACRO_ACTIONS = [
+        'status' => ['ticket.edit'],
+        'priority' => ['ticket.edit'],
+        'assign' => ['ticket.assign'],
+        'tags' => ['ticket.edit'],
+        'department' => ['ticket.edit'],
+        'reply' => ['reply.create'],
+        'note' => ['reply.create_internal'],
+    ];
+
     /**
      * Route name => required permission slugs. An empty list means "staff,
      * no particular permission" and is reserved for personal screens.
@@ -239,6 +250,16 @@ final class RoutePermissions
         }
 
         return array_values(array_unique($required));
+    }
+
+    /**
+     * The slugs needed to apply a macro action.
+     *
+     * @return list<string>
+     */
+    public static function forMacroAction(string $type, mixed $value): array
+    {
+        return [...(self::MACRO_ACTIONS[$type] ?? []), ...($type === 'status' ? self::closing($value) : [])];
     }
 
     /** @return list<string>|null */

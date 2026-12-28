@@ -9,8 +9,8 @@ use Escalated\Laravel\EscalatedManager;
 use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\AssignableAgents;
 use Escalated\Laravel\Support\StaffDirectory;
-use Escalated\Laravel\Support\TicketVisibility;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 
@@ -64,9 +64,10 @@ class AssignmentService
         }
     }
 
-    protected function canTake(Model $agent, Ticket $ticket): bool
+    /** Whether the user is staff who can see the ticket. */
+    public function canTake(Model $agent, Ticket $ticket): bool
     {
-        return StaffDirectory::includes($agent) && TicketVisibility::agentCanAccess($agent->getKey(), $ticket);
+        return StaffDirectory::includes($agent) && AssignableAgents::canView($agent, $ticket);
     }
 
     public function autoAssign(Ticket $ticket): ?Ticket
@@ -78,16 +79,17 @@ class AssignmentService
             return $this->assign($ticket, $matchedAgent->getKey());
         }
 
-        $agents = $this->departmentAgents($ticket);
-        if ($agents->isEmpty()) {
-            return null;
-        }
+        // Least busy first, checking each only until one can take the ticket.
+        $agents = $this->departmentMembers($ticket);
+        $openTickets = Ticket::query()->open()
+            ->whereIn('assigned_to', $agents->modelKeys())
+            ->selectRaw('assigned_to, COUNT(*) as aggregate')
+            ->groupBy('assigned_to')
+            ->pluck('aggregate', 'assigned_to');
+        $agent = $agents->sortBy(fn ($agent) => (int) ($openTickets[$agent->getKey()] ?? 0))
+            ->first(fn ($agent) => $this->canTake($agent, $ticket));
 
-        $agentId = $agents->sortBy(function ($agent) {
-            return Ticket::where('assigned_to', $agent->getKey())->open()->count();
-        })->first()->getKey();
-
-        return $this->assign($ticket, $agentId);
+        return $agent ? $this->assign($ticket, $agent->getKey()) : null;
     }
 
     /**
@@ -96,15 +98,16 @@ class AssignmentService
      */
     public function departmentAgents(Ticket $ticket): Collection
     {
-        $department = $ticket->department_id ? Department::find($ticket->department_id) : null;
-
-        if (! $department) {
-            return new Collection;
-        }
-
-        return $department->agents
+        return $this->departmentMembers($ticket)
             ->filter(fn ($agent) => $this->canTake($agent, $ticket))
             ->values();
+    }
+
+    protected function departmentMembers(Ticket $ticket): Collection
+    {
+        $department = $ticket->department_id ? Department::find($ticket->department_id) : null;
+
+        return $department ? $department->agents : new Collection;
     }
 
     /**
@@ -120,7 +123,7 @@ class AssignmentService
         }
 
         $staff = StaffDirectory::staff(Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName()))
-            ->filter(fn ($agent) => TicketVisibility::agentCanAccess($agent->getKey(), $ticket));
+            ->filter(fn ($agent) => AssignableAgents::canView($agent, $ticket));
 
         return new Collection($staff->values()->all());
     }

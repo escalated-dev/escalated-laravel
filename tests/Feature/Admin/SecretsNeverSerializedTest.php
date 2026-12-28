@@ -385,3 +385,20 @@ it('keeps the IMAP password when the server stays the same or none is stored', f
     expect(EscalatedSettings::get('imap_password'))->toBe('stored-password')
         ->and(EscalatedSettings::get('imap_mailbox'))->toBe('Support');
 });
+
+it('saves the IMAP server and password together or not at all', function () {
+    $saved = ['imap_host' => 'imap.example.com', 'imap_password' => 'stored-password'];
+    foreach ($saved as $key => $value) {
+        EscalatedSettings::set($key, $value);
+    }
+    EscalatedSettings::saving(function (EscalatedSettings $setting) {
+        throw_if($setting->value === 'new-password', new RuntimeException('Write failed.'));
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'mail.example.net', 'imap_password' => 'new-password'])
+        ->assertServerError();
+
+    expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});

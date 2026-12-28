@@ -243,6 +243,9 @@ class WorkflowEngine
                 return $this->relatedFieldValue('requester', $sub, $requester);
             }
 
+            if (! $this->mayReadField('requester', $sub)) {
+                return null;
+            }
             if ($sub === 'email') {
                 return $ticket->guest_email;
             }
@@ -302,13 +305,16 @@ class WorkflowEngine
      */
     protected function relatedFieldValue(string $relation, string $field, ?Model $model): mixed
     {
-        $allowed = config("escalated.workflows.condition_fields.{$relation}", self::CONDITION_FIELDS[$relation]);
-
-        if ($model === null || ! in_array($field, (array) $allowed, true) || in_array($field, $model->getHidden(), true)) {
+        if ($model === null || ! $this->mayReadField($relation, $field) || in_array($field, $model->getHidden(), true)) {
             return null;
         }
 
         return $model->getAttribute($field);
+    }
+
+    protected function mayReadField(string $relation, string $field): bool
+    {
+        return in_array($field, (array) config("escalated.workflows.condition_fields.{$relation}", self::CONDITION_FIELDS[$relation]), true);
     }
 
     protected function getCustomFieldValue(Ticket $ticket, string $fieldName): mixed

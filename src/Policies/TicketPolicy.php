@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Policies;
 
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Support\TicketVisibility;
 use Escalated\Laravel\Tenancy\TenantContext;
@@ -21,7 +22,7 @@ class TicketPolicy
         if (! $this->canUse($user, $ticket)) {
             return false;
         }
-        if (StaffAccess::isStaff($user)) {
+        if ($this->isStaff($user)) {
             return true;
         }
 
@@ -40,7 +41,7 @@ class TicketPolicy
             return false;
         }
 
-        return StaffAccess::isStaff($user);
+        return $this->isStaff($user);
     }
 
     public function reply($user, Ticket $ticket): bool
@@ -48,7 +49,7 @@ class TicketPolicy
         if (! $this->canUse($user, $ticket)) {
             return false;
         }
-        if (StaffAccess::isStaff($user)) {
+        if ($this->isStaff($user)) {
             return true;
         }
 
@@ -62,7 +63,7 @@ class TicketPolicy
             return false;
         }
 
-        return StaffAccess::isStaff($user);
+        return $this->isStaff($user);
     }
 
     public function assign($user, Ticket $ticket): bool
@@ -71,7 +72,7 @@ class TicketPolicy
             return false;
         }
 
-        return StaffAccess::isStaff($user);
+        return $this->isStaff($user);
     }
 
     public function close($user, Ticket $ticket): bool
@@ -79,7 +80,7 @@ class TicketPolicy
         if (! $this->canUse($user, $ticket)) {
             return false;
         }
-        if (StaffAccess::isStaff($user)) {
+        if ($this->isStaff($user)) {
             return true;
         }
 
@@ -101,6 +102,12 @@ class TicketPolicy
     public function delete($user, Ticket $ticket): bool
     {
         return $this->canUse($user, $ticket)
-            && StaffAccess::isAdmin($user);
+            && (StaffAccess::isAdmin($user) || EmbedConfig::hostAdmits($user));
+    }
+
+    /** Staff by the gates, or an admin the host admits to the embedded admin. */
+    private function isStaff($user): bool
+    {
+        return StaffAccess::isStaff($user) || EmbedConfig::hostAdmits($user);
     }
 }

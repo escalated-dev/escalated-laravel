@@ -327,6 +327,10 @@ admin menu items are included, sorted by `position` with the core items. Core
   Escalated's `escalated-admin` gate. Set `replace_admin_gate` only if your
   middleware itself restricts the routes to admins (e.g. `can:access-admin`):
   with it on, your middleware is the only check on who reaches the admin.
+  The bundled ticket policy treats whoever it lets through as an admin, on the
+  embedded admin routes only; a rule in your own ticket policy or
+  `Gate::before` still applies. To assign tickets to those users or notify
+  them, list them in `escalated.authorization.agent_scope`.
   Two-factor and route permissions still apply either way, and the agent panel
   keeps Escalated's gates. Staff actions still need a user model that
   implements `Ticketable`; without it they stop with

@@ -1,11 +1,18 @@
 <?php
 
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\MentionNotification;
 use Escalated\Laravel\Notifications\NewTicketNotification;
+use Escalated\Laravel\Notifications\SlaBreachNotification;
+use Escalated\Laravel\Notifications\SlaWarningNotification;
+use Escalated\Laravel\Notifications\TicketAssignedNotification;
+use Escalated\Laravel\Notifications\TicketEscalatedNotification;
 use Escalated\Laravel\Notifications\TicketReplyNotification;
+use Escalated\Laravel\Notifications\TicketResolvedNotification;
 use Escalated\Laravel\Notifications\TicketStatusChangedNotification;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 
@@ -138,4 +145,40 @@ it('notifies followers listed by the host agent scope', function () {
     $ticket->addReply($this->createTestUser(), 'Hello');
 
     Notification::assertSentTo($follower, TicketReplyNotification::class);
+});
+
+it('sends a former agent who requested the ticket only the notifications meant for requesters', function () {
+    $requester = $this->createAgent();
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $requester->getMorphClass(),
+        'requester_id' => $requester->getKey(),
+    ]);
+    $reply = $ticket->addReply($this->createAgent(['email' => 'author@example.test']), 'Hello');
+    $note = Reply::create(['ticket_id' => $ticket->id, 'body' => 'Note', 'is_internal_note' => true]);
+    $staff = [
+        new WorkflowNotification($ticket, 'Rule', 'Call back'),
+        new SlaWarningNotification($ticket, 'resolution', 10),
+        new SlaBreachNotification($ticket, 'resolution'),
+        new TicketAssignedNotification($ticket),
+        new TicketEscalatedNotification($ticket, 'Late'),
+        new MentionNotification($reply),
+        new TicketReplyNotification($note),
+    ];
+    $customer = [
+        new NewTicketNotification($ticket),
+        new TicketReplyNotification($reply),
+        new TicketStatusChangedNotification($ticket, TicketStatus::Open, TicketStatus::InProgress),
+        new TicketResolvedNotification($ticket),
+    ];
+
+    foreach ([...$staff, ...$customer] as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeTrue();
+    }
+    $requester->update(['is_agent' => false]);
+    foreach ($staff as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeFalse($notification::class);
+    }
+    foreach ($customer as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeTrue($notification::class);
+    }
 });

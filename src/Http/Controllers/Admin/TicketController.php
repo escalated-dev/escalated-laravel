@@ -73,6 +73,7 @@ class TicketController extends Controller
             'satisfactionRating', 'pinnedNotes.author', 'chatSession',
             'linksAsParent.childTicket', 'linksAsChild.parentTicket',
         ]);
+        $this->hideUnviewableLinks($ticket);
         // The Related card reads ticket.subjects in the API resource's shape.
         // The links stay models, so host code (ticket actions) can read them.
         TicketSubjectResource::presentOn($ticket, $request);

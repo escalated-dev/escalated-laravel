@@ -1136,3 +1136,14 @@ it('resolves requester fields the host adds, except hidden attributes', function
     expect($this->engine->resolveFieldValue('requester.is_agent', $ticket))->toBeTrue()
         ->and($this->engine->resolveFieldValue('requester.password', $ticket))->toBeNull();
 });
+
+it('applies the listed requester fields to guest tickets', function () {
+    $ticket = Ticket::factory()->create(['requester_type' => null, 'requester_id' => null, 'guest_name' => 'Gina', 'guest_email' => 'gina@example.com']);
+
+    expect($this->engine->resolveFieldValue('requester.email', $ticket))->toBe('gina@example.com')
+        ->and($this->engine->resolveFieldValue('requester.name', $ticket))->toBe('Gina');
+
+    config(['escalated.workflows.condition_fields.requester' => ['name']]);
+    expect($this->engine->resolveFieldValue('requester.email', $ticket))->toBeNull()
+        ->and($this->engine->resolveFieldValue('requester.name', $ticket))->toBe('Gina');
+});

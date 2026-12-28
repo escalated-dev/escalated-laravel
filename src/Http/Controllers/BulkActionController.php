@@ -10,6 +10,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\TicketReads;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Support\StaffAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Routing\Controller;
@@ -48,7 +49,7 @@ class BulkActionController extends Controller
                     'assign' => $this->assignmentService->assign($ticket, $value, $causer),
                     'tags' => $this->ticketService->addTags($ticket, (array) $value, $causer),
                     'department' => $this->ticketService->changeDepartment($ticket, (int) $value, $causer),
-                    'delete' => StaffAccess::isAdmin($request->user())
+                    'delete' => StaffAccess::isAdmin($causer) || EmbedConfig::hostAdmits($causer)
                         ? $ticket->delete()
                         : abort(403, 'Only admins can delete tickets'),
                     'mark_read' => $reads->markRead($causer, $ticket),

@@ -4,8 +4,8 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\ChatSession;
-use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\AgentStatus;
@@ -15,6 +15,8 @@ use Illuminate\Routing\Controller;
 
 class ChatController extends Controller
 {
+    use AuthorizesTickets;
+
     public function __construct(
         protected ChatSessionService $chatSessionService
     ) {}
@@ -86,10 +88,6 @@ class ChatController extends Controller
             return response()->json(['message' => 'Provide an agent_id or department_id.'], 422);
         }
 
-        if (! empty($validated['agent_id'])) {
-            app(AssignmentService::class)->ensureAssignable($session->ticket, $validated['agent_id']);
-        }
-
         $this->chatSessionService->transferChat(
             $session,
             $validated['agent_id'] ?? null,
@@ -124,6 +122,9 @@ class ChatController extends Controller
             'is_internal_note' => ['sometimes', 'boolean'],
         ]);
 
+        abort_unless($session->ticket !== null, 404);
+        $this->authorizeTicket($this->messageAbility($request), $session->ticket);
+
         // The chat composer can write internal notes too. A note goes on the
         // ticket only and is never sent to the visitor.
         if ($request->boolean('is_internal_note')) {
@@ -140,6 +141,12 @@ class ChatController extends Controller
         );
 
         return response()->json(['message' => 'Message sent.', 'reply_id' => $reply->id]);
+    }
+
+    /** The ticket ability a chat message needs: a note's or a reply's. */
+    protected function messageAbility(Request $request): string
+    {
+        return $request->boolean('is_internal_note') ? 'addNote' : 'reply';
     }
 
     /**

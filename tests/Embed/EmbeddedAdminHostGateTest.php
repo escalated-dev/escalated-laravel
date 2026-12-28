@@ -1,5 +1,7 @@
 <?php
 
+use Escalated\Laravel\Enums\TicketPriority;
+use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Exceptions\UserNotTicketableException;
 use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
@@ -7,6 +9,7 @@ use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
 use Escalated\Laravel\Http\Middleware\EnsureTicketableActor;
 use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Tests\EmbedHostGateTestCase;
 use Escalated\Laravel\Tests\Fixtures\EmbedHostMiddleware;
 use Escalated\Laravel\Tests\Fixtures\PlainUser;
@@ -81,4 +84,53 @@ it('still lets a Ticketable host owner act in the embedded admin', function () {
     $this->actingAs($owner)
         ->post('/backoffice/helpdesk/tickets/'.$ticket->reference.'/reply', ['body' => 'Hello'])
         ->assertRedirect();
+});
+
+it('lets an owner the host admits work on tickets without an Escalated staff flag', function () {
+    $owner = $this->createTestUser(['email' => EmbedHostMiddleware::OWNER_EMAIL]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Open, 'priority' => 'low']);
+    $other = Ticket::factory()->create();
+    $url = '/backoffice/helpdesk/tickets/'.$ticket->reference;
+    $this->actingAs($owner);
+
+    $this->get($url)->assertOk();
+    $this->post($url.'/reply', ['body' => 'Hello'])->assertRedirect();
+    $this->post($url.'/note', ['body' => 'Note'])->assertRedirect();
+    $this->post($url.'/priority', ['priority' => 'high'])->assertRedirect();
+    $this->post($url.'/status', ['status' => 'closed'])->assertRedirect();
+    $this->post('/backoffice/helpdesk/tickets/bulk', ['ticket_ids' => [$other->id], 'action' => 'delete'])->assertRedirect();
+
+    expect($ticket->fresh()->only(['status', 'priority']))->toBe(['status' => TicketStatus::Closed, 'priority' => TicketPriority::High])
+        ->and($ticket->replies()->count())->toBe(2)
+        ->and(Ticket::find($other->id))->toBeNull();
+});
+
+it('honors a host ticket policy for an owner the host admits', function () {
+    Gate::before(fn ($user, $ability) => $ability === 'update' ? false : null);
+    $owner = $this->createTestUser(['email' => EmbedHostMiddleware::OWNER_EMAIL]);
+    $ticket = Ticket::factory()->create();
+
+    $this->actingAs($owner)
+        ->post('/backoffice/helpdesk/tickets/'.$ticket->reference.'/priority', ['priority' => 'high'])
+        ->assertForbidden();
+});
+
+it('counts the host approval only for that owner and only on the embedded admin routes', function () {
+    $owner = $this->createTestUser(['email' => EmbedHostMiddleware::OWNER_EMAIL]);
+    $customer = $this->createTestUser(['email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->create();
+
+    $this->actingAs($owner)->get('/backoffice/helpdesk/tickets/'.$ticket->reference)->assertOk();
+    // The last handled request is the embedded one: the owner may, nobody else.
+    expect(Gate::forUser($owner)->allows('update', $ticket))->toBeTrue()
+        ->and(Gate::forUser($customer)->allows('update', $ticket))->toBeFalse()
+        ->and(Gate::forUser($customer)->allows('view', $ticket))->toBeFalse();
+
+    $this->get('/support/agent/tickets/'.$ticket->reference)->assertForbidden();
+    $this->get(route('escalated.customer.tickets.show', $ticket->reference))->assertForbidden();
+    expect(Gate::forUser($owner)->allows('view', $ticket))->toBeFalse();
+
+    config(['escalated.ui.embed.replace_admin_gate' => false]);
+    request()->attributes->set(EmbedConfig::REQUEST_ATTRIBUTE, true);
+    expect(Gate::forUser($owner)->allows('view', $ticket))->toBeFalse();
 });

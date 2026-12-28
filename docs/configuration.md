@@ -178,13 +178,15 @@ form still lists users by their `is_agent` / `is_admin` columns when the table
 has them.
 
 Tickets can be assigned only to those staff, and only if they can see the
-ticket. Any other assignee is refused with a validation error on `agent_id`;
-automatic assignment, rules and bulk actions skip it. Assignee and follower
-notifications go only to users who are still staff when they are sent.
+ticket, under the visibility settings and your ticket policy's `view`. Any other
+assignee is refused with a validation error on `agent_id`; automatic assignment,
+rules and bulk actions skip it. Assignee and follower notifications go only to
+users who are still staff when they are sent.
 
 The panels, bulk actions, staff API and MCP server all ask the ticket policy
 (`view`, `update`, `reply`, `addNote`, `assign`, `close`, `delete`), so a rule
-you add with `Gate::before` or your own policy applies to each of them.
+you add with `Gate::before` or your own policy applies to each of them. A macro
+is applied only if the user may take every one of its actions.
 
 ## Workflow conditions
 
@@ -201,7 +203,8 @@ department (`department.<field>`). Only the listed fields can be read:
 ```
 
 Add your own user columns to `requester` to use them. Any other field reads as
-empty, and so does an attribute in your model's `$hidden`, listed or not.
+empty, and so does an attribute in your model's `$hidden`, listed or not. The
+list covers a guest's `name` and `email` too.
 
 ### Host user schema
 

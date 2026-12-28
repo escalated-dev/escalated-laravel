@@ -6,6 +6,7 @@
  */
 
 use Escalated\Laravel\Enums\ChatSessionStatus;
+use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Events\ChatAssigned;
 use Escalated\Laravel\Events\ChatEnded;
@@ -14,7 +15,9 @@ use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
 use Escalated\Laravel\Http\Controllers\Agent\ChatController;
+use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
@@ -302,3 +305,71 @@ it('gives a waiting chat to one agent when two accept it together', function () 
         ->and((string) $session->ticket->fresh()->assigned_to)->toBe((string) $first->id);
     Event::assertDispatchedTimes(ChatAssigned::class, 1);
 });
+
+it('checks a transfer target against the department the chat moves to', function (string $panel) {
+    config(['escalated.visibility' => 'department']);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $old = $this->createAgent();
+    $new = $this->createAgent(['email' => 'new@example.com']);
+    $from->agents()->attach($old);
+    $to->agents()->attach($new);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    $url = route("escalated.{$panel}.chat.transfer", $session);
+    $this->actingAs($owner);
+
+    $this->postJson($url, ['agent_id' => $old->id, 'department_id' => $to->id])
+        ->assertStatus(422)->assertJsonValidationErrors('agent_id');
+    expect($session->fresh()->agent_id)->toBe($owner->id)
+        ->and($session->fresh()->ticket->only(['department_id', 'assigned_to']))->toBe(['department_id' => $from->id, 'assigned_to' => $owner->id]);
+
+    $this->postJson($url, ['agent_id' => $new->id, 'department_id' => $to->id])->assertOk();
+    expect($session->fresh()->agent_id)->toBe($new->id)
+        ->and($session->fresh()->ticket->only(['department_id', 'assigned_to']))->toBe(['department_id' => $to->id, 'assigned_to' => $new->id]);
+})->with(['agent', 'admin']);
+
+it('routes a chat an agent moves to a department they cannot see', function () {
+    config(['escalated.visibility' => 'department']);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAgent();
+    $new = $this->createAgent(['email' => 'new@example.com']);
+    $from->agents()->attach($owner);
+    $to->agents()->attach($new);
+    AgentProfile::forUser($owner->id)->update(['chat_status' => ChatStatus::Online]);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    $url = route('escalated.agent.chat.transfer', $session);
+
+    $this->actingAs($owner)->postJson($url, ['department_id' => $to->id])->assertOk();
+    expect($session->fresh()->status)->toBe(ChatSessionStatus::Waiting)
+        ->and($session->fresh()->agent_id)->toBeNull();
+
+    AgentProfile::forUser($new->id)->update(['chat_status' => ChatStatus::Online]);
+    $session->fresh()->update(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active]);
+    Ticket::withoutGlobalScopes()->whereKey($session->ticket_id)->update(['department_id' => $from->id]);
+    $this->postJson($url, ['department_id' => $to->id])->assertOk();
+    expect($session->fresh()->agent_id)->toBe($new->id)
+        ->and(Ticket::withoutGlobalScopes()->find($session->ticket_id)->assigned_to)->toBe($new->id);
+});
+
+it('asks the note policy for chat notes and the reply policy for messages', function (string $panel) {
+    $denied = null;
+    Gate::before(function ($user, $ability) use (&$denied) {
+        return $ability === $denied ? false : null;
+    });
+    $admin = $this->createAdmin();
+    $session = liveChat(['agent_id' => $admin->id, 'status' => ChatSessionStatus::Active]);
+    $url = route("escalated.{$panel}.chat.message", $session);
+    $refused = $panel === 'agent' ? 404 : 403;
+    $this->actingAs($admin);
+
+    $denied = 'addNote';
+    $this->postJson($url, ['body' => 'Note', 'is_internal_note' => true])->assertStatus($refused);
+    $this->postJson($url, ['body' => 'Hi'])->assertOk();
+
+    $denied = 'reply';
+    $this->postJson($url, ['body' => 'Note', 'is_internal_note' => true])->assertOk();
+    $this->postJson($url, ['body' => 'Hi'])->assertStatus($refused);
+
+    expect(Reply::where('is_internal_note', true)->count())->toBe(1)
+        ->and(Reply::where('is_internal_note', false)->count())->toBe(1);
+})->with(['agent', 'admin']);

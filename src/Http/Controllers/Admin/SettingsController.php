@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\InboundEmailSettings;
 use Escalated\Laravel\Support\RecurringCommands;
@@ -148,18 +149,22 @@ class SettingsController extends Controller
             throw ValidationException::withMessages(['imap_password' => 'Enter the IMAP password again to change its server.']);
         }
 
-        foreach ($validated as $key => $value) {
-            // Skip sensitive fields that still contain the masked placeholder
-            if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
-                continue;
-            }
+        // All or nothing: mail polling must never read a new IMAP server with
+        // the password of the old one.
+        Escalated::db()->transaction(function () use ($validated, $sensitiveKeys) {
+            foreach ($validated as $key => $value) {
+                // Skip sensitive fields that still contain the masked placeholder
+                if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
+                    continue;
+                }
 
-            if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
-                $value = implode(', ', InboundEmailSettings::parseDomains($value));
-            }
+                if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
+                    $value = implode(', ', InboundEmailSettings::parseDomains($value));
+                }
 
-            EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value);
-        }
+                EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value);
+            }
+        });
 
         return redirect()->back()->with('success', __('escalated::messages.settings.updated'));
     }

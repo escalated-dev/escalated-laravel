@@ -4,7 +4,10 @@ namespace Escalated\Laravel\Support;
 
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Tenancy\TenantContext;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Gate;
 
 /**
  * The staff a ticket can be assigned to: agents and admins who can see it.
@@ -28,9 +31,31 @@ final class AssignableAgents
         }
 
         return $users
-            ->filter(fn ($user) => TicketVisibility::agentCanAccess($user->getKey(), $ticket))
+            ->filter(fn ($user) => self::canView($user, $ticket))
             ->map(fn ($user) => ['id' => $user->getKey(), 'name' => (string) $user->name])
             ->values()
             ->all();
+    }
+
+    /**
+     * Whether a staff member can see the ticket: the visibility rules, then
+     * the ticket policy's `view`. The bundled `view` knows staff by the gates
+     * alone, so it is not asked about someone only `agent_scope` lists.
+     */
+    public static function canView(Model $agent, Ticket $ticket): bool
+    {
+        if (! TicketVisibility::agentCanAccess($agent, $ticket)) {
+            return false;
+        }
+
+        if (! StaffAccess::isStaff($agent)) {
+            $policy = Gate::getPolicyFor(Ticket::class);
+
+            if ($policy instanceof TicketPolicy && (new \ReflectionMethod($policy, 'view'))->class === TicketPolicy::class) {
+                return true;
+            }
+        }
+
+        return Gate::forUser($agent)->allows('view', $ticket);
     }
 }

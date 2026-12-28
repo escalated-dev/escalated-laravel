@@ -371,3 +371,24 @@ it('needs reply.create_internal, not reply.create, for notes through the API and
         ->post(route('escalated.agent.tickets.reply', $ticket->reference), ['body' => 'Hi', 'is_internal_note' => true])
         ->assertForbidden();
 });
+
+it('needs the permission of every action in a macro to apply it', function () {
+    rpEnforce();
+    $macro = Macro::create(['name' => 'Wrap up', 'actions' => [
+        ['type' => 'priority', 'value' => 'urgent'],
+        ['type' => 'note', 'value' => 'Checked'],
+        ['type' => 'status', 'value' => 'closed'],
+    ], 'is_shared' => true, 'created_by' => rpUser('admin')->getKey()]);
+    $apply = function (array $permissions) use ($macro) {
+        $user = rpUser('agent');
+        rpRoleWith(['ticket.view', 'macro.view', 'ticket.edit', ...$permissions])->users()->attach($user->getKey());
+        $ticket = Ticket::factory()->create(['status' => TicketStatus::Open, 'priority' => 'low']);
+        $response = $this->actingAs($user)->post(route('escalated.agent.tickets.macro', $ticket->reference), ['macro_id' => $macro->id]);
+
+        return [$response->status(), $ticket->fresh()->priority->value, $ticket->fresh()->status];
+    };
+
+    expect($apply(['ticket.close']))->toBe([403, 'low', TicketStatus::Open])
+        ->and($apply(['reply.create_internal']))->toBe([403, 'low', TicketStatus::Open])
+        ->and($apply(['ticket.close', 'reply.create_internal']))->toBe([302, 'urgent', TicketStatus::Closed]);
+});

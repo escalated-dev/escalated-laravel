@@ -7,6 +7,7 @@ use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 
 /** Additional staff restrictions within the current tenant. */
@@ -73,12 +74,12 @@ final class TicketVisibility
     }
 
     /** Check an assignment candidate or a per-agent broadcast recipient. */
-    public static function agentCanAccess(int|string $agentId, Ticket|ChatSession $record): bool
+    public static function agentCanAccess(Model|int|string $agent, Ticket|ChatSession $record): bool
     {
         if (config('escalated.visibility', 'all') === 'all' && ! config('escalated.accounts.scope_agents', false)) {
             return true;
         }
-        $agent = Escalated::findUser($agentId);
+        $agent = $agent instanceof Model ? $agent : Escalated::findUser($agent);
         $ticket = $record instanceof Ticket ? $record : $record->ticket;
 
         return $ticket !== null && StaffAccess::isStaff($agent) && self::allows($agent, $ticket);

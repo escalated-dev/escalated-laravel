@@ -20,13 +20,12 @@ class TicketLinkController extends Controller
     public function index(Ticket $ticket): JsonResponse
     {
         $this->authorizeTicket('view', $ticket);
-        $asParent = TicketLink::where('parent_ticket_id', $ticket->id)
-            ->with('childTicket:id,reference,subject,status,type')
-            ->get();
+        // The policy sees whole tickets; the answer carries only these columns.
+        $asParent = $this->viewableLinks(TicketLink::where('parent_ticket_id', $ticket->id)->with('childTicket')->get(), 'childTicket')
+            ->load('childTicket:id,reference,subject,status,type');
 
-        $asChild = TicketLink::where('child_ticket_id', $ticket->id)
-            ->with('parentTicket:id,reference,subject,status,type')
-            ->get();
+        $asChild = $this->viewableLinks(TicketLink::where('child_ticket_id', $ticket->id)->with('parentTicket')->get(), 'parentTicket')
+            ->load('parentTicket:id,reference,subject,status,type');
 
         $links = [];
 
@@ -63,6 +62,7 @@ class TicketLinkController extends Controller
         ]);
 
         $target = Ticket::where('reference', $request->input('target_reference'))->firstOrFail();
+        abort_unless($this->canViewTicket($target), 404);
 
         if ($target->id === $ticket->id) {
             return back()->with('error', 'Cannot link a ticket to itself.');

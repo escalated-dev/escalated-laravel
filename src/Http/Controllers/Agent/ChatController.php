@@ -9,7 +9,6 @@ use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Support\AgentChats;
 use Escalated\Laravel\Support\StaffAccess;
-use Escalated\Laravel\Support\TicketVisibility;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
@@ -75,12 +74,9 @@ class ChatController extends AdminChatController
         }
 
         if ($agentId !== null && $agentId !== '') {
-            // Only to staff who can see the ticket.
-            $target = Escalated::findUser($agentId);
-            if (! $target || ! StaffAccess::isStaff($target) || ! TicketVisibility::agentCanAccess($target->getKey(), $session)) {
-                throw ValidationException::withMessages(['agent_id' => 'That agent cannot take this chat.']);
-            }
-            $agentId = $target->getKey();
+            // transferChat() checks that they can take the chat.
+            $agentId = Escalated::findUser($agentId)?->getKey()
+                ?? throw ValidationException::withMessages(['agent_id' => 'That agent cannot take this chat.']);
         } else {
             $agentId = null;
         }
@@ -92,7 +88,7 @@ class ChatController extends AdminChatController
 
     public function message(ChatSession $session, Request $request): JsonResponse
     {
-        $this->ensureHandles($session, $request);
+        $this->ensureHandles($session, $request, $this->messageAbility($request));
 
         if ($session->status === ChatSessionStatus::Ended) {
             return response()->json(['message' => 'Chat has ended.'], 422);
@@ -113,17 +109,17 @@ class ChatController extends AdminChatController
     }
 
     /** The agent can see the chat's ticket (tenancy and visibility rules). */
-    protected function ensureCanSee(ChatSession $session, Request $request): void
+    protected function ensureCanSee(ChatSession $session, Request $request, string $ability = 'reply'): void
     {
         $ticket = $session->ticket;
 
-        abort_unless($ticket && Gate::forUser($request->user())->allows('reply', $ticket), 404);
+        abort_unless($ticket && Gate::forUser($request->user())->allows($ability, $ticket), 404);
     }
 
     /** The chat is the agent's own, or the agent is an admin. */
-    protected function ensureHandles(ChatSession $session, Request $request): void
+    protected function ensureHandles(ChatSession $session, Request $request, string $ability = 'reply'): void
     {
-        $this->ensureCanSee($session, $request);
+        $this->ensureCanSee($session, $request, $ability);
 
         $user = $request->user();
         $own = $session->agent_id !== null && (string) $session->agent_id === (string) $user->getAuthIdentifier();

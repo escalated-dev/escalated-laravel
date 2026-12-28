@@ -8,10 +8,12 @@ All notable changes to this project will be documented in this file.
 
 - `escalated:install` no longer runs migrations unless asked. The prompt now defaults to No, and in production a second confirmation is needed before it runs `migrate --force`. Non-interactive runs still skip migrations; pass the new `--migrate` option to run them. See [Run Migrations](docs/installation.md#run-migrations).
 - Security: workflow conditions read only the requester and department fields listed in `escalated.workflows.condition_fields`, never hidden attributes.
-- Security: tickets and chat transfers go only to staff who can see the ticket. Assignees and followers who are no longer staff are not notified.
+- Security: tickets and chats, whether assigned, transferred or routed automatically, go only to staff who can see the ticket. A chat nobody can take stays waiting. Assignees and followers who are no longer staff are not notified.
 - Security: the agent and admin panels and bulk actions honor host ticket policies, as the staff API and MCP server do.
+- Security: a macro is refused, and changes nothing, when the user lacks permission for one of its actions.
+- Security: ticket links show and accept only tickets the user may view.
 - Security: with roles and permissions on, shared macros need `macro.manage`, and notes sent through the API or chat need `reply.create_internal`.
-- Security: changing the IMAP server in Settings asks for the password again.
+- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together.
 - Security: notes, side conversations and ticket links can be changed only through their own ticket.
 - Ticket lists return at most 100 tickets per page.
 - Unsnoozing a ticket keeps a status set while it was snoozed.
@@ -31,7 +33,8 @@ All notable changes to this project will be documented in this file.
 - Workflows that test other requester or department fields, such as `requester.plan`, must list them in `escalated.workflows.condition_fields`. Until then the condition reads them as empty.
 - With department visibility on, a workflow that assigns a ticket and then moves it must move it first, or an agent who cannot see it yet is not assigned.
 - With roles and permissions on, give API tokens and chat agents that write notes `reply.create_internal`.
-- Custom ticket policies now also apply in the agent and admin panels.
+- Custom ticket policies now also apply in the agent and admin panels, and an agent whose `view` they deny is not assigned the ticket.
+- With roles and permissions on, applying a macro needs the permission of each of its actions, such as `ticket.close` for one that closes the ticket.
 
 ## [1.9.26] - 2026-12-18
 

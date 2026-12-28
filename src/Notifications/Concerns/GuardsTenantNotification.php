@@ -19,9 +19,10 @@ trait GuardsTenantNotification
         $ticket = $record instanceof Ticket ? $record : $record?->ticket;
 
         // Everyone but the requester is notified as staff (assignee, follower,
-        // mentioned agent). Someone who has left the staff since is not.
+        // mentioned agent), and so is the requester of anything customers do
+        // not get. Someone who has left the staff since is not notified.
         if ($ticket && $notifiable instanceof Model
-            && ! $ticket->isRequesterIdentity($notifiable->getMorphClass(), $notifiable->getKey())
+            && ! ($this->isForRequesters() && $ticket->isRequesterIdentity($notifiable->getMorphClass(), $notifiable->getKey()))
             && ! StaffDirectory::includes($notifiable)) {
             return false;
         }
@@ -50,16 +51,22 @@ trait GuardsTenantNotification
                 && Gate::forUser($notifiable)->allows($internal ? 'addNote' : 'view', $ticket);
         }
 
-        if (! $notifiable instanceof AnonymousNotifiable || $channel !== 'mail' || $internal
-            || ! ($this instanceof Notifications\NewTicketNotification
-                || $this instanceof Notifications\TicketReplyNotification
-                || $this instanceof Notifications\TicketStatusChangedNotification
-                || $this instanceof Notifications\TicketResolvedNotification)) {
+        if (! $notifiable instanceof AnonymousNotifiable || $channel !== 'mail' || ! $this->isForRequesters()) {
             return false;
         }
         $recipient = $notifiable->routeNotificationFor('mail');
 
         return is_string($recipient) && is_string($ticket->guest_email)
             && $ticket->guest_email !== '' && strcasecmp($recipient, $ticket->guest_email) === 0;
+    }
+
+    /** Whether customers get this notification too: public ticket updates. */
+    private function isForRequesters(): bool
+    {
+        return ($this instanceof Notifications\NewTicketNotification
+            || $this instanceof Notifications\TicketReplyNotification
+            || $this instanceof Notifications\TicketStatusChangedNotification
+            || $this instanceof Notifications\TicketResolvedNotification)
+            && ! ($this->reply?->is_internal_note ?? false);
     }
 }
