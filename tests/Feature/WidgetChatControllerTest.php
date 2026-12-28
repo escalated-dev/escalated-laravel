@@ -10,8 +10,10 @@ use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTyping;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\ChatSessionService;
 use Illuminate\Support\Facades\Event;
 
 beforeEach(function () {
@@ -143,4 +145,42 @@ it('sends customer typing indicator', function () {
 
     $session->refresh();
     expect($session->customer_typing_at)->not->toBeNull();
+});
+
+it('keeps the first rating of a chat', function () {
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Closed, 'channel' => 'chat']);
+    $session = ChatSession::factory()->ended()->create(['ticket_id' => $ticket->id, 'rating' => null]);
+    $token = $this->guestToken($ticket, 'chat');
+    $session->update(['customer_session_id' => hash('sha256', $token)]);
+
+    $this->postJson("/support/widget/chat/{$token}/rate", ['rating' => 2, 'comment' => 'Slow'])->assertOk();
+    $this->postJson("/support/widget/chat/{$token}/rate", ['rating' => 5])->assertUnprocessable();
+    app(ChatSessionService::class)->rateChat($session, 4);
+
+    expect($session->fresh()->only(['rating', 'rating_comment']))->toBe(['rating' => 2, 'rating_comment' => 'Slow']);
+});
+
+it('refuses a chat in a department the widget does not offer', function () {
+    [$offered, $other] = Department::factory()->count(2)->create();
+    EscalatedSettings::set('widget_departments', (string) $offered->id);
+    $data = ['name' => 'Guest', 'email' => 'guest@example.com', 'message' => 'Hello'];
+
+    $this->postJson('/support/widget/chat/start', $data + ['department_id' => $other->id])->assertJsonValidationErrors('department_id');
+    $this->postJson('/support/widget/chat/start', $data + ['department_id' => $offered->id] + $this->guestProof('guest@example.com', 'chat'))
+        ->assertCreated();
+});
+
+it('refuses a rating when another request rated the chat first', function () {
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Closed, 'channel' => 'chat']);
+    $session = ChatSession::factory()->ended()->create(['ticket_id' => $ticket->id, 'rating' => null]);
+    $token = $this->guestToken($ticket, 'chat');
+    $session->update(['customer_session_id' => hash('sha256', $token)]);
+
+    // The other rating lands after this request has read the session.
+    ChatSession::retrieved(fn (ChatSession $read) => ChatSession::whereKey($read->getKey())->whereNull('rating')->update(['rating' => 2]));
+
+    $this->postJson("/support/widget/chat/{$token}/rate", ['rating' => 5])
+        ->assertUnprocessable()->assertJsonPath('message', 'This chat has already been rated.');
+
+    expect($session->fresh()->rating)->toBe(2);
 });

@@ -34,6 +34,7 @@ class TicketStatusChanged implements ShouldBroadcastNow
         return 'ticket.status_changed';
     }
 
+    /** The requester can join the ticket's channel: no staff ids or internal reasons. */
     public function broadcastWith(): array
     {
         return [
@@ -41,7 +42,6 @@ class TicketStatusChanged implements ShouldBroadcastNow
             'reference' => $this->ticket->reference,
             'old_status' => $this->oldStatus->value,
             'new_status' => $this->newStatus->value,
-            'causer_id' => $this->causer?->id ?? $this->causer,
         ];
     }
 }

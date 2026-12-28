@@ -6,6 +6,7 @@ use Closure;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Mail\GuestVerificationCode;
 use Escalated\Laravel\Models\GuestVerification;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
@@ -32,7 +33,7 @@ class GuestEmailVerification
             throw ValidationException::withMessages(['email' => 'Enter a valid email address.']);
         }
         $key = 'escalated:guest-email:'.$this->digest($email);
-        $clientKey = $key.':client:'.$this->digest((string) ($clientIp ?? request()->ip() ?? ''));
+        $clientKey = $key.':client:'.$this->digest(ClientAddress::key($clientIp ?? request()->ip()));
         $perClient = max(1, (int) config('escalated.guest_access.challenges_per_client_per_hour', 3));
         $perMailbox = max($perClient, (int) config('escalated.guest_access.challenges_per_mailbox_per_hour', 10));
         try {

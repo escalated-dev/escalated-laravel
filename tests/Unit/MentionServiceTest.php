@@ -104,6 +104,27 @@ describe('extractMentions', function () {
         // This tests the email fallback for simple username matches
         expect(true)->toBeTrue();
     });
+
+    it('reads mentions around braces that are not a full name', function () {
+        $ids = collect(['ann', 'ben', 'cat', 'dan'])->mapWithKeys(fn ($name) => [$name => TestUser::create([
+            'name' => $name, 'email' => $name.'@example.com', 'password' => 'x',
+        ])->id]);
+
+        // A handle followed by a closing brace, with no opening brace between, is inside the braces.
+        expect($this->mentionService->extractMentions('@ann {x} @ben {see @cat} @dan'))
+            ->toEqualCanonicalizing([$ids['ann'], $ids['ben'], $ids['dan']]);
+    });
+
+    it('parses long bodies in linear time', function (string $body) {
+        $started = microtime(true);
+        $this->mentionService->extractMentions($body);
+
+        expect(microtime(true) - $started)->toBeLessThan(1.0);
+    })->with([
+        'one long handle' => '@'.str_repeat('a', 65000).'}',
+        'many handles' => str_repeat(' @aa', 16000).'}',
+        'many opening braces' => str_repeat('@{', 32000),
+    ]);
 });
 
 describe('processMentions', function () {

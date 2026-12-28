@@ -107,9 +107,11 @@ class LocalDriver implements CreatesAgentTickets, TicketDriver
             $this->attachmentService->storeMany($reply, $attachments);
         }
 
-        // Process @mentions in the reply body
-        $mentionedUserIds = $this->mentionService->extractMentions($body);
-        $this->mentionService->processMentions($reply, $mentionedUserIds);
+        // Process @mentions in the reply body; only staff can mention anyone.
+        if ($this->mentionService->authoredByStaff($reply)) {
+            $mentionedUserIds = $this->mentionService->extractMentions($body);
+            $this->mentionService->processMentions($reply, $mentionedUserIds);
+        }
 
         return $reply->fresh();
     }

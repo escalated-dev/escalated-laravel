@@ -107,3 +107,15 @@ it('never throttles guest endpoints when guest rate limiting is disabled', funct
         $this->getJson('/support/widget/config')->assertOk();
     }
 });
+
+it('counts one IPv6 network as one client', function (string $path) {
+    config(['escalated.guest_rate_limits.submissions_per_minute' => 1, 'escalated.api.rate_limit' => 1]);
+    $from = fn (string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])->postJson($path, []);
+
+    $from('2001:db8:1:2::1')->assertUnprocessable();
+    $from('2001:db8:1:2:ffff::9')->assertTooManyRequests();
+    $from('2001:db8:1:3::1')->assertUnprocessable();
+})->with([
+    'guest routes' => '/support/guest',
+    'customer API' => '/support/api/v1/mobile/auth/login',
+]);
