@@ -673,3 +673,24 @@ it('announces nothing when the host cancels saving an account', function () {
         'email' => 'changed@example.com', 'current_password' => 'password123',
     ], $headers)->assertUnprocessable();
 });
+
+it('refuses a sign-in to an account whose password is not a hash', function () {
+    $user = mobileRefreshUser();
+    DB::table('users')->where('id', $user->id)->update(['password' => 'disabled']);
+
+    $this->postJson('/support/api/v1/mobile/auth/login', ['email' => $user->email, 'password' => 'disabled'])
+        ->assertUnprocessable()->assertJsonPath('message', 'Invalid credentials.');
+});
+
+it('deletes mobile tokens once a password reset is committed', function () {
+    $user = mobileRefreshUser();
+    ApiToken::createToken($user, 'Mobile Login', ['customer']);
+
+    DB::transaction(function () use ($user) {
+        event(new PasswordReset($user));
+        // Until then a sign-in with the old password can still add one.
+        ApiToken::createToken($user, 'Mobile Login', ['customer']);
+    });
+
+    expect(ApiToken::count())->toBe(0);
+});

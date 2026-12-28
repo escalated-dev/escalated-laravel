@@ -35,7 +35,7 @@ class MobileAuthController extends Controller
         ]);
 
         /** @var Model|null $user */
-        $user = Escalated::userQuery()->where('email', $validated['email'])->first();
+        $user = Escalated::userQuery()->useWritePdo()->where('email', $validated['email'])->first();
 
         // Count by the account's own address: a database collation can match
         // it to more than one spelling.
@@ -45,13 +45,13 @@ class MobileAuthController extends Controller
         }
 
         $hash = $user && app(TenantContext::class)->canAccess($user) ? (string) $user->getAttribute('password') : '';
-        if ($hash === '') {
+        if (! Hash::isHashed($hash)) {
             // The same work as checking a password, so the time taken does
             // not tell whether the email has an account.
             Hash::make(Str::random(16));
         }
 
-        if ($hash === '' || ! Hash::check($validated['password'], $hash)) {
+        if (! $this->passwordMatches($validated['password'], $hash)) {
             return $this->invalidCredentials();
         }
 

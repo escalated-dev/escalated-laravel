@@ -4,14 +4,16 @@ namespace Escalated\Laravel\Listeners;
 
 use Escalated\Laravel\Escalated;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Contracts\Events\ShouldHandleEventsAfterCommit;
 use Illuminate\Database\Eloquent\Model;
 
 /**
  * Signs a user out of the mobile API when their password is reset. Mobile
  * sign-in tokens are the ones whose only ability is `customer`; extension,
- * MCP and staff tokens stay until they are revoked.
+ * MCP and staff tokens stay until they are revoked. Runs once the reset is
+ * committed: until then a sign-in with the old password can still add one.
  */
-class DeleteMobileTokens
+class DeleteMobileTokens implements ShouldHandleEventsAfterCommit
 {
     public function handle(PasswordReset $event): void
     {

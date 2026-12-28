@@ -271,20 +271,19 @@ class InboundEmailService
             return false;
         }
 
+        $requester = $ticket->requester_type !== null ? $ticket->requester : null;
+        $fromRequester = $requester instanceof Ticketable
+            && $this->normalizeEmail((string) ($requester->email ?? '')) === $sender;
+        // Before the guest email, which a signed-in widget visitor's ticket has too.
+        if ($fromRequester && $this->addressUnverified($requester)) {
+            return false;
+        }
+
         if ($ticket->guest_email !== null && $this->normalizeEmail($ticket->guest_email) === $sender) {
             return null;
         }
 
-        if ($ticket->requester_type !== null) {
-            $requester = $ticket->requester;
-            if ($requester instanceof Ticketable
-                && ! $this->addressUnverified($requester)
-                && $this->normalizeEmail((string) ($requester->email ?? '')) === $sender) {
-                return $requester;
-            }
-        }
-
-        return false;
+        return $fromRequester ? $requester : false;
     }
 
     /**

@@ -1,6 +1,7 @@
 <?php
 
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
@@ -271,13 +272,13 @@ it('adds no abilities to a token of another kind of user', function () {
 
 it('compares and saves the abilities of a token in one transaction', function () {
     $token = ApiToken::createToken(adminUser(), 'Token', ['agent'])['token'];
-    $outside = DB::transactionLevel();
+    $outside = Escalated::db()->transactionLevel();
     $levels = [];
     ApiToken::retrieved(function () use (&$levels) {
-        $levels[] = DB::transactionLevel();
+        $levels[] = Escalated::db()->transactionLevel();
     });
     ApiToken::updating(function () use (&$levels) {
-        $levels[] = DB::transactionLevel();
+        $levels[] = Escalated::db()->transactionLevel();
     });
 
     $this->actingAs(adminUser())->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['admin']])->assertSessionHasNoErrors();

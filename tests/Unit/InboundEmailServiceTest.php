@@ -867,10 +867,12 @@ it('opens a guest ticket when the matching account has not verified its address'
     expect($send('After verification')->requester_id)->toBe($user->id);
 });
 
-it('opens a guest ticket for a threaded reply when the requester has not verified their address', function () {
+it('opens a guest ticket for a threaded reply when the requester has not verified their address', function (?string $guestEmail) {
     config(['escalated.user_model' => VerifiableTestUser::class]);
     $user = VerifiableTestUser::create(['name' => 'Unverified', 'email' => 'customer@example.com', 'password' => 'x']);
-    $ticket = Ticket::factory()->create(['requester_type' => $user->getMorphClass(), 'requester_id' => $user->id]);
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $user->getMorphClass(), 'requester_id' => $user->id, 'guest_email' => $guestEmail,
+    ]);
     $send = fn () => app(InboundEmailService::class)->process(new InboundMessage(
         fromEmail: 'customer@example.com', fromName: 'Customer', toEmail: 'support@example.com',
         subject: "RE: [{$ticket->reference}] Update", bodyText: 'Body', bodyHtml: null,
@@ -884,5 +886,5 @@ it('opens a guest ticket for a threaded reply when the requester has not verifie
     $user->forceFill(['email_verified_at' => now()])->save();
     $inbound = $send();
     expect($inbound->ticket_id)->toBe($ticket->id)
-        ->and((int) Reply::find($inbound->reply_id)->author_id)->toBe($user->id);
-});
+        ->and((int) Reply::find($inbound->reply_id)->author_id)->toBe($guestEmail ? 0 : $user->id);
+})->with(['from an account' => null, 'from a signed-in widget visitor' => 'customer@example.com']);

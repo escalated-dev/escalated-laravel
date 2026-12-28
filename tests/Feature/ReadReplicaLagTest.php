@@ -76,8 +76,10 @@ it('does not sign in with a password that was just reset', function () {
 
     $this->postJson('/support/api/v1/mobile/auth/login', ['email' => $user->email, 'password' => 'password123'])
         ->assertUnprocessable();
-
     expect(ApiToken::query()->useWritePdo()->count())->toBe(0);
+
+    $this->postJson('/support/api/v1/mobile/auth/login', ['email' => $user->email, 'password' => 'new-password'])
+        ->assertOk();
 });
 
 it('does not accept a password that was just reset for an email change', function () {
