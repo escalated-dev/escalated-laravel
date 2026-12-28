@@ -68,6 +68,7 @@ All notable changes to this project will be documented in this file.
 - User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail. Until a user has verified, their emailed replies open guest tickets.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 - Mobile clients must send their token to read a private knowledge base.
+- SAML answers to a sign-in started at Escalated must name the request in the assertion's `SubjectConfirmationData` (`InResponseTo`), as SAML requires, unless the whole response is signed.
 
 ## [1.9.26] - 2026-12-18
 

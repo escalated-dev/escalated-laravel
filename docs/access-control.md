@@ -196,7 +196,9 @@ before. Request and assertion IDs are kept in `escalated_sso_message_ids`.
 The user is signed in only in the browser that opened `sso/login`. The IdP's
 cross-site POST does not carry a SameSite=Lax session cookie, so the ACS
 redirects to `sso/complete` with the checked identity, encrypted and valid for
-two minutes, and that page compares the request ID with the session.
+two minutes, and that page looks for the cookie `sso/login` set for that
+request. The assertion's `SubjectConfirmationData` must name the request in
+`InResponseTo`, unless the whole Response is signed.
 IdP-initiated responses answer no request, so they are not tied to a browser.
 
 **OAuth 2 / OIDC** (`league/oauth2-client`). Authorization-code flow with a

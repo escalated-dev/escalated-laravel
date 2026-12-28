@@ -231,8 +231,8 @@ class SsoService
     /**
      * The IdP sign-in URL for a new AuthnRequest. Its ID is stored server-side
      * (the IdP's cross-site POST back carries no SameSite=Lax session cookie)
-     * and must come back as InResponseTo within SAML_REQUEST_TTL. The current
-     * session is noted as the one that may finish the sign-in.
+     * and must come back as InResponseTo within SAML_REQUEST_TTL. A
+     * cookie notes that the current browser may finish the sign-in.
      *
      * @throws SsoException
      */
@@ -242,9 +242,7 @@ class SsoService
         $request = new AuthnRequest($settings);
 
         $this->messageIds->remember('saml_request', $request->getId(), time() + self::SAML_REQUEST_TTL);
-        if (request()->hasSession()) {
-            app(SsoHandoff::class)->start(request()->session(), 'saml', $request->getId());
-        }
+        app(SsoHandoff::class)->start(request(), 'saml', $request->getId());
 
         $query = http_build_query(['SAMLRequest' => $request->getRequest()]);
         $url = (string) $settings->getIdPData()['singleSignOnService']['url'];
@@ -383,16 +381,35 @@ class SsoService
 
         $value = trim($doc->documentElement->getAttribute('InResponseTo'));
 
-        // Only the assertion has to be signed, so the outer attribute can be
-        // removed to make an answer look like one the IdP sent unasked.
+        // Only the assertion has to be signed, so the outer attribute could be
+        // removed, to make an answer look like one the IdP sent unasked, or
+        // added. The assertion must name the same request, as SAML requires,
+        // unless the whole response is signed.
+        $named = false;
         foreach ($doc->getElementsByTagNameNS(SamlConstants::NS_SAML, 'SubjectConfirmationData') as $confirmation) {
             $signed = trim($confirmation->getAttribute('InResponseTo'));
             if ($signed !== '' && $signed !== $value) {
                 throw new SsoException('SAML refused: the response and its assertion name different requests.');
             }
+            $named = $named || $signed !== '';
+        }
+        if ($value !== '' && ! $named && ! $this->isResponseSigned($doc->documentElement)) {
+            throw new SsoException('SAML refused: the assertion does not name the request it answers (InResponseTo).');
         }
 
         return $value === '' ? null : $value;
+    }
+
+    /** Whether the Response carries a signature. php-saml then checks it. */
+    protected function isResponseSigned(\DOMElement $response): bool
+    {
+        foreach ($response->childNodes as $child) {
+            if ($child->localName === 'Signature' && $child->namespaceURI === SamlConstants::NS_DS) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ----------------------------------------------------------------- OAuth

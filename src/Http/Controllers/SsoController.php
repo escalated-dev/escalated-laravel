@@ -98,7 +98,13 @@ class SsoController extends Controller
         // Laravel notes the current URL in the session. Leave the token out.
         $request->server->set('QUERY_STRING', '');
 
-        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, $token));
+        try {
+            $opened = $this->handoff->open($request, $provider, $token);
+        } catch (SsoException $e) {
+            return $this->refuse($e);
+        }
+
+        return $this->signIn($request, fn () => $opened['identity'], $opened['destination']);
     }
 
     public function oauthCallback(Request $request): RedirectResponse|Response
@@ -174,7 +180,7 @@ class SsoController extends Controller
         $parameters = [];
         if ($this->jwtNeedsState()) {
             $parameters['state'] = Str::random(40);
-            $this->handoff->start($request->session(), 'jwt', $parameters['state']);
+            $this->handoff->start($request, 'jwt', $parameters['state']);
         }
         $query = http_build_query(['return_to' => route('escalated.sso.jwt.callback', $parameters)]);
 
@@ -205,8 +211,11 @@ class SsoController extends Controller
         return is_string($value) ? $value : '';
     }
 
-    /** @param  callable(): array{email: string, name: string, role: string}  $identify */
-    protected function signIn(Request $request, callable $identify): RedirectResponse|Response
+    /**
+     * @param  callable(): array{email: string, name: string, role: string}  $identify
+     * @param  string|null  $destination  where to go ('' for the dashboard), or null for the page noted in the session
+     */
+    protected function signIn(Request $request, callable $identify, ?string $destination = null): RedirectResponse|Response
     {
         try {
             $user = $this->users->resolve($identify());
@@ -220,7 +229,16 @@ class SsoController extends Controller
 
         Log::info('Escalated SSO: signed in', ['user_id' => $user->getKey(), 'provider' => $this->sso->getProvider()]);
 
-        return redirect()->intended($this->home($user));
+        if ($destination === null) {
+            return redirect()->intended($this->home($user));
+        }
+
+        // The session may meanwhile note the page of another tab.
+        if ($destination !== '' && $request->session()->get('url.intended') === $destination) {
+            $request->session()->forget('url.intended');
+        }
+
+        return redirect()->to($destination ?: $this->home($user));
     }
 
     protected function home(mixed $user): string

@@ -20,6 +20,8 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response as PsrResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
@@ -69,10 +71,48 @@ function samlOn(SamlIdp $idp): void
     ]);
 }
 
+/** Keep the sign-in cookies of a response, as the browser would. */
+function ssoCookies($test, $response)
+{
+    foreach ($response->headers->getCookies() as $cookie) {
+        if (str_starts_with($cookie->getName(), SsoHandoff::COOKIE_PREFIX)) {
+            $cookie->isCleared()
+                ? (function () use ($cookie) {
+                    unset($this->defaultCookies[$cookie->getName()]);
+                })->call($test)
+                : $test->withCookie($cookie->getName(), $response->getCookie($cookie->getName())->getValue());
+        }
+    }
+    Cookie::flushQueuedCookies();
+
+    return $response;
+}
+
+/** Continue in a browser with no session and no cookies. */
+function ssoOtherBrowser($test): void
+{
+    (function () {
+        $this->defaultCookies = [];
+    })->call($test);
+    $test->flushSession();
+}
+
+/** A request of a browser that started a sign-in with this ID. */
+function ssoStarted(string $provider, string $id): Request
+{
+    $request = Request::create('/');
+    app(SsoHandoff::class)->start($request, $provider, $id);
+    $cookie = collect(Cookie::getQueuedCookies())->last();
+    $request->cookies->set($cookie->getName(), $cookie->getValue());
+    Cookie::flushQueuedCookies();
+
+    return $request;
+}
+
 /** Start a SAML sign-in and return the AuthnRequest ID it issued. */
 function samlStart($test): string
 {
-    $location = $test->get(route('escalated.sso.login'))->assertRedirect()->headers->get('Location');
+    $location = ssoCookies($test, $test->get(route('escalated.sso.login')))->assertRedirect()->headers->get('Location');
     expect($location)->toStartWith('https://idp.example.test/sso?SAMLRequest=');
 
     parse_str((string) parse_url($location, PHP_URL_QUERY), $query);
@@ -221,19 +261,21 @@ it('finishes a SAML sign-in only in the browser that started it, once', function
     samlOn($idp);
     $user = ssoUser();
     $link = samlLink($this, $idp);
-    $session = session()->all();
+    $cookies = (fn () => $this->defaultCookies)->call($this);
+    expect($cookies)->toHaveCount(1);
 
     // Another browser, also with a sign-in of its own under way.
-    $this->flushSession();
+    ssoOtherBrowser($this);
     $this->get($link)->assertForbidden();
     samlStart($this);
     $this->get($link)->assertForbidden();
     $this->assertGuest();
 
-    $this->flushSession();
-    $this->withSession($session)->get($link)->assertRedirect();
+    ssoOtherBrowser($this);
+    $this->withCookies($cookies)->get($link)->assertRedirect();
     $this->assertAuthenticatedAs($user);
 
+    // The same cookie again, as from a request sent at the same moment.
     auth()->logout();
     $this->get($link)->assertForbidden();
     $this->assertGuest();
@@ -268,20 +310,17 @@ it('refuses a sign-in link that expired, was changed or belongs to another provi
     $this->get($link)->assertNotFound();
 
     $handoff = app(SsoHandoff::class);
-    $handoff->start(session()->driver(), 'saml', 'id');
-    $sealed = $handoff->seal('saml', 'id', ['email' => 'person@example.com', 'name' => '', 'role' => '']);
+    $identity = ['email' => 'person@example.com', 'name' => '', 'role' => ''];
+    $browser = ssoStarted('saml', 'id');
+    $sealed = $handoff->seal('saml', 'id', $identity);
     app()->instance(TenantResolver::class, new TestTenantResolver);
     config(['escalated.tenancy.enabled' => true]);
-    app(TenantContext::class)->run('a', fn () => expect(fn () => $handoff->open(session()->driver(), 'saml', $sealed))->toThrow(SsoException::class, 'something else'));
+    app(TenantContext::class)->run('a', fn () => expect(fn () => $handoff->open($browser, 'saml', $sealed))->toThrow(SsoException::class, 'something else'));
     config(['escalated.tenancy.enabled' => false]);
-    expect($handoff->open(session()->driver(), 'saml', $sealed)['email'])->toBe('person@example.com');
-
-    EscalatedSettings::set('sso_provider', 'saml');
-    $expired = ['id' => 'later'] + json_decode(Crypt::decryptString($sealed), true);
-    $handoff->start(session()->driver(), 'saml', 'later');
-    $this->get(route('escalated.sso.complete', ['token' => Crypt::encryptString(json_encode(['expires' => time() - 1] + $expired))]))->assertForbidden();
+    $expired = Crypt::encryptString(json_encode(['expires' => time() - 1] + json_decode(Crypt::decryptString($sealed), true)));
+    expect(fn () => $handoff->open($browser, 'saml', $expired))->toThrow(SsoException::class, 'expired')
+        ->and($handoff->open($browser, 'saml', $sealed)['identity'])->toBe($identity);
     $this->assertGuest();
-    $this->get(route('escalated.sso.complete', ['token' => Crypt::encryptString(json_encode($expired))]))->assertRedirect();
 });
 
 it('leaves the session cookie of the browser alone when the IdP posts without it', function () {
@@ -307,33 +346,16 @@ it('leaves no session data cookie behind with the cookie session driver', functi
     expect(samlPost($this, 'x')->assertForbidden()->headers->getCookies())->toBe([]);
 });
 
-it('signs in once when two requests of one session open the link together', function () {
-    $idp = new SamlIdp;
-    samlOn($idp);
-    ssoUser();
-    $link = samlLink($this, $idp);
-    $before = session()->all();
-
-    $this->get($link)->assertRedirect();
-    auth()->logout();
-    // The second request read the session before the first one saved it.
-    $this->flushSession();
-    $this->withSession($before)->get($link)->assertForbidden();
-    $this->assertGuest();
-});
-
 it('does not take a sign-in started for one provider or tenant for another', function () {
     $handoff = app(SsoHandoff::class);
     $identity = ['email' => 'person@example.com', 'name' => '', 'role' => ''];
-    $handoff->start(session()->driver(), 'saml', 'one');
-    expect(fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'one', $identity)))->toThrow(SsoException::class, 'did not start');
+    expect(fn () => $handoff->open(ssoStarted('saml', 'one'), 'jwt', $handoff->seal('jwt', 'one', $identity)))->toThrow(SsoException::class, 'did not start');
 
     app()->instance(TenantResolver::class, new TestTenantResolver);
     config(['escalated.tenancy.enabled' => true]);
     $tenants = app(TenantContext::class);
-    $tenants->run('a', fn () => $handoff->start(session()->driver(), 'jwt', 'two'));
-    $open = fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'two', $identity));
-    $tenants->run('b', fn () => expect($open)->toThrow(SsoException::class, 'did not start'));
+    $browser = $tenants->run('a', fn () => ssoStarted('jwt', 'two'));
+    $tenants->run('b', fn () => expect(fn () => $handoff->open($browser, 'jwt', $handoff->seal('jwt', 'two', $identity)))->toThrow(SsoException::class, 'did not start'));
 });
 
 it('works with a sign-in link the host made itself', function () {
@@ -341,7 +363,7 @@ it('works with a sign-in link the host made itself', function () {
     samlOn($idp);
     $user = ssoUser();
     Route::middleware('web')->get('/host-login', fn (SsoService $sso) => redirect()->away($sso->samlLoginUrl()));
-    parse_str((string) parse_url($this->get('/host-login')->headers->get('Location'), PHP_URL_QUERY), $query);
+    parse_str((string) parse_url(ssoCookies($this, $this->get('/host-login'))->headers->get('Location'), PHP_URL_QUERY), $query);
     preg_match('/ID="([^"]+)"/', gzinflate(base64_decode($query['SAMLRequest'])), $m);
 
     ssoComplete($this, samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => $m[1]])))->assertRedirect();
@@ -359,6 +381,7 @@ it('returns each tab to the page it asked for', function () {
     }
 
     $this->get($links['one'])->assertRedirect('http://localhost/one');
+    expect(session('url.intended'))->toBe('http://localhost/two');
     $this->get($links['two'])->assertRedirect('http://localhost/two');
 });
 
@@ -369,9 +392,9 @@ it('sends no session cookie with a refused link, also to a browser that has one'
     $link = samlLink($this, $idp);
     $browser = $this->withCookie(config('session.cookie'), session()->getId());
 
-    $names = array_map(fn ($cookie) => $cookie->getName(), $browser->get($link)->assertRedirect()->headers->getCookies());
-    expect($names)->toContain(config('session.cookie'))
-        ->and($browser->get($link)->assertForbidden()->headers->getCookies())->toBe([]);
+    $names = fn ($response) => array_map(fn ($cookie) => $cookie->getName(), $response->headers->getCookies());
+    expect($names($browser->get($link)->assertRedirect()))->toContain(config('session.cookie'))
+        ->and($names($browser->get($link)->assertForbidden()))->not->toContain(config('session.cookie'));
 });
 
 it('does not keep the link in the session', function () {
@@ -384,19 +407,42 @@ it('does not keep the link in the session', function () {
     expect(json_encode(session()->all()))->not->toContain('token=');
 });
 
-it('refuses a state again for as long as a session could name it', function () {
+it('refuses a state again for as long as the cookie could be sent', function () {
     $handoff = app(SsoHandoff::class);
     $identity = ['email' => 'person@example.com', 'name' => '', 'role' => ''];
-    $handoff->start(session()->driver(), 'jwt', 'state');
-    $before = session()->all();
-    $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'state', $identity));
+    $browser = ssoStarted('jwt', 'state');
+    $handoff->open($browser, 'jwt', $handoff->seal('jwt', 'state', $identity));
 
-    // A copy of the session from before, after the link itself has expired.
-    session()->replace($before);
     $row = Escalated::db()->table(Escalated::table('sso_message_ids'))->where('kind', 'handoff')->sole();
     expect((int) $row->expires_at)->toBeGreaterThan(time() + SsoService::SAML_REQUEST_TTL)
-        ->and(fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'state', $identity)))->toThrow(SsoException::class, 'already used');
+        ->and(fn () => $handoff->open($browser, 'jwt', $handoff->seal('jwt', 'state', $identity)))->toThrow(SsoException::class, 'already used');
 });
+
+it('keeps at most five started sign-ins, each in a small cookie', function () {
+    samlOn(new SamlIdp);
+    $this->withSession(['url.intended' => 'http://localhost/'.str_repeat('x', 5000)]);
+    foreach (range(1, 8) as $i) {
+        samlStart($this);
+    }
+
+    $cookies = (fn () => $this->defaultCookies)->call($this);
+    expect($cookies)->toHaveCount(5)
+        ->and(max(array_map('strlen', $cookies)))->toBeLessThan(200);
+});
+
+it('refuses an assertion that does not name the request unless the whole response is signed', function (bool $signed) {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $id = samlStart($this);
+
+    $response = samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), [
+        'in_response_to' => $id, 'assertion_names_request' => false, 'sign_response' => $signed,
+    ]));
+
+    $signed ? ssoComplete($this, $response)->assertRedirect() : $response->assertForbidden();
+    expect(auth()->check())->toBe($signed);
+})->with(['response signed' => true, 'only the assertion signed' => false]);
 
 it('opens the last step from a page of this site when session cookies are Strict', function () {
     $idp = new SamlIdp;
@@ -621,7 +667,7 @@ it('ties a JWT sign-in to the browser that started it when state is required', f
     config(['escalated.sso.jwt_require_state' => true]);
     $user = ssoUser();
     $start = function (): string {
-        parse_str((string) parse_url($this->get(route('escalated.sso.login'))->assertRedirect()->headers->get('Location'), PHP_URL_QUERY), $query);
+        parse_str((string) parse_url(ssoCookies($this, $this->get(route('escalated.sso.login')))->assertRedirect()->headers->get('Location'), PHP_URL_QUERY), $query);
 
         return $query['return_to'];
     };
@@ -638,7 +684,7 @@ it('ties a JWT sign-in to the browser that started it when state is required', f
     // The same state again, another browser, and no state at all.
     ssoComplete($this, $return($returnTo))->assertForbidden();
     $returnTo = $start();
-    $this->flushSession();
+    ssoOtherBrowser($this);
     ssoComplete($this, $return($returnTo))->assertForbidden();
     $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken()]))->assertForbidden();
     $this->assertGuest();
