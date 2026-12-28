@@ -35,6 +35,14 @@ it('keeps the whole body when nothing is above the quote, unless told not to', f
         ->and(QuotedReply::stripText($body, keepWholeIfEmpty: false))->toBe('');
 });
 
+it('reads the text on each side of something removed from the HTML apart', function (string $removed) {
+    $marker = '##- Reply above this line -##';
+
+    expect(QuotedReply::stripHtml("<div>Thanks!{$removed}\n{$marker}\nOld message</div>", keepWholeIfEmpty: false))->toBe('<div>Thanks!</div>')
+        ->and(QuotedReply::stripHtml("<div>Thanks!{$removed}{$marker}\nOld message</div>", keepWholeIfEmpty: false))->toBe('<div>Thanks!</div>')
+        ->and(QuotedReply::stripHtml("<div>Tha{$removed}nks!<p>{$marker}</p></div>"))->toBe('<div>Thanks!<p></p></div>');
+})->with(['<!--signature-->', '<![endif]>', '<?x?>', '<meta name="a">', '<style>p{}</style>', '<svg/>']);
+
 it('keeps the formatting above the cut in an HTML reply', function (string $fixture, array $kept, array $removed) {
     $html = QuotedReply::stripHtml(replyFixture($fixture));
 

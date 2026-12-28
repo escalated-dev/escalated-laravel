@@ -48,6 +48,8 @@ final class HtmlSanitizer
     /** Elements whose content is text up to their own closing tag, whatever it looks like. */
     private const RAW_TEXT_TAGS = ['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes'];
 
+    private const BOUNDARY = '<!-- -->';
+
     /**
      * Prepares a body for the parser: rewrites every start tag with its first
      * MAX_ATTRIBUTES attributes. The parser compares each attribute of a tag
@@ -60,6 +62,9 @@ final class HtmlSanitizer
      * them that was not limited. A "<" that starts nothing is written as text
      * for the same reason, and so is the content of a textarea.
      *
+     * An empty comment takes the place of what was left out, so the text on
+     * either side of it stays in separate nodes.
+     *
      * The parser takes "/>" as the end of any element, but in HTML the slash
      * only counts on and inside svg and math, so it is left out elsewhere.
      * An empty svg or math, and embed, which never has content, are left out
@@ -71,18 +76,26 @@ final class HtmlSanitizer
         $offset = 0;
         // How many svg and math elements are open.
         $foreign = 0;
-        // Closing marks that do not occur again, so they are searched for once.
-        $missing = [];
+        // The next match of each closing mark, or false when there is none, so
+        // that no part of the body is searched twice for the same mark.
+        $found = [];
 
         // Position after the next match of a closing mark, or null.
-        $after = function (string $pattern, int $from) use ($html, &$missing): ?int {
-            if (isset($missing[$pattern]) || preg_match($pattern, $html, $found, PREG_OFFSET_CAPTURE, $from) !== 1) {
-                $missing[$pattern] = true;
-
-                return null;
+        $after = function (string $pattern, int $from) use ($html, &$found): ?int {
+            $next = $found[$pattern] ?? null;
+            if ($next === null || ($next !== false && $next[0] < $from)) {
+                $next = preg_match($pattern, $html, $match, PREG_OFFSET_CAPTURE, $from) === 1
+                    ? [$match[0][1], $match[0][1] + strlen($match[0][0])]
+                    : false;
+                $found[$pattern] = $next;
             }
 
-            return $found[0][1] + strlen($found[0][0]);
+            return $next === false ? null : $next[1];
+        };
+        $leaveOut = function () use (&$out): void {
+            if (! str_ends_with($out, self::BOUNDARY)) {
+                $out .= self::BOUNDARY;
+            }
         };
 
         while (($start = strpos($html, '<', $offset)) !== false) {
@@ -101,6 +114,7 @@ final class HtmlSanitizer
                 if ($end === null) {
                     return $out;
                 }
+                $leaveOut();
                 $offset = $end;
 
                 continue;
@@ -129,19 +143,27 @@ final class HtmlSanitizer
             $offset = $start + strlen($tag[0]);
             $name = strtolower($tag[1]);
             if (in_array($name, ['meta', 'embed', 'plaintext'], true)) {
+                $leaveOut();
+
                 continue;
             }
 
             $empty = self::selfClosed($tag[2]);
             if (in_array($name, self::RAW_TEXT_TAGS, true)) {
-                $end = $empty && $foreign > 0 ? null : $after('~</'.$name.'(?=[\s/>])[^>]*+>?~i', $offset);
-                if ($end === null && $foreign > 0) {
+                $closing = '~</'.$name.'(?=[\s/>])[^>]*+>?~i';
+                $end = $after($closing, $offset);
+                // In svg and math it ends with that element at the latest.
+                if ($foreign > 0 && ($empty || $end === null || $end > ($after('~</(?:svg|math)(?=[\s/>])[^>]*+>?~i', $offset) ?? $end))) {
+                    $leaveOut();
+
                     continue;
                 }
                 if ($name === 'textarea') {
                     $text = substr($html, $offset, ($end ?? strlen($html)) - $offset);
                     $text = $end === null ? $text : substr($text, 0, (int) strripos($text, '</textarea'));
                     $out .= '<textarea>'.str_replace('<', '&lt;', $text).'</textarea>';
+                } else {
+                    $leaveOut();
                 }
                 if ($end === null) {
                     return $out;
@@ -153,6 +175,8 @@ final class HtmlSanitizer
 
             if (in_array($name, ['svg', 'math'], true)) {
                 if ($empty) {
+                    $leaveOut();
+
                     continue;
                 }
                 $foreign++;

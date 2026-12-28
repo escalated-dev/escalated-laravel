@@ -154,9 +154,9 @@ was killed holds the mailbox for at most 15 minutes.
 
 Use a store with atomic locks: `redis`, `memcached`, `dynamodb`, `database`
 or `file`. The `storage` store has none, so two runs that start at the same
-moment are told apart by a short wait, which a very slow disk can defeat. The
-`apc`, `session`, `array` and `null` stores are not shared between command
-runs, so with them runs are not kept apart.
+moment can both take the mailbox. The `apc`, `session`, `array` and `null`
+stores are not shared between command runs, so with them runs are not kept
+apart.
 
 ### Webhook URL
 

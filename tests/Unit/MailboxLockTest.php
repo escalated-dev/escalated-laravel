@@ -1,11 +1,14 @@
 <?php
 
 use Escalated\Laravel\Mail\MailboxLock;
+use Illuminate\Cache\ArrayLock;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Contracts\Cache\Store;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Sleep;
 
 /** Reports a write that changed nothing as failed, as the database store does on MySQL. */
 class UnchangedWriteStore extends ArrayStore
@@ -18,20 +21,40 @@ class UnchangedWriteStore extends ArrayStore
     }
 }
 
-/** Drops every write. */
-class ForgetfulStore extends ArrayStore
+/** A store that can start to drop writes, answer with an old value, or keep its lock taken. */
+class FaultyStore extends ArrayStore
 {
+    public bool $dropsWrites = false;
+
+    public bool $lockTaken = false;
+
+    public mixed $staleValue = null;
+
+    public function get($key)
+    {
+        return $this->staleValue ?? parent::get($key);
+    }
+
     public function put($key, $value, $seconds)
     {
-        return false;
+        return ! $this->dropsWrites && parent::put($key, $value, $seconds);
+    }
+
+    public function lock($name, $seconds = 0, $owner = null)
+    {
+        return new class($this, $name, $seconds, $owner) extends ArrayLock
+        {
+            public function acquire()
+            {
+                return ! $this->store->lockTaken && parent::acquire();
+            }
+        };
     }
 }
 
-/** A store without locks, where another process may write right after this one. */
+/** A store without locks. */
 class LocklessStore implements Store
 {
-    public ?string $writtenByOther = null;
-
     private ArrayStore $store;
 
     public function __construct()
@@ -46,7 +69,7 @@ class LocklessStore implements Store
 
     public function put($key, $value, $seconds)
     {
-        return $this->store->put($key, $this->writtenByOther ?? $value, $seconds);
+        return $this->store->put($key, $value, $seconds);
     }
 
     public function many(array $keys)
@@ -161,14 +184,52 @@ it('holds a mailbox in a store without locks', function () {
     expectExclusive();
 });
 
-it('gives way when another process wrote last in a store without locks', function () {
-    lockStore(new LocklessStore)->writtenByOther = 'other';
+it('loses the mailbox when the renewal is not stored', function () {
+    $store = lockStore(new FaultyStore);
+    $lock = new MailboxLock(['a']);
+    expect($lock->acquire())->toBeTrue()->and($lock->renew())->toBeTrue();
 
-    expect((new MailboxLock(['a']))->acquire())->toBeFalse();
+    $store->dropsWrites = true;
+
+    expect($lock->renew())->toBeFalse();
 });
 
-it('reports a cache store that does not keep the hold', function () {
-    lockStore(new ForgetfulStore);
+it('does not take or renew a mailbox while the guarding lock is not free', function () {
+    Sleep::fake(syncWithCarbon: true);
+    Log::spy();
+    $store = lockStore(new FaultyStore);
+    $holder = new MailboxLock(['a']);
+    expect($holder->acquire())->toBeTrue();
 
-    expect(fn () => (new MailboxLock(['a']))->acquire())->toThrow(RuntimeException::class, 'cache store');
+    $store->lockTaken = true;
+
+    expect($holder->renew())->toBeFalse()->and((new MailboxLock(['b']))->acquire())->toBeFalse();
+    Log::shouldHaveReceived('warning')->twice();
+});
+
+it('renews when the store answers with an earlier value of the same run', function () {
+    $store = lockStore(new FaultyStore);
+    $key = 'escalated:imap-poll:'.hash('sha256', '["a"]');
+    $lock = new MailboxLock(['a']);
+    $lock->acquire();
+    $first = $store->get($key);
+    $lock->renew();
+    expect($store->get($key))->not->toBe($first);
+
+    $store->staleValue = $first;
+
+    expect($lock->renew())->toBeTrue()->and((new MailboxLock(['a']))->renew())->toBeFalse();
+});
+
+it('takes a mailbox without reading the hold back', function () {
+    // An eventually consistent store may not show the write yet.
+    $store = lockStore(new class extends ArrayStore
+    {
+        public function get($key)
+        {
+            return null;
+        }
+    });
+
+    expect((new MailboxLock(['a']))->acquire())->toBeTrue();
 });

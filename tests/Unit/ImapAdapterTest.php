@@ -36,7 +36,9 @@ function imap_search(mixed $connection, string $criteria, int $flags = 0): array
 
 function imap_msgno(mixed $connection, int $uid): int
 {
-    return (int) array_search($uid, array_keys($GLOBALS['imapAnswers']['messages']), true) + 1;
+    $position = array_search($uid, array_keys($GLOBALS['imapAnswers']['messages']), true);
+
+    return $position === false ? 0 : $position + 1;
 }
 
 function imap_headerinfo(mixed $connection, int $number): object|false
@@ -115,15 +117,16 @@ it('reads and marks the same messages when another client removes one meanwhile'
 
     $read = [];
     (new ImapAdapter)->poll(function ($message, $error, $id) use (&$read) {
-        $read[] = [$id, $message?->subject, $message?->bodyText, $message?->headers['X-Uid'] ?? null, $message?->messageId];
+        $read[] = [$id, $message?->subject, $message?->bodyText, $message?->headers['X-Uid'] ?? null, $message?->messageId, $error?->getMessage()];
 
         return true;
     });
 
-    expect(array_slice($read, 1))->toBe([
-        ['IMAP UID 11, UIDVALIDITY 7', 'First', 'Body 11', '11', '<11@example.org>'],
-        ['IMAP UID 12, UIDVALIDITY 7', 'Second', 'Body 12', '12', '<12@example.org>'],
-        ['IMAP UID 13, UIDVALIDITY 7', 'Third', 'Body 13', '13', '<13@example.org>'],
+    expect($read)->toBe([
+        ['IMAP UID 10, UIDVALIDITY 7', null, null, null, null, 'The message has no readable header.'],
+        ['IMAP UID 11, UIDVALIDITY 7', 'First', 'Body 11', '11', '<11@example.org>', null],
+        ['IMAP UID 12, UIDVALIDITY 7', 'Second', 'Body 12', '12', '<12@example.org>', null],
+        ['IMAP UID 13, UIDVALIDITY 7', 'Third', 'Body 13', '13', '<13@example.org>', null],
     ])->and($GLOBALS['imapAnswers']['seen'])->toBe([10, 11, 12, 13]);
 });
 

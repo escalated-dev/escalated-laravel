@@ -19,8 +19,6 @@ final class MailboxLock
     /** Longer than downloading or handling one message takes. */
     public const HOLD_MINUTES = 15;
 
-    private const SETTLE_MICROSECONDS = 200000;
-
     private readonly string $key;
 
     private readonly string $owner;
@@ -32,58 +30,41 @@ final class MailboxLock
         $this->owner = Str::random(40);
     }
 
-    /**
-     * Take the mailbox; false when another run holds it.
-     *
-     * @throws \RuntimeException When the cache store does not keep the hold.
-     */
+    /** Take the mailbox; false when another run holds it. */
     public function acquire(): bool
     {
-        // A cache that keeps nothing by design cannot hold a lock; poll without one.
-        if (Cache::getStore() instanceof NullStore) {
-            return true;
-        }
-
-        return $this->guarded(function () {
-            if (! $this->hasLocks()) {
-                Cache::add($this->key, $this->owner, $this->expiry());
-                // Two runs can both find the key free here. The later write
-                // stays, so wait for it before looking at who holds the key.
-                usleep(self::SETTLE_MICROSECONDS);
-            } elseif (Cache::get($this->key) === null) {
-                Cache::put($this->key, $this->owner, $this->expiry());
-            }
-
-            // Read back: some stores report a write that changed nothing as failed.
-            $holder = Cache::get($this->key);
-            if ($holder === null) {
-                throw new \RuntimeException('The cache store did not keep the hold on the mailbox. Check the default cache store.');
-            }
-
-            return $holder === $this->owner;
-        });
+        return $this->keepsNothing()
+            || $this->guarded(fn () => Cache::add($this->key, $this->value(), $this->expiry()));
     }
 
     /** Extend the hold; false when it ran out, as another run may have read the mailbox since. */
     public function renew(): bool
     {
-        if (Cache::getStore() instanceof NullStore) {
-            return true;
-        }
-
-        return $this->guarded(function () {
-            if (Cache::get($this->key) !== $this->owner) {
-                return false;
-            }
-            Cache::put($this->key, $this->owner, $this->expiry());
-
-            return Cache::get($this->key) === $this->owner;
-        });
+        return $this->keepsNothing()
+            || $this->guarded(fn () => $this->isOurs() && Cache::put($this->key, $this->value(), $this->expiry()));
     }
 
     public function release(): void
     {
-        $this->guarded(fn () => Cache::get($this->key) === $this->owner && Cache::forget($this->key));
+        $this->guarded(fn () => $this->isOurs() && Cache::forget($this->key));
+    }
+
+    /** A cache that keeps nothing by design cannot hold a lock; poll without one. */
+    private function keepsNothing(): bool
+    {
+        return Cache::getStore() instanceof NullStore;
+    }
+
+    /** Different for every write, as some stores report a write that changed nothing as failed. */
+    private function value(): string
+    {
+        return $this->owner.'|'.Str::random(16);
+    }
+
+    /** Whether this run wrote the stored value, with whichever random part. */
+    private function isOurs(): bool
+    {
+        return str_starts_with((string) Cache::get($this->key), $this->owner.'|');
     }
 
     private function expiry(): \DateTimeInterface
@@ -91,16 +72,13 @@ final class MailboxLock
         return now()->addMinutes(self::HOLD_MINUTES);
     }
 
-    /** Of Laravel's own stores, apc, session and storage have no locks. */
-    private function hasLocks(): bool
-    {
-        return Cache::getStore() instanceof LockProvider;
-    }
-
-    /** Run the check and the write as one step, where the store has locks. */
+    /**
+     * Run the check and the write as one step. The apc, session and storage
+     * stores have no locks, so there it is only the best effort they allow.
+     */
     private function guarded(callable $callback): bool
     {
-        if (! $this->hasLocks()) {
+        if (! Cache::getStore() instanceof LockProvider) {
             return $callback();
         }
 
@@ -109,7 +87,7 @@ final class MailboxLock
         } catch (LockTimeoutException) {
             Log::warning('Escalated: The cache lock that guards the IMAP poll is not free.');
 
-            return Cache::get($this->key) === $this->owner;
+            return false;
         }
     }
 }

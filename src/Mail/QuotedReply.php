@@ -107,6 +107,9 @@ final class QuotedReply
         }
 
         self::removeFrom($start, $root);
+        foreach (iterator_to_array((new \DOMXPath($document))->query('//comment()')) as $comment) {
+            $comment->parentNode->removeChild($comment);
+        }
 
         $kept = '';
         foreach (iterator_to_array($root->childNodes) as $child) {
