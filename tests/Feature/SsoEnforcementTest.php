@@ -21,6 +21,7 @@ use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia;
 
@@ -266,7 +267,7 @@ it('refuses a sign-in link that expired, was changed or belongs to another provi
     $this->get($link)->assertNotFound();
 
     $handoff = app(SsoHandoff::class);
-    $handoff->start(session()->driver(), 'id');
+    $handoff->start(session()->driver(), 'saml', 'id');
     $sealed = $handoff->seal('saml', 'id', ['email' => 'person@example.com', 'name' => '', 'role' => '']);
     app()->instance(TenantResolver::class, new TestTenantResolver);
     config(['escalated.tenancy.enabled' => true]);
@@ -275,8 +276,8 @@ it('refuses a sign-in link that expired, was changed or belongs to another provi
     expect($handoff->open(session()->driver(), 'saml', $sealed)['email'])->toBe('person@example.com');
 
     EscalatedSettings::set('sso_provider', 'saml');
-    $expired = json_decode(Crypt::decryptString($sealed), true);
-    $handoff->start(session()->driver(), 'id');
+    $expired = ['id' => 'later'] + json_decode(Crypt::decryptString($sealed), true);
+    $handoff->start(session()->driver(), 'saml', 'later');
     $this->get(route('escalated.sso.complete', ['token' => Crypt::encryptString(json_encode(['expires' => time() - 1] + $expired))]))->assertForbidden();
     $this->assertGuest();
     $this->get(route('escalated.sso.complete', ['token' => Crypt::encryptString(json_encode($expired))]))->assertRedirect();
@@ -296,6 +297,79 @@ it('leaves the session cookie of the browser alone when the IdP posts without it
     config(['escalated.sso.allow_idp_initiated' => true]);
     expect($names(samlPost($this, $answer(null))->assertRedirect()))->toContain(config('session.cookie'));
 });
+
+it('leaves no session data cookie behind with the cookie session driver', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    config(['session.driver' => 'cookie']);
+
+    expect(samlPost($this, 'x')->assertForbidden()->headers->getCookies())->toBe([]);
+});
+
+it('signs in once when two requests of one session open the link together', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $link = samlLink($this, $idp);
+    $before = session()->all();
+
+    $this->get($link)->assertRedirect();
+    auth()->logout();
+    // The second request read the session before the first one saved it.
+    $this->flushSession();
+    $this->withSession($before)->get($link)->assertForbidden();
+    $this->assertGuest();
+});
+
+it('does not take a sign-in started for one provider or tenant for another', function () {
+    $handoff = app(SsoHandoff::class);
+    $identity = ['email' => 'person@example.com', 'name' => '', 'role' => ''];
+    $handoff->start(session()->driver(), 'saml', 'one');
+    expect(fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'one', $identity)))->toThrow(SsoException::class, 'did not start');
+
+    app()->instance(TenantResolver::class, new TestTenantResolver);
+    config(['escalated.tenancy.enabled' => true]);
+    $tenants = app(TenantContext::class);
+    $tenants->run('a', fn () => $handoff->start(session()->driver(), 'jwt', 'two'));
+    $open = fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'two', $identity));
+    $tenants->run('b', fn () => expect($open)->toThrow(SsoException::class, 'did not start'));
+});
+
+it('works with a sign-in link the host made itself', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    Route::middleware('web')->get('/host-login', fn (SsoService $sso) => redirect()->away($sso->samlLoginUrl()));
+    parse_str((string) parse_url($this->get('/host-login')->headers->get('Location'), PHP_URL_QUERY), $query);
+    preg_match('/ID="([^"]+)"/', gzinflate(base64_decode($query['SAMLRequest'])), $m);
+
+    ssoComplete($this, samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => $m[1]])))->assertRedirect();
+    $this->assertAuthenticatedAs($user);
+});
+
+it('opens the last step from a page of this site when session cookies are Strict', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    config(['session.same_site' => 'strict']);
+
+    $page = samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => samlStart($this)]))
+        ->assertOk()->getContent();
+    expect(preg_match('/content="0;url=([^"]+)"/', $page, $m))->toBe(1);
+
+    $this->get(html_entity_decode($m[1]))->assertRedirect(route('escalated.agent.dashboard'));
+    $this->assertAuthenticatedAs($user);
+});
+
+it('answers 403 to parameters that are lists', function (string $provider, string $method, string $route, string $key) {
+    $provider === 'saml' ? samlOn(new SamlIdp) : jwtOn();
+
+    $this->{$method}(route($route).'?'.$key.'[]=x')->assertForbidden();
+})->with([
+    ['saml', 'get', 'escalated.sso.complete', 'token'],
+    ['saml', 'post', 'escalated.sso.saml.acs', 'SAMLResponse'],
+    ['jwt', 'get', 'escalated.sso.jwt.callback', 'jwt'],
+]);
 
 it('opens the page the user first asked for', function () {
     $idp = new SamlIdp;

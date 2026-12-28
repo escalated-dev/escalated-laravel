@@ -29,8 +29,10 @@ class KeepBrowserSession
         $response = $next($request);
 
         if (! $hadSession && $request->attributes->get(self::DISCARD) === true) {
+            // The cookie session driver keeps the data in a cookie named by the ID.
+            $names = [$session, 'XSRF-TOKEN', $request->hasSession() ? $request->session()->getId() : $session];
             foreach ($response->headers->getCookies() as $cookie) {
-                if (in_array($cookie->getName(), [$session, 'XSRF-TOKEN'], true)) {
+                if (in_array($cookie->getName(), $names, true)) {
                     $response->headers->removeCookie($cookie->getName(), $cookie->getPath(), $cookie->getDomain());
                 }
             }

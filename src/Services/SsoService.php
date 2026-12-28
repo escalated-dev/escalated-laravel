@@ -231,33 +231,25 @@ class SsoService
     /**
      * The IdP sign-in URL for a new AuthnRequest. Its ID is stored server-side
      * (the IdP's cross-site POST back carries no SameSite=Lax session cookie)
-     * and must come back as InResponseTo within SAML_REQUEST_TTL.
+     * and must come back as InResponseTo within SAML_REQUEST_TTL. The current
+     * session is noted as the one that may finish the sign-in.
      *
      * @throws SsoException
      */
     public function samlLoginUrl(): string
     {
-        return $this->samlLogin()['url'];
-    }
-
-    /**
-     * The sign-in URL with the ID of its AuthnRequest.
-     *
-     * @return array{url: string, id: string}
-     *
-     * @throws SsoException
-     */
-    public function samlLogin(): array
-    {
         $settings = $this->samlSettings();
         $request = new AuthnRequest($settings);
 
         $this->messageIds->remember('saml_request', $request->getId(), time() + self::SAML_REQUEST_TTL);
+        if (request()->hasSession()) {
+            app(SsoHandoff::class)->start(request()->session(), 'saml', $request->getId());
+        }
 
         $query = http_build_query(['SAMLRequest' => $request->getRequest()]);
         $url = (string) $settings->getIdPData()['singleSignOnService']['url'];
 
-        return ['url' => $url.(str_contains($url, '?') ? '&' : '?').$query, 'id' => $request->getId()];
+        return $url.(str_contains($url, '?') ? '&' : '?').$query;
     }
 
     /** @throws SsoException */

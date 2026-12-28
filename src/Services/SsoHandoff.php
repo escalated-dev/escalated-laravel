@@ -27,13 +27,14 @@ class SsoHandoff
 
     public function __construct(
         protected TenantContext $tenants,
+        protected SsoMessageIds $messageIds,
     ) {}
 
     /** Note that this session started the request with this ID. */
-    public function start(Session $session, string $id): void
+    public function start(Session $session, string $provider, string $id): void
     {
         $pending = $this->pending($session);
-        $pending[$id] = time() + SsoService::SAML_REQUEST_TTL + self::LINK_TTL;
+        $pending[$id] = ['for' => $this->purpose($provider), 'expires' => time() + SsoService::SAML_REQUEST_TTL + self::LINK_TTL];
 
         $session->put(self::PENDING, array_slice($pending, -self::MAX_PENDING, preserve_keys: true));
     }
@@ -68,20 +69,27 @@ class SsoHandoff
             throw new SsoException('SSO refused: the sign-in link has expired or is for something else.');
         }
 
+        $id = (string) $data['id'];
         $pending = $this->pending($session);
-        if (! isset($pending[$data['id']])) {
+        if (($pending[$id]['for'] ?? null) !== $data['for']) {
             throw new SsoException('SSO refused: this browser did not start the sign-in.');
         }
-        unset($pending[$data['id']]);
+        unset($pending[$id]);
         $session->put(self::PENDING, $pending);
+
+        // Requests of one session can run at the same time, so the session
+        // alone does not make the link single-use.
+        if (! $this->messageIds->claim('handoff', hash('sha256', $data['for'].'|'.$id), (int) $data['expires'] + 1)) {
+            throw new SsoException('SSO refused: the sign-in link was already used.');
+        }
 
         return $data['identity'];
     }
 
-    /** @return array<string, int> */
+    /** @return array<string, array{for: string, expires: int}> */
     protected function pending(Session $session): array
     {
-        return array_filter((array) $session->get(self::PENDING, []), fn ($expires) => $expires >= time());
+        return array_filter((array) $session->get(self::PENDING, []), fn ($entry) => is_array($entry) && $entry['expires'] >= time());
     }
 
     /** A link of another provider, tenant or feature does not work here. */

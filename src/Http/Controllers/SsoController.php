@@ -40,7 +40,7 @@ class SsoController extends Controller
 
         try {
             return match ($provider) {
-                'saml' => $this->startSaml($request),
+                'saml' => redirect()->away($this->sso->samlLoginUrl()),
                 'oauth' => $this->startOauth($request),
                 'jwt' => $this->startJwt($request),
             };
@@ -68,7 +68,7 @@ class SsoController extends Controller
 
         KeepBrowserSession::discard($request);
 
-        $response = (string) $request->input('SAMLResponse', '');
+        $response = $this->text($request, 'SAMLResponse');
 
         try {
             $identity = $this->sso->validateSamlResponse($response);
@@ -90,7 +90,7 @@ class SsoController extends Controller
         $provider = $this->sso->getProvider();
         abort_unless(in_array($provider, ['saml', 'jwt'], true), 404);
 
-        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, (string) $request->query('token', '')));
+        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, $this->text($request, 'token')));
     }
 
     public function oauthCallback(Request $request): RedirectResponse|Response
@@ -121,14 +121,14 @@ class SsoController extends Controller
 
         KeepBrowserSession::discard($request);
 
-        $token = (string) $request->input('jwt', '');
+        $token = $this->text($request, 'jwt');
         if (! $this->jwtNeedsState()) {
             return $this->signIn($request, fn () => $this->sso->validateJwtToken($token));
         }
 
         try {
-            $state = $request->input('state');
-            if (! is_string($state) || $state === '') {
+            $state = $this->text($request, 'state');
+            if ($state === '') {
                 throw new SsoException('JWT refused: no state. The identity provider must send the user back to return_to as it was given.');
             }
 
@@ -141,14 +141,6 @@ class SsoController extends Controller
     protected function jwtNeedsState(): bool
     {
         return (bool) config('escalated.sso.jwt_require_state', false);
-    }
-
-    protected function startSaml(Request $request): RedirectResponse
-    {
-        $login = $this->sso->samlLogin();
-        $this->handoff->start($request->session(), $login['id']);
-
-        return redirect()->away($login['url']);
     }
 
     protected function startOauth(Request $request): RedirectResponse
@@ -174,7 +166,7 @@ class SsoController extends Controller
         $parameters = [];
         if ($this->jwtNeedsState()) {
             $parameters['state'] = Str::random(40);
-            $this->handoff->start($request->session(), $parameters['state']);
+            $this->handoff->start($request->session(), 'jwt', $parameters['state']);
         }
         $query = http_build_query(['return_to' => route('escalated.sso.jwt.callback', $parameters)]);
 
@@ -182,9 +174,27 @@ class SsoController extends Controller
     }
 
     /** @param  array{email: string, name: string, role: string}  $identity */
-    protected function handOff(string $provider, string $id, array $identity): RedirectResponse
+    protected function handOff(string $provider, string $id, array $identity): RedirectResponse|Response
     {
-        return redirect()->route('escalated.sso.complete', ['token' => $this->handoff->seal($provider, $id, $identity)]);
+        $url = route('escalated.sso.complete', ['token' => $this->handoff->seal($provider, $id, $identity)]);
+
+        if (strtolower((string) config('session.same_site')) !== 'strict') {
+            return redirect()->to($url);
+        }
+
+        // A browser sends no Strict cookie on a redirect that began at the
+        // identity provider, only when a page of this site opens the next one.
+        return response('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Signing in</title>'
+            .'<meta http-equiv="refresh" content="0;url='.e($url).'"></head><body><a href="'.e($url).'">Continue</a></body></html>')
+            ->header('Cache-Control', 'no-store');
+    }
+
+    /** A parameter as text, or '' for a missing one or a list. */
+    protected function text(Request $request, string $key): string
+    {
+        $value = $request->input($key);
+
+        return is_string($value) ? $value : '';
     }
 
     /** @param  callable(): array{email: string, name: string, role: string}  $identify */
