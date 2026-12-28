@@ -94,17 +94,17 @@ class Article extends Model
      */
     public function recordVote(bool $helpful, string $voter): void
     {
-        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.$this->getKey().'.'.hash('sha256', $voter));
+        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', $this->getConnection()->getDatabaseName().'|'.$this->getTable()).'.'.$this->getKey().'.'.hash('sha256', $voter));
 
         // Cache::add() is atomic: only the first vote gets through. It also
         // answers false when the store could not keep the vote; count it then.
         if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || ! Cache::has($key)) {
             try {
-                $helpful ? $this->markHelpful() : $this->markNotHelpful();
-            } catch (\Throwable $e) {
-                Cache::forget($key); // Not counted, so the reader may try again.
-
-                throw $e;
+                $counted = $this->increment($helpful ? 'helpful_count' : 'not_helpful_count') !== false;
+            } finally {
+                if (! ($counted ?? false)) {
+                    Cache::forget($key); // Not counted, so the reader may try again.
+                }
             }
         }
     }

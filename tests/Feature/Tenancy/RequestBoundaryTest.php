@@ -216,3 +216,14 @@ it('takes neither the reader nor the tenant from a token that does not work on t
     $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
     $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
 });
+
+it('counts a member whose token has no usable ability as an anonymous reader', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'Empty', [])['plainTextToken']);
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+
+    $this->withToken($token)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
+});

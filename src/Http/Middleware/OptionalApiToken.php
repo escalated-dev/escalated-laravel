@@ -21,9 +21,18 @@ class OptionalApiToken
     public function handle(Request $request, Closure $next): Response
     {
         if ($request->bearerToken() && ! $request->attributes->get(self::REFUSED)) {
-            // Sets the user and `api_token` on success. A refusal is not
-            // returned: the request goes on without either.
-            $this->authenticator->handle($request, fn () => response()->noContent());
+            // Any seat will do. Sets the user and `api_token` on success. A
+            // refusal is not returned: the request goes on without either.
+            foreach (['customer', 'agent', 'admin'] as $ability) {
+                if ($this->authenticator->handle($request, fn () => response()->noContent(), $ability)->getStatusCode() !== 403) {
+                    break;
+                }
+            }
+
+            if (! $request->attributes->has('api_token')) {
+                // ResolveTenant may have set the token's owner already.
+                $request->setUserResolver(fn () => null);
+            }
         }
 
         return $next($request);

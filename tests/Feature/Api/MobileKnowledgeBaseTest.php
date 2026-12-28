@@ -4,6 +4,7 @@ use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Illuminate\Support\Facades\Gate;
 
 it('lists mobile knowledge base articles and categories', function () {
     EscalatedSettings::set('knowledge_base_enabled', 'true');
@@ -152,6 +153,35 @@ it('counts every vote when the cache keeps nothing', function () {
     $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
 
     $article->recordVote(true, 'reader');
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('needs a token that may be used, as a customer or as current staff, for a private knowledge base', function () {
+    EscalatedSettings::set('knowledge_base_public', '0');
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $get = fn ($user, array $abilities) => $this->getJson('/support/api/v1/mobile/kb/articles', [
+        'Authorization' => 'Bearer '.ApiToken::createToken($user, 'Token', $abilities)['plainTextToken'],
+    ]);
+    $agent = $this->createAgent();
+
+    $get($agent, ['customer'])->assertOk();
+    $get($agent, ['agent'])->assertOk();
+    $get($agent, [])->assertUnauthorized();
+    $agent->forceFill(['is_agent' => false])->save();
+    $get($agent, ['agent'])->assertUnauthorized();
+});
+
+it('lets a reader vote again when saving the vote was cancelled', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $cancel = true;
+    Article::updating(function () use (&$cancel) {
+        return $cancel ? false : null;
+    });
+
+    $article->recordVote(true, 'reader');
+    $cancel = false;
+    $article->fresh()->recordVote(true, 'reader');
 
     expect($article->fresh()->helpful_count)->toBe(1);
 });

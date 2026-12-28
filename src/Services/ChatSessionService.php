@@ -255,7 +255,7 @@ class ChatSessionService
      */
     public function rateChat(ChatSession $session, int $rating, ?string $comment = null): bool
     {
-        $rated = ChatSession::whereKey($session->getKey())->whereNull('rating')->update([
+        $rated = $session->newQuery()->whereKey($session->getKey())->whereNull('rating')->update([
             'rating' => $rating,
             'rating_comment' => $comment,
         ]);
