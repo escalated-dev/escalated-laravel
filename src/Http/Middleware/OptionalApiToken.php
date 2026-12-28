@@ -35,17 +35,13 @@ class OptionalApiToken
 
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->bearerToken() && ! $request->attributes->get(self::REFUSED)) {
-            $anonymous = $request->getUserResolver();
-            // Sets the user and `api_token` on success. A refusal is not
-            // returned: the request goes on without either.
-            $this->authenticator->handle($request, fn () => response()->noContent());
+        $bearer = $request->attributes->get(self::REFUSED) ? null : $request->bearerToken();
+        $token = $bearer ? ApiToken::findByPlainText($bearer) : null;
 
-            $token = $request->attributes->get('api_token');
-            if ($token && ! self::accepts($token, $request->user())) {
-                $request->attributes->remove('api_token');
-                $request->setUserResolver($anonymous);
-            }
+        // Checked before signing in, which also records the token's use.
+        if ($token && ! $token->isExpired() && ($owner = $token->tokenable) && self::accepts($token, $owner)) {
+            // Sets the user and `api_token`.
+            $this->authenticator->handle($request, fn () => response()->noContent());
         }
 
         return $next($request);

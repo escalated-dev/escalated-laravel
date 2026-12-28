@@ -97,7 +97,7 @@ class Article extends Model
         // Article ids repeat between databases. One hash keeps the key short
         // enough for every cache store.
         $connection = $this->getConnection();
-        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', implode('|', [
+        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', serialize([
             $connection->getName(), $connection->getConfig('host'), $connection->getDatabaseName(),
             $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
         ])));

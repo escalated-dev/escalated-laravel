@@ -30,7 +30,6 @@ class ResolveTenant
             $middleware = collect($request->route()?->gatherMiddleware() ?? [])->filter(fn ($middleware) => is_string($middleware));
             $requiresToken = $middleware->contains(fn ($middleware) => str_starts_with($middleware, AuthenticateApiToken::class));
             $optionalToken = ! $requiresToken && $middleware->contains(OptionalApiToken::class);
-            $anonymous = $request->getUserResolver();
             $bearer = $request->bearerToken();
             $tokenTenant = null;
             if ($requiresToken || ($bearer && $request->route()?->getName() === 'escalated.attachments.download')) {
@@ -48,7 +47,6 @@ class ResolveTenant
             $hostTenant = $context->resolver()->resolve($request);
             if ($optionalToken && $tokenTenant !== null && $hostTenant !== null && (string) $hostTenant !== $tokenTenant) {
                 // The token belongs to another account, so it says nothing here.
-                $request->setUserResolver($anonymous);
                 $request->attributes->set(OptionalApiToken::REFUSED, true);
                 $context->set(null);
                 $tokenTenant = null;
@@ -71,8 +69,8 @@ class ResolveTenant
 
     /**
      * Sign the request in as the owner of its bearer token and return the
-     * token's tenant. Aborts when the token is not usable. An
-     * optional token must also be one OptionalApiToken accepts.
+     * token's tenant. Aborts when the token is not usable. An optional token
+     * must be one OptionalApiToken accepts, and that middleware signs it in.
      */
     private function tokenTenant(Request $request, TenantContext $context, bool $optional = false): string
     {
@@ -90,7 +88,9 @@ class ResolveTenant
         $owner = $token->tokenable;
         abort_unless($owner instanceof Model && $context->canAccess($owner), 403);
         abort_if($optional && ! OptionalApiToken::accepts($token, $owner), 403);
-        $request->setUserResolver(fn () => $owner);
+        if (! $optional) {
+            $request->setUserResolver(fn () => $owner);
+        }
 
         return $tenant;
     }

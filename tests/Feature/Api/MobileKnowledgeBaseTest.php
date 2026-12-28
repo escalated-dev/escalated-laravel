@@ -6,6 +6,7 @@ use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Tests\Fixtures\PlainUser;
 use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
@@ -209,12 +210,21 @@ it('remembers a vote under a short key of its own database', function () {
     });
 
     $article->recordVote(true, 'reader');
-    config(['database.connections.other' => config('database.connections.'.$article->getConnection()->getName())]);
+    config(['database.connections.other' => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'host' => ['db-1', 'db-2']]]);
     $other = (new Article)->setConnection('other')->forceFill(['id' => $article->id]);
     $other->exists = true;
-    rescue(fn () => $other->recordVote(true, 'reader'), report: false);
+    // That database has no tables, so only the key is written.
+    expect(fn () => $other->recordVote(true, 'reader'))->toThrow(QueryException::class);
 
     expect($keys)->toHaveCount(2)
         ->and($keys[0])->not->toBe($keys[1])
         ->and(strlen($keys[0]))->toBeLessThan(120);
+});
+
+it('does not record the use of a token it does not accept', function () {
+    $new = ApiToken::createToken($this->createTestUser(), 'Empty', []);
+
+    $this->getJson('/support/api/v1/mobile/kb/articles', ['Authorization' => 'Bearer '.$new['plainTextToken']])->assertOk();
+
+    expect($new['token']->fresh()->last_used_at)->toBeNull();
 });

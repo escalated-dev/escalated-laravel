@@ -236,3 +236,12 @@ it('takes no tenant from an optional token without a usable ability', function (
 
     $this->withToken($token)->getJson(route('escalated.api.mobile.kb.index'))->assertForbidden();
 })->with(['no abilities' => [[]], 'staff who left' => [['agent', 'admin']]]);
+
+it('accepts the bearer scheme in any letter case', function () {
+    tenantArticles($this->context, false);
+
+    foreach (['Bearer', 'bearer'] as $scheme) {
+        $this->getJson(route('escalated.api.mobile.kb.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
+        $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
+    }
+});

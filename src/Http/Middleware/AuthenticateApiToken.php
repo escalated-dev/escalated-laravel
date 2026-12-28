@@ -104,12 +104,7 @@ class AuthenticateApiToken
 
     protected function extractToken(Request $request): ?string
     {
-        $header = $request->header('Authorization', '');
-
-        if (str_starts_with($header, 'Bearer ')) {
-            return substr($header, 7);
-        }
-
-        return null;
+        // As ResolveTenant reads it: the scheme in any letter case.
+        return $request->bearerToken() ?: null;
     }
 }
