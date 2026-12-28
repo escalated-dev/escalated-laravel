@@ -8,7 +8,6 @@ use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Cache\NullStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 
 class Article extends Model
@@ -99,10 +98,11 @@ class Article extends Model
         // Article ids repeat between databases. One hash keeps the key short
         // enough for every cache store.
         $connection = $this->getConnection();
-        // As configured: the open connection names only the host it picked.
-        $config = (array) config('database.connections.'.$connection->getName());
+        // Of several write hosts the open connection names only the one it picked.
+        $write = config('database.connections.'.$connection->getName().'.write');
+        $host = isset($write[0]) ? array_column($write, 'host') : $connection->getConfig('host');
         $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', serialize([
-            $connection->getName(), Arr::only($config, ['url', 'host', 'write']), $connection->getDatabaseName(),
+            $connection->getName(), $host, $connection->getDatabaseName(),
             $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
         ])));
 
