@@ -207,13 +207,20 @@ it('marks a changed email unverified and sends the verification mail', function 
 it('marks a changed email unverified when the old one is verified during the request', function () {
     $user = mobileRefreshUser();
     $headers = mobileProfileHeaders($user);
-    TestUser::updating(fn (TestUser $user) => DB::table('users')->where('id', $user->getKey())->update(['email_verified_at' => now()]));
+    // Right after the request has loaded its user.
+    $verified = false;
+    TestUser::retrieved(function (TestUser $user) use (&$verified) {
+        if (! $verified) {
+            $verified = DB::table('users')->where('id', $user->getKey())->update(['email_verified_at' => now()]) === 1;
+        }
+    });
 
     $this->putJson('/support/api/v1/mobile/auth/profile', [
         'email' => 'changed@example.com', 'current_password' => 'password123',
     ], $headers)->assertOk();
 
-    expect($user->fresh()->email)->toBe('changed@example.com')
+    expect($verified)->toBeTrue()
+        ->and($user->fresh()->email)->toBe('changed@example.com')
         ->and($user->fresh()->email_verified_at)->toBeNull();
 });
 
@@ -534,4 +541,43 @@ it('counts tokens refused with 403 but not what a signed-in customer may not see
     $this->getJson($url, $agent)->assertForbidden();
     $this->getJson($url, $mcp)->assertTooManyRequests();
     $this->getJson($url, $agent)->assertTooManyRequests();
+});
+
+it('gives no token at registration when the host replaces the password', function (string $event, string $password) {
+    $replace = fn (TestUser $user) => TestUser::withoutEvents(fn () => $user->forceFill(['password' => $password])->save());
+    $event === 'created'
+        ? TestUser::created($replace)
+        : Event::listen(Registered::class, fn (Registered $registered) => $replace($registered->user));
+
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'New', 'email' => 'new@example.com', 'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertUnprocessable();
+
+    expect(TestUser::where('email', 'new@example.com')->exists())->toBeTrue()
+        ->and(ApiToken::count())->toBe(0);
+})->with([
+    'while saving' => ['created', '$2y$04$abcdefghijklmnopqrstuuW3Q5v1r1z0u0n0m0l0k0j0i0h0g0f0e'],
+    'with a marker that is not a hash' => ['registered', 'disabled'],
+]);
+
+it('keeps the real verification date visible to observers of an email change', function () {
+    $user = $this->createTestUser(['email' => 'old@example.com', 'password' => bcrypt('password123')]);
+    $token = ApiToken::createToken($user, 'Mobile Login', ['customer'])['plainTextToken'];
+    $seen = [];
+    TestUser::updating(function (TestUser $user) use (&$seen) {
+        if ($user->isDirty('email')) {
+            $seen[] = $user->getOriginal('email_verified_at');
+        }
+    });
+    $change = fn (string $email) => $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => $email, 'current_password' => 'password123',
+    ], ['Authorization' => 'Bearer '.$token])->assertOk();
+
+    $change('one@example.com');
+    TestUser::whereKey($user->id)->update(['email_verified_at' => '2026-01-02 03:04:05']);
+    $change('two@example.com');
+
+    expect($seen[0])->toBeNull()
+        ->and((string) $seen[1])->toStartWith('2026-01-02 03:04:05')
+        ->and($user->fresh()->email_verified_at)->toBeNull();
 });

@@ -76,18 +76,18 @@ class MobileAuthController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
+        $hash = Hash::make($validated['password']);
         /** @var Model $user */
         $user = new $userModel;
         $user->forceFill([
             'name' => $validated['name'],
             'email' => $validated['email'],
-            'password' => Hash::make($validated['password']),
+            'password' => $hash,
         ]);
         if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
             return $this->tooManyAttempts($retryAfter);
         }
 
-        $hash = (string) $user->getAttribute('password');
         event(new Registered($user));
 
         $token = $this->issueToken($user, 'Mobile Registration', $validated['password'], $hash);
@@ -165,12 +165,6 @@ class MobileAuthController extends Controller
             if (($retryAfter = $this->confirmPassword($request, $user)) !== null) {
                 return $this->tooManyAttempts($retryAfter);
             }
-            if (array_key_exists('email_verified_at', $user->getAttributes())) {
-                // Written even when it was null here: the old address may
-                // have been verified since, and only changes are saved.
-                $user->forceFill(['email_verified_at' => now()])->syncOriginalAttribute('email_verified_at');
-                $user->forceFill(['email_verified_at' => null]);
-            }
             if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
                 return $this->tooManyAttempts($retryAfter);
             }
@@ -214,7 +208,8 @@ class MobileAuthController extends Controller
      * Save the user, checking the email again under a lock on the address in
      * lower case, so two mobile requests cannot both take it. Accounts the
      * host creates elsewhere do not use this lock. Seconds to wait while
-     * another request holds it, null when saved.
+     * another request holds it, null when saved. An existing user's address
+     * is saved unverified.
      *
      * @throws ValidationException
      */
@@ -225,7 +220,17 @@ class MobileAuthController extends Controller
         try {
             Cache::lock('escalated:mobile-email:'.hash('sha256', Str::lower($email)), 10)->block(3, function () use ($user, $email) {
                 Validator::make(['email' => $email], ['email' => ['bail', ...$this->uniqueEmail($user)]])->validate();
-                $user->save();
+                $user->getConnection()->transaction(function () use ($user) {
+                    if ($user->exists && array_key_exists('email_verified_at', $user->getAttributes())) {
+                        // As it is now: the old address may have been verified
+                        // since, and only what differs is written.
+                        $current = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
+                        $user->forceFill(['email_verified_at' => $current?->getAttribute('email_verified_at')])
+                            ->syncOriginalAttribute('email_verified_at')
+                            ->forceFill(['email_verified_at' => null]);
+                    }
+                    $user->save();
+                });
             });
         } catch (LockTimeoutException) {
             return 10;
@@ -289,7 +294,8 @@ class MobileAuthController extends Controller
         $token = ApiToken::createToken($user, $name, ['customer'], $this->configuredExpiry());
 
         $current = $this->currentPasswordHash($user);
-        if ($current !== $hash && ! Hash::check($password, $current)) {
+        // The hasher throws on a value that is not one of its hashes.
+        if ($current !== $hash && ! rescue(fn () => Hash::check($password, $current), false, report: false)) {
             $token['token']->delete();
 
             return null;

@@ -139,3 +139,32 @@ it('checks API token changes against permissions and abilities as they are now',
     $tokens = ApiToken::query()->useWritePdo()->get();
     expect($tokens)->toHaveCount(1)->and($tokens[0]->abilities)->toBe(['agent']);
 });
+
+it('checks the admin and the token owner as they are now when changing API tokens', function () {
+    Gate::define('escalated-admin', fn ($user) => (bool) $user->is_admin);
+    Gate::define('escalated-agent', fn ($user) => (bool) ($user->is_agent || $user->is_admin));
+    config(['escalated.access.roles_permissions' => true]);
+    (new PermissionSeeder)->run();
+    $creator = replicaUser('creator@example.com', ['is_admin' => true]);
+    $senior = replicaUser('senior@example.com', ['is_admin' => true]);
+    $left = replicaUser('left@example.com', ['is_admin' => true]);
+    replicaRole($creator, ['api_token.view', 'api_token.manage']);
+    replicaRole($senior, ['ticket.delete']);
+    $token = ApiToken::createToken($left, 'Left', ['agent'])['token'];
+    replicate($this->files);
+    $left->forceFill(['is_admin' => false])->save();
+
+    $this->actingAs($creator)->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])->assertSessionHasErrors('abilities');
+    $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $left->getKey(), 'abilities' => ['agent']])
+        ->assertSessionHasErrors('user_id');
+
+    // The creator's role was replaced: no longer allowed to manage tokens.
+    Role::query()->useWritePdo()->where('slug', 'role-'.$creator->getKey())->firstOrFail()->permissions()
+        ->sync(Permission::on('split')->useWritePdo()->where('slug', 'ticket.delete')->pluck('id'));
+    $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $senior->getKey(), 'abilities' => ['agent']])
+        ->assertSessionHasErrors('user_id');
+
+    expect(ApiToken::query()->useWritePdo()->count())->toBe(1);
+});

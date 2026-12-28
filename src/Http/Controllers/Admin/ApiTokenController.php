@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Tenancy\TenantContext;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -120,12 +121,15 @@ class ApiTokenController extends Controller
 
     /**
      * A token acts as its owner, so the owner must be staff and, while roles
-     * & permissions is on, hold no permission the signed-in admin lacks.
+     * & permissions is on, hold no permission the signed-in admin lacks. All
+     * of it is read from the write connection, the admin's own right to manage
+     * tokens too, so the answers belong together.
      *
      * @throws ValidationException
      */
     protected function ensureMayActAs(Request $request, mixed $owner, string $field): void
     {
+        $owner = $owner instanceof Model ? $owner->newQuery()->useWritePdo()->find($owner->getKey()) : null;
         if (! StaffAccess::isStaff($owner)) {
             throw ValidationException::withMessages([$field => 'API tokens can only be given to staff.']);
         }
@@ -136,7 +140,7 @@ class ApiTokenController extends Controller
 
         try {
             $missing = array_diff(
-                CheckPermission::userPermissionsOrFail($owner->getKey()),
+                ['api_token.manage', ...CheckPermission::userPermissionsOrFail($owner->getKey())],
                 CheckPermission::userPermissionsOrFail($request->user()->getKey()),
             );
         } catch (\Throwable $e) {
