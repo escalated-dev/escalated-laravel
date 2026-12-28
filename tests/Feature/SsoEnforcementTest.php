@@ -431,11 +431,63 @@ it('keeps at most five started sign-ins, each in a small cookie', function () {
         ->and(max(array_map('strlen', $cookies)))->toBeLessThan(200);
 });
 
-it('leaves a long destination to the session', function () {
+it('reads the request in the assertion whatever prefixes the document uses', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    $xml = $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => samlStart($this)]);
+    $xml = preg_replace('/<samlp:Response /', '<samlp:Response xmlns:a="urn:x" xmlns:p="urn:y" ', $xml, 1);
+
+    ssoComplete($this, samlPost($this, $xml))->assertRedirect();
+    $this->assertAuthenticatedAs($user);
+});
+
+it('refuses when only another confirmation of the assertion names the request', function (string $method) {
     $idp = new SamlIdp;
     samlOn($idp);
     ssoUser();
-    $page = 'http://localhost/support/agent/tickets?search='.str_repeat('x', 1000);
+    $id = samlStart($this);
+
+    samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), [
+        'in_response_to' => $id, 'assertion_names_request' => false,
+        'extra_confirmation' => '<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:'.$method.'"><saml:SubjectConfirmationData NotOnOrAfter="2020-01-01T00:00:00Z" InResponseTo="'.$id.'"/></saml:SubjectConfirmation>',
+    ]))->assertForbidden();
+    $this->assertGuest();
+})->with(['bearer', 'sender-vouches']);
+
+it('sends no session cookie when the provider has been switched off', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $link = samlLink($this, $idp);
+    $names = fn ($response) => array_map(fn ($cookie) => $cookie->getName(), $response->headers->getCookies());
+
+    EscalatedSettings::set('sso_provider', 'none');
+    expect($names($this->get($link)->assertNotFound()))->toBe([]);
+    config(['escalated.access.sso' => false]);
+    expect($names($this->get($link)->assertNotFound()))->toBe([])
+        ->and(json_encode(session()->all()))->not->toContain('token=');
+});
+
+it('returns each tab to its page, also with long addresses', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $links = $pages = [];
+    foreach (['one', 'two'] as $page) {
+        $pages[$page] = 'http://localhost/'.$page.'?q='.str_repeat('x', 1000);
+        $this->withSession(['url.intended' => $pages[$page]]);
+        $links[$page] = samlLink($this, $idp);
+    }
+
+    $this->get($links['one'])->assertRedirect($pages['one']);
+    $this->get($links['two'])->assertRedirect($pages['two']);
+});
+
+it('leaves a very long destination to the session', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $page = 'http://localhost/support/agent/tickets?search='.str_repeat('x', 9000);
     $this->withSession(['url.intended' => $page]);
 
     $this->get(samlLink($this, $idp))->assertRedirect($page);

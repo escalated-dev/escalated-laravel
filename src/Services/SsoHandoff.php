@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Exceptions\SsoException;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
@@ -31,10 +32,13 @@ class SsoHandoff
     protected const MAX_PENDING = 5;
 
     /**
-     * A longer destination is left to the session. Encrypted, all cookies
-     * together have to fit in the headers a web server accepts.
+     * A longer destination goes to the cache. Encrypted, all cookies together
+     * have to fit in the headers a web server accepts.
      */
     protected const MAX_DESTINATION = 250;
+
+    /** Longer than any URL a web server accepts: left to the session. */
+    protected const MAX_CACHED = 8192;
 
     public function __construct(
         protected TenantContext $tenants,
@@ -53,7 +57,12 @@ class SsoHandoff
         $lifetime = SsoService::SAML_REQUEST_TTL + self::LINK_TTL;
         $destination = $request->hasSession() ? (string) $request->session()->get('url.intended', '') : '';
 
-        Cookie::queue(Cookie::make($this->cookie($this->purpose($provider), $id), json_encode([
+        $cookie = $this->cookie($this->purpose($provider), $id);
+        if (strlen($destination) > self::MAX_DESTINATION && strlen($destination) <= self::MAX_CACHED) {
+            Cache::put($this->cacheKey($cookie), $destination, $lifetime);
+        }
+
+        Cookie::queue(Cookie::make($cookie, json_encode([
             'expires' => time() + $lifetime,
             // Each tab goes back to the page it asked for.
             'destination' => strlen($destination) <= self::MAX_DESTINATION ? $destination : null,
@@ -108,7 +117,7 @@ class SsoHandoff
             throw new SsoException('SSO refused: the sign-in link was already used.');
         }
 
-        return ['identity' => $data['identity'], 'destination' => $started['destination']];
+        return ['identity' => $data['identity'], 'destination' => $started['destination'] ?? Cache::pull($this->cacheKey($cookie))];
     }
 
     /** @return array<string, int> Expiry of each started sign-in, by cookie name. */
@@ -141,6 +150,11 @@ class SsoHandoff
     protected function cookie(string $purpose, string $id): string
     {
         return self::COOKIE_PREFIX.substr(hash('sha256', $purpose.'|'.$id), 0, 32);
+    }
+
+    protected function cacheKey(string $cookie): string
+    {
+        return 'escalated:sso:destination:'.$cookie;
     }
 
     /** A link of another provider, tenant or feature does not work here. */

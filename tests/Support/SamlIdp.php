@@ -79,6 +79,7 @@ distinguished_name = req_dn
         $assertion = '<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" xmlns:xs="http://www.w3.org/2001/XMLSchema" ID="'.$assertionId.'" Version="2.0" IssueInstant="'.$instant.'">'
             .'<saml:Issuer>'.$issuer.'</saml:Issuer>'
             .'<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">'.$nameId.'</saml:NameID>'
+            .($o['extra_confirmation'] ?? '')
             .'<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="'.$notOnOrAfter.'"'.$recipientAttr.(($o['assertion_names_request'] ?? true) ? $irtAttr : '').'/></saml:SubjectConfirmation></saml:Subject>'
             .'<saml:Conditions NotBefore="'.$notBefore.'" NotOnOrAfter="'.$notOnOrAfter.'">'.$audienceXml.'</saml:Conditions>'
             .'<saml:AuthnStatement AuthnInstant="'.$instant.'" SessionIndex="'.$assertionId.'"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>'

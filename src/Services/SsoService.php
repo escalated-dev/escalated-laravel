@@ -384,19 +384,25 @@ class SsoService
         // Only the assertion has to be signed, so the outer attribute could be
         // removed, to make an answer look like one the IdP sent unasked, or
         // added. The assertion must name the same request, as SAML requires,
-        // unless the whole response is signed.
-        $named = false;
+        // unless the whole response is signed. php-saml accepts any one valid
+        // bearer confirmation, so each of them must name it.
+        $bearers = $named = 0;
         $xpath = new \DOMXPath($doc);
         $xpath->registerNamespace('p', SamlConstants::NS_SAMLP);
         $xpath->registerNamespace('a', SamlConstants::NS_SAML);
-        foreach ($xpath->query('/p:Response/a:Assertion/a:Subject/a:SubjectConfirmation/a:SubjectConfirmationData') as $confirmation) {
+        $path = '/p:Response/a:Assertion/a:Subject/a:SubjectConfirmation/a:SubjectConfirmationData';
+        // Not with the prefixes of the document, which could redefine these.
+        foreach ($xpath->query($path, null, false) as $confirmation) {
             $signed = trim($confirmation->getAttribute('InResponseTo'));
             if ($signed !== '' && $signed !== $value) {
                 throw new SsoException('SAML refused: the response and its assertion name different requests.');
             }
-            $named = $named || $signed !== '';
+            if ($confirmation->parentNode->getAttribute('Method') === SamlConstants::CM_BEARER) {
+                $bearers++;
+                $named += $signed !== '' ? 1 : 0;
+            }
         }
-        if ($value !== '' && ! $named && ! $this->isResponseSigned($doc->documentElement)) {
+        if ($value !== '' && ($named === 0 || $named < $bearers) && ! $this->isResponseSigned($doc->documentElement)) {
             throw new SsoException('SAML refused: the assertion does not name the request it answers (InResponseTo).');
         }
 

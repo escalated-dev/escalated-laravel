@@ -66,8 +66,6 @@ class SsoController extends Controller
     {
         $this->requireProvider('saml');
 
-        KeepBrowserSession::discard($request);
-
         $response = $this->text($request, 'SAMLResponse');
 
         try {
@@ -90,11 +88,7 @@ class SsoController extends Controller
         $provider = $this->sso->getProvider();
         abort_unless(in_array($provider, ['saml', 'jwt'], true), 404);
 
-        KeepBrowserSession::discard($request);
-
         $token = $this->text($request, 'token');
-        // Laravel notes the current URL in the session. Leave the token out.
-        $request->server->set('QUERY_STRING', '');
 
         try {
             $opened = $this->handoff->open($request, $provider, $token);
@@ -130,8 +124,6 @@ class SsoController extends Controller
     public function jwtCallback(Request $request): RedirectResponse|Response
     {
         $this->requireProvider('jwt');
-
-        KeepBrowserSession::discard($request);
 
         $token = $this->text($request, 'jwt');
         if (! $this->jwtNeedsState()) {
