@@ -110,8 +110,9 @@ class ApiToken extends Model
         return $rotated ? $plainText : null;
     }
 
+    /** From the write connection: a read replica may still have a revoked token, and miss a new one. */
     public static function findByPlainText(string $plainText): ?static
     {
-        return static::where('token', hash('sha256', $plainText))->first();
+        return static::query()->useWritePdo()->where('token', hash('sha256', $plainText))->first();
     }
 }

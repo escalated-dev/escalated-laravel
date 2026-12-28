@@ -8,6 +8,7 @@ use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Escalated\Laravel\Tests\Fixtures\VerifiableTestUser;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
+use Illuminate\Cache\Events\KeyForgotten;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -605,12 +606,14 @@ it('keeps a new account verified when the host verifies it on creation', functio
     expect(TestUser::where('email', 'new@example.com')->firstOrFail()->email_verified_at)->not->toBeNull();
 });
 
-it('marks a changed email unverified when the verification date was not loaded', function () {
+it('marks a changed email unverified when the verification date was not loaded', function (bool $reloaded) {
     $user = mobileRefreshUser();
     $user->forceFill(['email_verified_at' => now()])->save();
     $headers = mobileProfileHeaders($user);
     TestUser::addGlobalScope('partial', fn ($query) => $query->select(['id', 'name', 'email', 'password']));
-    TestUser::updated(fn (TestUser $user) => $user->setRawAttributes((array) DB::table('users')->find($user->getKey())));
+    if ($reloaded) {
+        TestUser::updated(fn (TestUser $user) => $user->setRawAttributes((array) DB::table('users')->find($user->getKey())));
+    }
 
     try {
         $this->putJson('/support/api/v1/mobile/auth/profile', [
@@ -623,4 +626,50 @@ it('marks a changed email unverified when the verification date was not loaded',
 
     $row = DB::table('users')->find($user->id);
     expect($row->email)->toBe('changed@example.com')->and($row->email_verified_at)->toBeNull();
+})->with(['nor later' => false, 'until an observer reloads the user' => true]);
+
+it('refuses an email change when the password is reset after it was checked', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    // The attempts are cleared once the password was right.
+    Event::listen(KeyForgotten::class, function (KeyForgotten $event) use ($user) {
+        if (str_starts_with($event->key, 'escalated_mobile_password:')) {
+            DB::table('users')->where('id', $user->id)->update(['password' => bcrypt('new-password')]);
+        }
+    });
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertJsonValidationErrors('current_password');
+
+    expect($user->fresh()->email)->toBe($user->email)
+        ->and(Hash::check('new-password', $user->fresh()->password))->toBeTrue();
+});
+
+it('refuses an email change of an account whose password is not a hash', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    DB::table('users')->where('id', $user->id)->update(['password' => 'disabled']);
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertJsonValidationErrors('current_password');
+});
+
+it('announces nothing when the host cancels saving an account', function () {
+    Event::fake([Registered::class]);
+    TestUser::creating(fn (TestUser $user) => $user->name !== 'Refused');
+    TestUser::updating(fn () => false);
+
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'Refused', 'email' => 'new@example.com', 'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertUnprocessable();
+    Event::assertNotDispatched(Registered::class);
+    expect(ApiToken::count())->toBe(0);
+
+    $headers = mobileProfileHeaders(mobileRefreshUser());
+    $this->putJson('/support/api/v1/mobile/auth/profile', ['name' => 'Changed'], $headers)->assertUnprocessable();
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertUnprocessable();
 });

@@ -35,7 +35,7 @@ class ResolveTenant
                 // The only unscoped token read: an opaque credential hash, never
                 // a user-supplied tenant ID or an ordinary token-list query.
                 $row = Escalated::db()->table(Escalated::table('api_tokens'))
-                    ->where('token', hash('sha256', $bearer))->first();
+                    ->useWritePdo()->where('token', hash('sha256', $bearer))->first();
                 abort_unless($row, 401);
                 $token = (new ApiToken)->newFromBuilder((array) $row);
                 abort_if($token->isExpired(), 401);

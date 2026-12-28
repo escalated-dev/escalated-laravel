@@ -86,11 +86,13 @@ switched off, none of them are registered. The staff REST API is unaffected.
   `email_verified_at` is cleared, and a user model implementing
   `MustVerifyEmail` is sent its verification mail. A user model on which
   `email` is not fillable refuses the change (422).
-- Registration fires Laravel's `Registered` event. Email addresses are unique
-  whatever their letter case. If a listener replaces the new user's password,
-  the account is created but the answer is 422 without a token. Mobile requests for one address wait for each
-  other through a cache lock, so servers must share a cache store. Accounts
-  created elsewhere (your own pages, SSO) do not take that lock.
+- Registration fires Laravel's `Registered` event. If a listener replaces the
+  new user's password, the account is created but the answer is 422 without a
+  token.
+- Email addresses are unique whatever their letter case (on SQLite, for ASCII
+  letters only). Mobile requests for one address wait for each other through a
+  cache lock, so servers must share a cache store. Accounts created elsewhere
+  (your own pages, SSO) do not take that lock.
 - With `MustVerifyEmail`, mail to the help desk from an unverified account's
   address opens a guest ticket, not one of that account's. That includes
   replies to the account's existing tickets.

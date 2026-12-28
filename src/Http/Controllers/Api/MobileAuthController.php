@@ -165,11 +165,11 @@ class MobileAuthController extends Controller
             if (($retryAfter = $this->confirmPassword($request, $user)) !== null) {
                 return $this->tooManyAttempts($retryAfter);
             }
-            if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
+            if (($retryAfter = $this->saveWithUniqueEmail($user, (string) $request->input('current_password'))) !== null) {
                 return $this->tooManyAttempts($retryAfter);
             }
         } else {
-            $user->save();
+            $this->saveOrFail($user, 'name');
         }
 
         if ($emailChanges && $user instanceof MustVerifyEmail) {
@@ -209,29 +209,41 @@ class MobileAuthController extends Controller
      * lower case, so two mobile requests cannot both take it. Accounts the
      * host creates elsewhere do not use this lock. Seconds to wait while
      * another request holds it, null when saved. An existing user's address
-     * is saved unverified.
+     * is saved unverified, and only if $currentPassword is still right.
      *
      * @throws ValidationException
      */
-    protected function saveWithUniqueEmail(Model $user): ?int
+    protected function saveWithUniqueEmail(Model $user, string $currentPassword = ''): ?int
     {
         $email = (string) $user->getAttribute('email');
 
         try {
-            Cache::lock('escalated:mobile-email:'.hash('sha256', Str::lower($email)), 10)->block(3, function () use ($user, $email) {
+            Cache::lock('escalated:mobile-email:'.hash('sha256', Str::lower($email)), 10)->block(3, function () use ($user, $email, $currentPassword) {
                 Validator::make(['email' => $email], ['email' => ['bail', ...$this->uniqueEmail($user)]])->validate();
-                $user->getConnection()->transaction(function () use ($user) {
-                    $existed = $user->exists;
-                    if ($existed && array_key_exists('email_verified_at', $user->getAttributes())) {
-                        // As it is now, for observers: the old address may
-                        // have been verified since.
-                        $current = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
-                        $user->forceFill(['email_verified_at' => $current?->getAttribute('email_verified_at')])
+                $user->getConnection()->transaction(function () use ($user, $currentPassword) {
+                    if (! $user->exists) {
+                        $this->saveOrFail($user, 'email');
+
+                        return;
+                    }
+
+                    // The whole row as it is now: a reset may have replaced
+                    // the password since it was checked, and a host scope may
+                    // have left columns out of $user.
+                    $current = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
+                    if (! $this->passwordMatches($currentPassword, (string) $current?->getAttribute('password'))) {
+                        throw ValidationException::withMessages(['current_password' => __('validation.current_password')]);
+                    }
+
+                    $verifiable = array_key_exists('email_verified_at', $current->getAttributes());
+                    if ($verifiable) {
+                        // The real date, for observers.
+                        $user->forceFill(['email_verified_at' => $current->getAttribute('email_verified_at')])
                             ->syncOriginalAttribute('email_verified_at')
                             ->forceFill(['email_verified_at' => null]);
                     }
-                    $user->save();
-                    if ($existed && $user->wasChanged('email') && array_key_exists('email_verified_at', $user->getAttributes())) {
+                    $this->saveOrFail($user, 'email');
+                    if ($verifiable && $user->wasChanged('email')) {
                         // save() leaves out a value that was null already,
                         // and an observer may have verified the old address.
                         $user->newQueryWithoutScopes()->whereKey($user->getKey())->toBase()->update(['email_verified_at' => null]);
@@ -243,6 +255,20 @@ class MobileAuthController extends Controller
         }
 
         return null;
+    }
+
+    /** @throws ValidationException when a host observer cancels the save */
+    protected function saveOrFail(Model $user, string $field): void
+    {
+        if (! $user->save()) {
+            throw ValidationException::withMessages([$field => 'The account could not be saved.']);
+        }
+    }
+
+    /** False too for a stored value that is not a hash: the hasher throws on those. */
+    protected function passwordMatches(string $password, string $hash): bool
+    {
+        return $hash !== '' && rescue(fn () => Hash::check($password, $hash), false, report: false);
     }
 
     /**
@@ -261,8 +287,7 @@ class MobileAuthController extends Controller
             return $limiter->availableIn($key);
         }
 
-        $hash = $this->currentPasswordHash($user);
-        if ($hash === '' || ! Hash::check($password, $hash)) {
+        if (! $this->passwordMatches($password, $this->currentPasswordHash($user))) {
             throw ValidationException::withMessages(['current_password' => __('validation.current_password')]);
         }
 
@@ -300,8 +325,7 @@ class MobileAuthController extends Controller
         $token = ApiToken::createToken($user, $name, ['customer'], $this->configuredExpiry());
 
         $current = $this->currentPasswordHash($user);
-        // The hasher throws on a value that is not one of its hashes.
-        if ($current !== $hash && ! rescue(fn () => Hash::check($password, $current), false, report: false)) {
+        if ($current !== $hash && ! $this->passwordMatches($password, $current)) {
             $token['token']->delete();
 
             return null;

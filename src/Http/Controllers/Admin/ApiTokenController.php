@@ -89,24 +89,25 @@ class ApiTokenController extends Controller
 
     public function update(Request $request, int $id): RedirectResponse
     {
-        // From the write connection: the check below compares with the
-        // abilities the token has now.
-        $token = ApiToken::query()->useWritePdo()->findOrFail($id);
-
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
             'abilities' => 'sometimes|array',
             'abilities.*' => 'string|in:agent,admin,*',
         ]);
 
-        // Adding abilities is as good as a new token; a rename or fewer
-        // abilities needs no check.
-        $current = $token->abilities ?? [];
-        if (! in_array('*', $current, true) && array_diff($validated['abilities'] ?? [], $current) !== []) {
-            $this->ensureMayActAs($request, $token->tokenable, 'abilities');
-        }
+        // Locked, so the abilities compared are the ones replaced.
+        Escalated::db()->transaction(function () use ($request, $id, $validated) {
+            $token = ApiToken::query()->lockForUpdate()->findOrFail($id);
 
-        $token->update($validated);
+            // Adding abilities is as good as a new token; a rename or fewer
+            // abilities needs no check.
+            $current = $token->abilities ?? [];
+            if (! in_array('*', $current, true) && array_diff($validated['abilities'] ?? [], $current) !== []) {
+                $this->ensureMayActAs($request, $token->tokenable, 'abilities');
+            }
+
+            $token->update($validated);
+        });
 
         return back()->with('success', 'Token updated.');
     }

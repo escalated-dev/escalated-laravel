@@ -268,3 +268,19 @@ it('adds no abilities to a token of another kind of user', function () {
         ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
         ->assertSessionHasErrors('abilities');
 });
+
+it('compares and saves the abilities of a token in one transaction', function () {
+    $token = ApiToken::createToken(adminUser(), 'Token', ['agent'])['token'];
+    $outside = DB::transactionLevel();
+    $levels = [];
+    ApiToken::retrieved(function () use (&$levels) {
+        $levels[] = DB::transactionLevel();
+    });
+    ApiToken::updating(function () use (&$levels) {
+        $levels[] = DB::transactionLevel();
+    });
+
+    $this->actingAs(adminUser())->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['admin']])->assertSessionHasNoErrors();
+
+    expect($levels)->toBe([$outside + 1, $outside + 1]);
+});

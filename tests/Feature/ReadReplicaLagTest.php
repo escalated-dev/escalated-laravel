@@ -201,3 +201,27 @@ it('gives no API token to a user the tenant can no longer see', function () {
         ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
         ->assertSessionHasErrors('abilities');
 });
+
+it('goes by the mobile tokens as they are now', function (bool $tenancy) {
+    $user = replicaUser();
+    if ($tenancy) {
+        $resolver = new TestTenantResolver;
+        $resolver->members = ['a' => [$user->id]];
+        app()->instance(TenantResolver::class, $resolver);
+        config(['escalated.tenancy.enabled' => true]);
+        replicate($this->files);
+    }
+    $create = fn () => ApiToken::createToken($user, 'Mobile Login', ['customer']);
+    [$kept, $rotated] = $tenancy ? app(TenantContext::class)->run('a', fn () => [$create(), $create()]) : [$create(), $create()];
+    replicate($this->files);
+    $me = fn (string $token) => $this->getJson('/support/api/v1/mobile/auth/me', ['Authorization' => 'Bearer '.$token]);
+    $me($kept['plainTextToken'])->assertOk();
+
+    $rotate = fn () => $rotated['token']->rotate(null);
+    $new = $tenancy ? app(TenantContext::class)->run('a', $rotate) : $rotate();
+    $me($rotated['plainTextToken'])->assertUnauthorized();
+    $me($new)->assertOk();
+
+    event(new PasswordReset($user));
+    $me($kept['plainTextToken'])->assertUnauthorized();
+})->with(['without tenants' => false, 'with tenants' => true]);
