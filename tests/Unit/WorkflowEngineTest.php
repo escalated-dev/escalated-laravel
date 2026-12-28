@@ -4,6 +4,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Models\DelayedAction;
 use Escalated\Laravel\Models\Department;
+use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
@@ -1146,4 +1147,21 @@ it('applies the listed requester fields to guest tickets', function () {
     config(['escalated.workflows.condition_fields.requester' => ['name']]);
     expect($this->engine->resolveFieldValue('requester.email', $ticket))->toBeNull()
         ->and($this->engine->resolveFieldValue('requester.name', $ticket))->toBe('Gina');
+});
+
+it('assigns after the department change when a workflow applies a macro', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    config(['escalated.visibility' => 'department']);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $agent = $this->createAgent();
+    $to->agents()->attach($agent->id);
+    $ticket = Ticket::factory()->create(['department_id' => $from->id, 'assigned_to' => null]);
+    $macro = Macro::create(['name' => 'Hand over', 'actions' => [
+        ['type' => 'assign', 'value' => $agent->id],
+        ['type' => 'department', 'value' => $to->id],
+    ], 'is_shared' => true]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, ['type' => 'apply_macro', 'value' => $macro->id]);
+
+    expect($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $to->id, 'assigned_to' => $agent->id]);
 });

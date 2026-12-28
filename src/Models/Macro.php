@@ -31,6 +31,23 @@ class Macro extends Model
         return $this->belongsTo(Escalated::userModel(), 'created_by');
     }
 
+    /**
+     * The actions in the order they run: as written, except that an assignment
+     * waits for the last department change, so nobody is assigned the ticket
+     * in a department they were not checked against.
+     */
+    public function orderedActions(): array
+    {
+        $actions = array_values($this->actions);
+        $types = array_map(fn ($action) => $action['type'] ?? null, $actions);
+        $moved = array_keys($types, 'department', true);
+        $end = $moved === [] ? 0 : end($moved) + 1;
+        [$assignments, $others] = collect(array_slice($actions, 0, $end))
+            ->partition(fn ($action) => ($action['type'] ?? null) === 'assign');
+
+        return [...$others->values(), ...$assignments->values(), ...array_slice($actions, $end)];
+    }
+
     public function scopeShared($query)
     {
         return $query->where('is_shared', true);

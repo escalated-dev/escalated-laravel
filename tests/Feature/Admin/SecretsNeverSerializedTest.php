@@ -448,3 +448,18 @@ it('locks the stored settings before it reads them', function () {
     expect($queries[0])->toBe('update')->and($queries[1])->toBe('select')
         ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
 });
+
+it('keeps none of the settings when a model observer refuses one', function (string $event, bool $stored) {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    if ($stored) {
+        EscalatedSettings::set('imap_password', 'stored-password');
+    }
+    EscalatedSettings::{$event}(fn ($setting) => $setting->key === 'imap_password' ? false : null);
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'mail.example.net', 'imap_password' => 'new-password'])
+        ->assertSessionHasErrors('imap_password');
+
+    expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
+        ->and(EscalatedSettings::get('imap_password'))->toBe($stored ? 'stored-password' : null);
+})->with(['changed' => ['updating', true], 'new' => ['creating', false]]);

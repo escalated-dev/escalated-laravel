@@ -13,6 +13,7 @@ use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\SideConversation;
+use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TicketLink;
 use Escalated\Laravel\Policies\TicketPolicy;
@@ -758,3 +759,23 @@ it('checks a macro assignee against the ticket as the actions before the assignm
     expect($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $to->id, 'assigned_to' => $agent->id])
         ->and($ticket->fresh()->{$type}->value)->toBe($value);
 })->with(['priority' => ['priority', 'high'], 'status' => ['status', 'in_progress']]);
+
+it('checks a macro assignee against the tags the macro has added by then', function () {
+    $admin = $this->createAdmin();
+    $agent = $this->createAgent();
+    $tag = Tag::factory()->create(['name' => 'Restricted']);
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && $user->is($agent)
+        && ($arguments[0] ?? null) instanceof Ticket && $arguments[0]->tags->contains('name', 'Restricted') ? false : null);
+    $ticket = Ticket::factory()->create(['assigned_to' => null]);
+    $apply = fn (array $actions) => $this->actingAs($admin)->post(route('escalated.agent.tickets.macro', $ticket->reference), [
+        'macro_id' => Macro::create(['name' => 'Hand over', 'actions' => $actions, 'is_shared' => true, 'created_by' => $admin->id])->id,
+    ]);
+    $assign = ['type' => 'assign', 'value' => $agent->id];
+    $label = ['type' => 'tags', 'value' => [$tag->id]];
+
+    $apply([$label, $assign])->assertSessionHasErrors('agent_id');
+    expect($ticket->tags()->count())->toBe(0)->and($ticket->fresh()->assigned_to)->toBeNull();
+
+    $apply([$assign, $label])->assertSessionHasNoErrors();
+    expect($ticket->tags()->count())->toBe(1)->and($ticket->fresh()->assigned_to)->toBe($agent->id);
+});

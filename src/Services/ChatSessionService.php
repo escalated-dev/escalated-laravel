@@ -136,17 +136,17 @@ class ChatSessionService
         $agent = Escalated::findUser($agentId);
 
         // The ticket may have moved since the session was loaded, so both are
-        // read again and locked, the ticket first as in a transfer.
+        // read again and locked.
         $ticket = Escalated::db()->transaction(function () use ($session, $agent, $agentId) {
-            $ticket = $this->currentTicket($session, lock: true);
-            $waiting = ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)->lockForUpdate()->find($session->getKey());
+            [$ticket, $current] = $this->lockChat($session);
 
             if (! $agent || ! $ticket || ! app(AssignmentService::class)->canTake($agent, $ticket)) {
                 throw new InvalidAssigneeException('Only staff who can see the ticket can accept this chat.');
             }
-            if (! $waiting?->claim($agentId)) {
+            if ($current?->status !== ChatSessionStatus::Waiting) {
                 return null;
             }
+            $this->ensureSaved($current->claim($agentId));
             $ticket->fill(['assigned_to' => $agentId]);
             $this->ensureSaved(Ticket::withoutUpdatedEvent(fn () => $ticket->save()));
 
@@ -167,6 +167,20 @@ class ChatSessionService
         });
 
         return true;
+    }
+
+    /**
+     * The session's ticket and the session as stored now, locked until the
+     * transaction ends, always in this order.
+     *
+     * @return array{0: ?Ticket, 1: ?ChatSession}
+     */
+    protected function lockChat(ChatSession $session): array
+    {
+        return [
+            $this->currentTicket($session, lock: true),
+            ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)->lockForUpdate()->find($session->getKey()),
+        ];
     }
 
     /** The session's ticket as stored now, whether or not the signed-in user may see it. */
@@ -230,13 +244,6 @@ class ChatSessionService
      */
     public function transferChat(ChatSession $session, int|string|null $toAgentId = null, int|string|null $toDepartmentId = null): void
     {
-        $fromAgentId = $session->agent_id;
-        $ticket = $session->ticket;
-
-        if ($toAgentId) {
-            app(AssignmentService::class)->ensureAssignable($ticket, $toAgentId, $toDepartmentId);
-        }
-
         $ticketUpdates = $toDepartmentId ? ['department_id' => $toDepartmentId] : [];
         $sessionUpdates = [];
 
@@ -248,14 +255,26 @@ class ChatSessionService
             $sessionUpdates = ['agent_id' => null, 'status' => ChatSessionStatus::Waiting];
         }
 
-        $ticket->fill($ticketUpdates);
-        $ticketChanged = $ticket->isDirty();
-
         // Saved together, and announced only once both are.
-        Escalated::db()->transaction(function () use ($session, $ticket, $sessionUpdates) {
+        [$ticket, $ticketChanged, $fromAgentId] = Escalated::db()->transaction(function () use ($session, $ticketUpdates, $sessionUpdates, $toAgentId, $toDepartmentId) {
+            [$ticket, $current] = $this->lockChat($session);
+            $this->ensureSaved($ticket && $current);
+            $fromAgentId = $current->agent_id;
+
+            if ($toAgentId) {
+                app(AssignmentService::class)->ensureAssignable($ticket, $toAgentId, $toDepartmentId);
+            }
+
+            $ticket->fill($ticketUpdates);
+            $ticketChanged = $ticket->isDirty();
             $this->ensureSaved(Ticket::withoutUpdatedEvent(fn () => $ticket->save()));
-            $this->ensureSaved($session->update($sessionUpdates));
-        });
+            $this->ensureSaved($current->update($sessionUpdates));
+
+            return [$ticket, $ticketChanged, $fromAgentId];
+        }, 3);
+
+        $session->refresh();
+        $session->setRelation('ticket', $ticket);
 
         $this->afterCommit($ticket, function () use ($session, $ticket, $ticketChanged, $fromAgentId, $toAgentId, $toDepartmentId) {
             $session->refresh();
@@ -265,15 +284,17 @@ class ChatSessionService
             $ticket = $current ?? $ticket;
             $session->setRelation('ticket', $ticket);
 
-            if ($ticketChanged) {
-                TicketUpdated::dispatch($ticket);
-            }
             ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
 
             if (! $toAgentId && $toDepartmentId && $current
                 && $session->status === ChatSessionStatus::Waiting
                 && (string) $current->department_id === (string) $toDepartmentId) {
-                $this->routingService->evaluateRouting($session);
+                $ticketChanged = $this->routingService->route($session) || $ticketChanged;
+            }
+
+            // After routing, so the ticket is announced once, with its agent.
+            if ($ticketChanged) {
+                TicketUpdated::dispatch($ticket);
             }
         });
     }

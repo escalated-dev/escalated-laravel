@@ -5,6 +5,8 @@ namespace Escalated\Laravel\Services;
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Enums\RoutingStrategy;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Events\TicketUpdated;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
@@ -60,19 +62,49 @@ class ChatRoutingService
      */
     public function evaluateRouting(ChatSession $session): void
     {
+        if ($this->route($session)) {
+            TicketUpdated::dispatch($session->ticket);
+        }
+    }
+
+    /**
+     * evaluateRouting() without announcing the ticket, for a caller that does.
+     * Returns whether the ticket got another agent.
+     */
+    public function route(ChatSession $session): bool
+    {
         // Kept here: claiming reloads the session, and the signed-in agent
         // may not see a ticket they just moved to another department.
         $ticket = $session->ticket;
 
         if (! $ticket) {
-            return;
+            return false;
         }
 
         $agent = $this->findAvailableAgent($ticket->department_id, $ticket);
 
-        if ($agent && $session->claim($agent->getKey())) {
-            $ticket->update(['assigned_to' => $agent->getKey()]);
+        if (! $agent) {
+            return false;
         }
+
+        $ticket->fill(['assigned_to' => $agent->getKey()]);
+        $changed = $ticket->isDirty();
+
+        try {
+            // The ticket first, as accepting and transferring lock them.
+            Escalated::db()->transaction(function () use ($session, $ticket, $agent) {
+                if (! Ticket::withoutUpdatedEvent(fn () => $ticket->save()) || ! $session->claim($agent->getKey())) {
+                    throw new InvalidAssigneeException('The chat could not be given to this agent.');
+                }
+            });
+        } catch (InvalidAssigneeException) {
+            // Taken by someone else, or refused by a model observer.
+            $ticket->refresh();
+            $changed = false;
+        }
+        $session->setRelation('ticket', $ticket);
+
+        return $changed;
     }
 
     /**

@@ -789,7 +789,7 @@ class WorkflowEngine
             return;
         }
 
-        foreach ($macro->actions as $action) {
+        foreach ($macro->orderedActions() as $action) {
             $type = $action['type'] ?? null;
             $actionValue = $action['value'] ?? null;
 

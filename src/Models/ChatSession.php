@@ -74,18 +74,23 @@ class ChatSession extends Model
     }
 
     /**
-     * Give the chat to an agent if it is still waiting. The check and the
-     * write are one statement, so only one of two agents can get it.
+     * Give the chat to an agent if it is still waiting. The row is locked for
+     * the check and the save, so only one of two agents can get it. Also false
+     * when a model observer refuses the save.
      */
     public function claim(int|string $agentId): bool
     {
-        $claimed = $this->newQueryWithoutScopes()->waiting()->whereKey($this->getKey())->update([
-            'agent_id' => $agentId,
-            'status' => ChatSessionStatus::Active->value,
-        ]);
+        $claimed = $this->getConnection()->transaction(function () use ($agentId) {
+            $current = $this->newQueryWithoutScopes()->waiting()->lockForUpdate()->find($this->getKey());
+
+            return $current !== null && $current->update([
+                'agent_id' => $agentId,
+                'status' => ChatSessionStatus::Active,
+            ]);
+        }, 3);
         $this->refresh();
 
-        return $claimed === 1;
+        return $claimed;
     }
 
     protected static function newFactory(): ChatSessionFactory

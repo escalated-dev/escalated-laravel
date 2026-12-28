@@ -8,6 +8,7 @@ use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\Macro;
+use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\RoutePermissions;
@@ -36,7 +37,7 @@ class MacroService
     {
         $this->authorize($macro, $ticket, $causer);
 
-        foreach ($this->ordered($macro->actions) as $action) {
+        foreach ($macro->orderedActions() as $action) {
             $type = $action['type'] ?? null;
             $value = $action['value'] ?? null;
 
@@ -100,33 +101,17 @@ class MacroService
         }
 
         $projected = clone $ticket;
-        foreach ($this->ordered($macro->actions) as $action) {
+        foreach ($macro->orderedActions() as $action) {
             $value = $action['value'] ?? null;
 
             match ($action['type'] ?? null) {
                 'status' => $projected->status = TicketStatus::from($value),
                 'priority' => $projected->priority = TicketPriority::from($value),
+                'tags' => $projected->setRelation('tags', $projected->tags->merge(Tag::findMany((array) $value))),
                 'department' => $projected->unsetRelation('department')->department_id = (int) $value,
                 'assign' => $this->assignmentService->ensureAssignableByDriver($projected, $value),
                 default => null,
             };
         }
-    }
-
-    /**
-     * The actions in the order they run: as written, except that an assignment
-     * waits for the last department change, so nobody is assigned the ticket
-     * in a department they were not checked against.
-     */
-    protected function ordered(array $actions): array
-    {
-        $actions = array_values($actions);
-        $types = array_map(fn ($action) => $action['type'] ?? null, $actions);
-        $moved = array_keys($types, 'department', true);
-        $end = $moved === [] ? 0 : end($moved) + 1;
-        [$assignments, $others] = collect(array_slice($actions, 0, $end))
-            ->partition(fn ($action) => ($action['type'] ?? null) === 'assign');
-
-        return [...$others->values(), ...$assignments->values(), ...array_slice($actions, $end)];
     }
 }

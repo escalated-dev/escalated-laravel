@@ -541,6 +541,7 @@ it('keeps nothing of an accept or a transfer when a model refuses to be saved', 
     Event::assertNotDispatched(ChatTransferred::class);
 })->with([
     'accept, ticket' => ['accept', Ticket::class],
+    'accept, chat' => ['accept', ChatSession::class],
     'transfer, ticket' => ['transfer', Ticket::class],
     'transfer, chat' => ['transfer', ChatSession::class],
 ]);
@@ -552,4 +553,37 @@ it('does not count the chat of a deleted ticket against an agent', function () {
     $deleted->ticket->delete();
 
     expect(app(ChatRoutingService::class)->getAgentChatCount($agent->id))->toBe(1);
+});
+
+it('checks a transfer against the ticket as it is stored now', function () {
+    config(['escalated.visibility' => 'department']);
+    [$from, $other] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $target = $this->createAgent();
+    $from->agents()->attach($target);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    $stale = ChatSession::with('ticket')->find($session->id);
+    Ticket::query()->whereKey($session->ticket_id)->toBase()->update(['department_id' => $other->id]);
+
+    expect(fn () => app(ChatSessionService::class)->transferChat($stale, $target->id))->toThrow(InvalidAssigneeException::class)
+        ->and($session->fresh()->agent_id)->toBe($owner->id)
+        ->and($session->fresh()->ticket->assigned_to)->toBe($owner->id);
+    Event::assertNotDispatched(ChatTransferred::class);
+});
+
+it('announces a transfer that is routed at once with the agent who gets it', function () {
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $new = $this->createAgent();
+    AgentProfile::forUser($new->id)->update(['chat_status' => ChatStatus::Online]);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    $seen = [];
+    Event::listen(TicketUpdated::class, function (TicketUpdated $event) use (&$seen, $session) {
+        $seen[] = [$event->ticket->department_id, $event->ticket->assigned_to, $session->fresh()->agent_id];
+    });
+
+    $this->actingAs($owner)->postJson(route('escalated.agent.chat.transfer', $session), ['department_id' => $to->id])->assertOk();
+
+    expect($seen)->toBe([[$to->id, $new->id, $new->id]]);
+    Event::assertDispatchedTimes(ChatTransferred::class, 1);
 });

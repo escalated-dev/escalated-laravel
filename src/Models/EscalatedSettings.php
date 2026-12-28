@@ -54,12 +54,14 @@ class EscalatedSettings extends Model
     }
 
     /**
-     * Set a setting value by key.
+     * Set a setting value by key. False when a model observer refused it.
      */
-    public static function set(string $key, mixed $value): void
+    public static function set(string $key, mixed $value): bool
     {
-        static::updateOrCreate(['key' => $key], ['value' => (string) $value]);
+        $setting = static::updateOrCreate(['key' => $key], ['value' => (string) $value]);
         static::flushCache();
+
+        return $setting->exists && ! $setting->isDirty();
     }
 
     /**

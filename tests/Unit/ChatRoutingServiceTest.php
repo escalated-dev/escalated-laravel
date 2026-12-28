@@ -6,6 +6,7 @@ use Escalated\Laravel\Enums\RoutingStrategy;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Events\ChatAssigned;
 use Escalated\Laravel\Events\ChatStarted;
+use Escalated\Laravel\Events\TicketUpdated;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
@@ -199,4 +200,38 @@ it('routes to the agent who had a chat the longest ago', function () {
 
     $third = onlineAgent($this->createAgent(['email' => 'third@example.com']));
     expect(app(ChatRoutingService::class)->findAvailableAgent()->id)->toBe($third->id);
+});
+
+it('leaves a chat waiting when a model observer refuses to give it to the agent', function (string $model) {
+    $agent = $this->createAgent();
+    AgentProfile::forUser($agent->id)->update(['chat_status' => ChatStatus::Online]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null]);
+    $session = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id]);
+    $model::updating(fn () => false);
+    $updated = 0;
+    Event::listen(TicketUpdated::class, function () use (&$updated) {
+        $updated++;
+    });
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($session->fresh()->only(['agent_id', 'status']))->toBe(['agent_id' => null, 'status' => ChatSessionStatus::Waiting])
+        ->and($ticket->fresh()->assigned_to)->toBeNull()
+        ->and($session->ticket->assigned_to)->toBeNull()
+        ->and($updated)->toBe(0);
+})->with(['ticket' => [Ticket::class], 'chat' => [ChatSession::class]]);
+
+it('announces the ticket of a routed chat once both are saved', function () {
+    $agent = $this->createAgent();
+    AgentProfile::forUser($agent->id)->update(['chat_status' => ChatStatus::Online]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null]);
+    $session = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id]);
+    $seen = [];
+    Event::listen(TicketUpdated::class, function (TicketUpdated $event) use (&$seen, $session) {
+        $seen[] = [$event->ticket->assigned_to, $session->fresh()->agent_id];
+    });
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($seen)->toBe([[$agent->id, $agent->id]]);
 });

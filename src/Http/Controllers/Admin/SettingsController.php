@@ -164,7 +164,9 @@ class SettingsController extends Controller
                     $value = implode(', ', InboundEmailSettings::parseDomains($value));
                 }
 
-                EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value);
+                if (! EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value)) {
+                    throw ValidationException::withMessages([$key => 'This setting could not be saved.']);
+                }
             }
         });
 

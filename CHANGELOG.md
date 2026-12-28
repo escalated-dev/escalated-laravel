@@ -13,11 +13,12 @@ All notable changes to this project will be documented in this file.
 - Security: a macro is refused, and changes nothing, when the user lacks permission for one of its actions or its assignee cannot see the ticket. An assignment in a macro runs after its department changes.
 - Security: ticket links show and accept only tickets the user may view. Links to deleted tickets are no longer listed.
 - Security: with roles and permissions on, shared macros need `macro.manage`, and notes sent through the API or chat need `reply.create_internal`.
-- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together.
+- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together or, when one cannot be saved, not at all.
 - Security: notes, side conversations and ticket links can be changed only through their own ticket.
 - Ticket lists return at most 100 tickets per page.
 - Unsnoozing a ticket keeps a status set while it was snoozed.
 - A waiting chat goes to one agent when two accept it at once.
+- A workflow that applies a macro runs the macro's assignments after its department changes, as agents' macros do.
 - Accepting or transferring a chat saves the chat and its ticket together and sends one ticket update, or answers 422 and changes nothing when either cannot be saved.
 - Automatic assignment and chat routing count all of an agent's tickets and chats, including ones the signed-in user cannot see. Chats of deleted tickets no longer count.
 - Snoozing a ticket from the admin panel works again.
