@@ -244,4 +244,19 @@ it('accepts the bearer scheme in any letter case', function () {
         $this->getJson(route('escalated.api.mobile.kb.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
         $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
     }
+
+    config(['escalated.tenancy.enabled' => false]);
+    $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => 'Basic Bearer '.$this->tokenA])->assertUnauthorized();
+});
+
+it('goes by the token when the host signed in someone from outside the account', function () {
+    tenantArticles($this->context, false);
+    $url = route('escalated.api.mobile.kb.index');
+    $this->actingAs($this->agentB);
+
+    foreach ([null, 'a'] as $selected) {
+        $this->resolver->selected = $selected;
+        $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    }
+    $this->withToken('wrong')->getJson($url)->assertForbidden();
 });

@@ -41,7 +41,7 @@ class OptionalApiToken
         // Checked before signing in, which also records the token's use.
         if ($token && ! $token->isExpired() && ($owner = $token->tokenable) && self::accepts($token, $owner)) {
             // Sets the user and `api_token`.
-            $this->authenticator->handle($request, fn () => response()->noContent());
+            $this->authenticator->signIn($request, $token, $owner);
         }
 
         return $next($request);

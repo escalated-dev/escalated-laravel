@@ -57,7 +57,8 @@ class ResolveTenant
             }
             $context->set($hostTenant ?? $tokenTenant);
             $context->id(); // Missing host routing/context always fails closed.
-            if ($request->user() !== null) {
+            // An accepted optional token replaces the host's user, and its owner was checked.
+            if (! ($optionalToken && $tokenTenant !== null) && $request->user() !== null) {
                 abort_unless($request->user() instanceof Model && $context->canAccess($request->user()), 403);
             }
 
