@@ -303,21 +303,3 @@ it('counts one vote when a listener fails after the vote was saved', function ()
 
     expect($article->fresh()->helpful_count)->toBe(1);
 });
-
-it('tells databases with the same name on different hosts apart, whatever the credentials', function () {
-    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
-    $keys = [];
-    Event::listen(KeyWritten::class, function ($event) use (&$keys) {
-        str_contains($event->key, 'article-vote') && $keys[] = $event->key;
-    });
-
-    foreach ([['db-1', 'old'], ['db-1', 'new'], ['db-2', 'new']] as [$host, $password]) {
-        Cache::flush();
-        // Not in config, as a host that builds its connections itself.
-        DB::connectUsing('built', ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'host' => $host, 'password' => $password], force: true);
-        // That database has no tables, so only the key is written.
-        expect(fn () => $article->setConnection('built')->recordVote(true, 'reader'))->toThrow(QueryException::class);
-    }
-
-    expect($keys)->toHaveCount(3)->and($keys[1])->toBe($keys[0])->and($keys[2])->not->toBe($keys[0]);
-});

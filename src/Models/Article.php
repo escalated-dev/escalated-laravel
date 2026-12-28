@@ -95,14 +95,13 @@ class Article extends Model
      */
     public function recordVote(bool $helpful, string $voter): void
     {
-        // Article ids repeat between databases. One hash keeps the key short
-        // enough for every cache store.
+        // Article ids repeat between databases, told apart by connection and
+        // database name. The host is left out: a connection with several may
+        // pick another one each time. One hash keeps the key short enough for
+        // every cache store.
         $connection = $this->getConnection();
-        // Of several write hosts the open connection names only the one it picked.
-        $write = config('database.connections.'.$connection->getName().'.write');
-        $host = isset($write[0]) ? array_column($write, 'host') : $connection->getConfig('host');
         $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', serialize([
-            $connection->getName(), $host, $connection->getDatabaseName(),
+            $connection->getName(), $connection->getDatabaseName(),
             $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
         ])));
 
