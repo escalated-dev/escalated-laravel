@@ -17,7 +17,7 @@ class AttachmentController
         // Mobile/API clients can use their package token; browser downloads use
         // the host's session. An invalid supplied bearer token never falls back,
         // so this looks for one anywhere in the header.
-        if ($request->bearerToken()) {
+        if ($request->bearerToken() !== null) {
             return app(AuthenticateApiToken::class)->handle($request, fn (Request $request) => $this->download($request, $attachment));
         }
 

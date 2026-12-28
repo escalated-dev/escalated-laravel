@@ -291,7 +291,10 @@ it('never falls back to the session when a download names a bearer token', funct
     $this->resolver->selected = 'a';
     $this->actingAs($this->agentA)->get($url)->assertOk();
 
-    foreach (['Bearer wrong', 'Basic abc, Bearer wrong', 'Basic abc, Bearer '.$this->tokenA] as $header) {
-        $this->actingAs($this->agentA)->get($url, ['Authorization' => $header])->assertUnauthorized();
+    foreach ([true, false] as $tenancy) {
+        config(['escalated.tenancy.enabled' => $tenancy]);
+        foreach (['Bearer wrong', 'Basic abc, Bearer wrong', 'Basic abc, Bearer '.$this->tokenA, 'Bearer wrong, Bearer 0'] as $header) {
+            $this->actingAs($this->agentA)->get($url, ['Authorization' => $header])->assertUnauthorized();
+        }
     }
 });
