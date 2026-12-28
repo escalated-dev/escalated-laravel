@@ -38,7 +38,9 @@ class SsoMessageIds
         $this->prune();
 
         try {
-            $this->table()->insert(['kind' => $kind, 'message_id' => $id, 'expires_at' => $expiresAt]);
+            // PostgreSQL refuses every later query of a transaction in which one
+            // failed, so the insert gets a savepoint if there is one open.
+            Escalated::db()->transaction(fn () => $this->table()->insert(['kind' => $kind, 'message_id' => $id, 'expires_at' => $expiresAt]));
         } catch (QueryException) {
             return false;
         }

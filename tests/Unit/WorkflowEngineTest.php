@@ -11,11 +11,13 @@ use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Models\WorkflowLog;
 use Escalated\Laravel\Notifications\WorkflowNotification;
 use Escalated\Laravel\Services\WorkflowEngine;
+use Escalated\Laravel\Support\OutboundUrlGuard;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 
 beforeEach(function () {
@@ -1084,6 +1086,57 @@ it('mails the workflow notification with the ticket and the message', function (
         ->and($mail->introLines)->toContain('Call them back')
         ->and($mail->actionUrl)->toContain($ticket->reference);
 });
+
+it('connects a send_webhook request to the address it checked', function () {
+    $options = null;
+    Http::fake(function ($request, $sent) use (&$options) {
+        $options = $sent;
+
+        return Http::response('ok');
+    });
+    $engine = new class extends WorkflowEngine
+    {
+        protected function resolveHost(string $host): string
+        {
+            return '93.184.215.14';
+        }
+    };
+
+    $engine->executeAction(engineTestWorkflow(), Ticket::factory()->create(), [
+        'type' => 'send_webhook',
+        'value' => 'https://hooks.example.com/escalated',
+    ]);
+
+    expect($options['curl'][CURLOPT_RESOLVE] ?? null)->toBe(['hooks.example.com:443:93.184.215.14']);
+});
+
+it('sends a webhook to a host name only when the connection can be pinned', function (string $url, bool $sent) {
+    Http::fake();
+    Log::spy();
+    app()->instance(OutboundUrlGuard::class, new class extends OutboundUrlGuard
+    {
+        protected function canPin(): bool
+        {
+            return false;
+        }
+    });
+    $engine = new class extends WorkflowEngine
+    {
+        protected function resolveHost(string $host): string
+        {
+            return '93.184.215.14';
+        }
+    };
+
+    $engine->executeAction(engineTestWorkflow(), Ticket::factory()->create(), ['type' => 'send_webhook', 'value' => $url]);
+
+    if ($sent) {
+        Http::assertSentCount(1);
+    } else {
+        Http::assertNothingSent();
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => str_contains($context['error'] ?? '', 'curl extension'))->once();
+    }
+})->with([['https://hooks.example.com/escalated', false], ['https://93.184.215.14/escalated', true]]);
 
 // --- Requester and department condition fields ---
 

@@ -4,9 +4,18 @@ namespace Escalated\Laravel\Console\Commands;
 
 use Carbon\Carbon;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Models\Attachment;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\GuestVerification;
+use Escalated\Laravel\Models\InboundEmail;
+use Escalated\Laravel\Models\Reply;
+use Escalated\Laravel\Models\SlackInboundEvent;
+use Escalated\Laravel\Models\SlackThread;
+use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\AttachmentService;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder as EloquentBuilder;
+use Illuminate\Database\Query\Builder;
 
 class PurgeExpiredDataCommand extends Command
 {
@@ -43,6 +52,7 @@ class PurgeExpiredDataCommand extends Command
         $this->purgeAttachments($isDryRun, $isForce);
         $this->purgeAuditLogs($isDryRun, $isForce);
         $this->permanentDeleteGraceExpired($isDryRun);
+        $this->removeDetachedAttachments($isDryRun);
         $expiredProofs = GuestVerification::where('expires_at', '<=', now());
         $this->line('Expired guest verification records: '.$expiredProofs->count());
         if (! $isDryRun) {
@@ -78,12 +88,8 @@ class PurgeExpiredDataCommand extends Command
 
         if (! $dryRun && $count > 0) {
             if ($force) {
-                Escalated::query($table)
-                    ->where('status', 'closed')
-                    ->where('closed_at', '<', $cutoff)
-                    ->whereNull('deleted_at')
-                    ->delete();
-                $this->info("Permanently deleted {$count} closed tickets.");
+                $removed = $this->removeTickets($query);
+                $this->info("Permanently deleted {$removed} closed tickets.");
             } else {
                 Escalated::query($table)
                     ->where('status', 'closed')
@@ -122,10 +128,8 @@ class PurgeExpiredDataCommand extends Command
         $this->line("Attachments: {$count} records older than {$days} days.");
 
         if (! $dryRun && $count > 0) {
-            Escalated::query($table)
-                ->where('created_at', '<', $cutoff)
-                ->delete();
-            $this->info("Deleted {$count} attachments.");
+            $removed = $this->removeAttachments(Attachment::query()->where('created_at', '<', $cutoff));
+            $this->info("Deleted {$removed} attachments.");
         }
     }
 
@@ -171,10 +175,10 @@ class PurgeExpiredDataCommand extends Command
         $gracePeriod = Carbon::now()->subDays(30);
         $table = Escalated::table('tickets');
 
-        $count = Escalated::query($table)
+        $query = Escalated::query($table)
             ->whereNotNull('deleted_at')
-            ->where('deleted_at', '<', $gracePeriod)
-            ->count();
+            ->where('deleted_at', '<', $gracePeriod);
+        $count = $query->count();
 
         if ($count === 0) {
             $this->line('No soft-deleted records past grace period.');
@@ -185,11 +189,133 @@ class PurgeExpiredDataCommand extends Command
         $this->line("Grace period expired: {$count} soft-deleted tickets for permanent removal.");
 
         if (! $dryRun) {
-            Escalated::query($table)
-                ->whereNotNull('deleted_at')
-                ->where('deleted_at', '<', $gracePeriod)
-                ->delete();
-            $this->info("Permanently removed {$count} tickets past 30-day grace period.");
+            $removed = $this->removeTickets($query);
+            $this->info("Permanently removed {$removed} tickets past 30-day grace period.");
         }
+    }
+
+    /**
+     * Permanently delete the tickets a query selects, with everything that
+     * holds their correspondence: attachments, the logged inbound emails and
+     * the text of Slack messages. Their files go afterwards, in
+     * removeDetachedAttachments().
+     */
+    protected function removeTickets(Builder $query): int
+    {
+        $removed = 0;
+        $eligible = clone $query;
+
+        $query->select('id')->chunkById(100, function ($rows) use ($eligible, &$removed) {
+            foreach ($rows as $row) {
+                $removed += (int) Escalated::db()->transaction(fn () => $this->removeTicket($eligible, $row->id), 3);
+            }
+        });
+
+        return $removed;
+    }
+
+    private function removeTicket(Builder $eligible, int|string $id): bool
+    {
+        // The ticket may have been reopened or restored since it was selected.
+        if ((clone $eligible)->where('id', $id)->lockForUpdate()->first(['id']) === null) {
+            return false;
+        }
+
+        $ticket = Ticket::withoutGlobalScopes()->findOrFail($id);
+        $replyIds = Reply::withoutGlobalScopes()->where('ticket_id', $ticket->id)->select('id');
+
+        // Files cannot be rolled back, so here the attachments only lose their
+        // owner. The records stay until the files are deleted.
+        $attachmentIds = Attachment::query()->where(fn ($query) => $query
+            ->where(fn ($query) => $query->where('attachable_type', $ticket->getMorphClass())->where('attachable_id', $ticket->id))
+            ->orWhere(fn ($query) => $query->where('attachable_type', (new Reply)->getMorphClass())->whereIn('attachable_id', $replyIds)))
+            ->pluck('id');
+        foreach ($attachmentIds->chunk(500) as $ids) {
+            // Not a tenant-checked write: 0 is deliberately no existing owner.
+            Escalated::db()->table(Escalated::table('attachments'))->whereIn('id', $ids)->update(['attachable_id' => Attachment::DETACHED]);
+        }
+
+        $this->clearInboundEmails($ticket, $replyIds);
+        $this->clearSlackMessages($ticket);
+        $ticket->forceDelete();
+
+        return true;
+    }
+
+    /**
+     * Delete the attachments of removed tickets with their files, including
+     * those whose file could not be deleted on an earlier run.
+     */
+    protected function removeDetachedAttachments(bool $dryRun): void
+    {
+        if (! Escalated::schema()->hasTable(Escalated::table('attachments'))) {
+            return;
+        }
+
+        $detached = Attachment::query()->where('attachable_id', Attachment::DETACHED);
+        $this->line('Attachments of removed tickets: '.$detached->count());
+
+        if (! $dryRun) {
+            $this->removeAttachments($detached);
+        }
+    }
+
+    /** Delete attachments with their files. Returns how many were deleted. */
+    protected function removeAttachments(EloquentBuilder $query): int
+    {
+        $service = app(AttachmentService::class);
+        $removed = 0;
+
+        $query->chunkById(100, function ($attachments) use ($service, &$removed) {
+            foreach ($attachments as $attachment) {
+                try {
+                    $service->delete($attachment) ? $removed++ : $this->warn("Attachment {$attachment->id}: the file could not be deleted.");
+                } catch (\Throwable $e) {
+                    $this->warn("Attachment {$attachment->id}: {$e->getMessage()}");
+                }
+            }
+        });
+
+        return $removed;
+    }
+
+    /**
+     * Empty the logged emails of a ticket. The Message-IDs stay as receipts:
+     * without them a redelivered email would open a new ticket.
+     */
+    private function clearInboundEmails(Ticket $ticket, EloquentBuilder $replyIds): void
+    {
+        $emails = fn () => InboundEmail::query()->where(fn ($query) => $query
+            ->where('ticket_id', $ticket->id)->orWhereIn('reply_id', $replyIds));
+
+        $emails()->whereNull('message_id')->delete();
+        $emails()->update([
+            'from_email' => '', 'from_name' => null, 'to_email' => '', 'subject' => '',
+            'body_text' => null, 'body_html' => null, 'raw_headers' => null, 'error_message' => null,
+            'ticket_id' => null, 'reply_id' => null,
+            // A failed or pending record without a ticket would be processed again.
+            'status' => 'processed',
+        ]);
+    }
+
+    /**
+     * Empty the stored Slack messages of a ticket. The rows stay as receipts:
+     * without them Slack could deliver the conversation again as new.
+     */
+    protected function clearSlackMessages(Ticket $ticket): void
+    {
+        $threads = SlackThread::query()->where('ticket_id', $ticket->id)->select('thread_key');
+
+        // Written without loading the models: saving one decrypts its old
+        // payload, which fails once the key it was encrypted with is gone.
+        // One statement, so no event is marked failed with its text still
+        // there. MySQL assigns in order, so last_error reads the old status.
+        SlackInboundEvent::query()
+            ->where(fn ($query) => $query->where('ticket_id', $ticket->id)->orWhereIn('thread_key', $threads))
+            ->update([
+                'payload' => (new SlackInboundEvent(['payload' => []]))->getAttributes()['payload'],
+                'last_error' => Escalated::db()->raw("CASE WHEN status = 'pending' THEN 'ticket_missing' ELSE last_error END"),
+                'status' => Escalated::db()->raw("CASE WHEN status = 'pending' THEN 'failed' ELSE status END"),
+            ]);
     }
 }

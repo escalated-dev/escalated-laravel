@@ -2,6 +2,7 @@
 
 use Escalated\Laravel\Http\Controllers\SsoController;
 use Escalated\Laravel\Http\Middleware\EnsureFeatureEnabled;
+use Escalated\Laravel\Http\Middleware\KeepBrowserSession;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
 
@@ -10,7 +11,7 @@ use Illuminate\Support\Facades\Route;
  * answers 404 while escalated.access.sso is off, and the controller answers
  * 404 for a provider other than the one chosen in Admin > Settings > SSO.
  */
-Route::middleware(['web', EnsureFeatureEnabled::class.':sso'])
+Route::middleware([KeepBrowserSession::class, 'web', EnsureFeatureEnabled::class.':sso'])
     ->prefix(config('escalated.routes.prefix', 'support').'/sso')
     ->group(function () {
         Route::get('/login', [SsoController::class, 'login'])->name('escalated.sso.login');
@@ -27,6 +28,8 @@ Route::middleware(['web', EnsureFeatureEnabled::class.':sso'])
                     ? 'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken' : null,
             ]))
             ->name('escalated.sso.saml.acs');
+
+        Route::get('/complete', [SsoController::class, 'complete'])->name('escalated.sso.complete');
 
         Route::get('/oauth/callback', [SsoController::class, 'oauthCallback'])->name('escalated.sso.oauth.callback');
 

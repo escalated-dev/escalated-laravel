@@ -33,6 +33,7 @@ All notable changes to this project will be documented in this file.
 - Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
 - Security: two-factor and recovery codes work once, also for simultaneous requests.
 - Security: turning two-factor off needs an authenticator or recovery code. Refused codes are no longer kept in the session.
+- Security: a SAML sign-in finishes only in the browser that started it, and then opens the page the user first asked for. `ESCALATED_SSO_JWT_REQUIRE_STATE` does the same for JWT, when the identity provider keeps the `state` in `return_to`.
 - Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
 - Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
 - Signed-in mobile requests are rate limited per token instead of per IP. Mobile registration fires Laravel's `Registered` event.
@@ -53,6 +54,15 @@ All notable changes to this project will be documented in this file.
 - Security: ticket text appears literally in notification emails instead of being read as Markdown.
 - `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY. It fails when it loses its hold on the mailbox or the cache store does not accept it, rejects a `--limit` below 1, and records a message it could not download completely as failed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
+- Security: newsletter provider webhooks are verified, and refused until their key is configured.
+- Security: newsletter click links are signed and redirect only to links in the newsletter. Previews, test mails and the "view in browser" page have direct links.
+- Security: workflow webhooks connect to the address that was checked. Without the PHP curl extension, webhooks to a host name are not sent and a warning is logged.
+- Security: plugin installs require a valid signature when a public key is configured.
+- Security: newsletters that are sending or sent can no longer be changed, and changing a scheduled one needs the send permission.
+- Security: CSV exports write formula-like text as text.
+- `escalated:purge-expired` also removes attachment files, and the addresses, subject and text of logged inbound emails and Slack messages. It keeps files another attachment still uses, and tickets reopened or restored while it runs.
+- `escalated:newsletters:dispatch` leaves a newsletter scheduled when its deliveries cannot be created, sends the others, and exits with a failure.
+- One-click unsubscribe is excluded from CSRF checks on Laravel 13.
 
 ### Upgrading
 
@@ -69,6 +79,9 @@ All notable changes to this project will be documented in this file.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 - Mobile clients must send their token to read a private knowledge base.
 - Update the published UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+- SAML answers to a sign-in started at Escalated must name the request in the assertion's `SubjectConfirmationData` (`InResponseTo`), as SAML requires, unless the whole response is signed.
+- Newsletter provider webhooks answer 403 until you set the provider's key, so bounces and complaints are not recorded before that. Add the `newsletters.webhooks` block to a published config. For SES, turn off raw message delivery on the SNS topic. See [newsletters](docs/newsletters.md).
+- Webhooks to a host name need the PHP curl extension.
 
 ## [1.9.26] - 2026-12-18
 

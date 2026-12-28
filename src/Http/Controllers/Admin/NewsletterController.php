@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
@@ -35,6 +36,11 @@ class NewsletterController extends Controller
         );
     }
 
+    private function requireEditable(Newsletter $newsletter): void
+    {
+        abort_unless(in_array($newsletter->status, ['draft', 'scheduled'], true), 422, 'Only drafts and scheduled newsletters can be edited');
+    }
+
     public function index(Request $request): mixed
     {
         $tab = $request->query('tab', 'drafts');
@@ -63,10 +69,16 @@ class NewsletterController extends Controller
         if ($isSend && ! $this->mailConfigured()) {
             return back()->withErrors(['from_email' => 'Outbound mail is not configured.']);
         }
-        $n = Newsletter::create($data + ['created_by' => Auth::id()]);
-        if (($data['status'] ?? null) === 'sending') {
-            $planner->plan($n);
-        }
+        // Saved and planned together: a newsletter seen as sending without its
+        // deliveries would be marked as sent.
+        $n = Escalated::db()->transaction(function () use ($data, $planner) {
+            $n = Newsletter::create($data + ['created_by' => Auth::id()]);
+            if (($data['status'] ?? null) === 'sending') {
+                $planner->plan($n);
+            }
+
+            return $n;
+        });
 
         return redirect("/admin/newsletters/{$n->id}");
     }
@@ -92,21 +104,32 @@ class NewsletterController extends Controller
 
     public function edit(Newsletter $newsletter): mixed
     {
-        abort_unless(in_array($newsletter->status, ['draft', 'scheduled'], true), 422, 'Only drafts and scheduled newsletters can be edited');
+        $this->requireEditable($newsletter);
 
         return $this->ui->render('Escalated/Admin/Newsletters/Edit', $this->composeProps() + ['newsletter' => $newsletter]);
     }
 
     public function update(Newsletter $newsletter, Request $request, NewsletterPlannerService $planner): mixed
     {
+        $this->requireEditable($newsletter);
         $data = $this->validateForm($request);
-        if (in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
-            $this->requireSendPermission();
-        }
-        $newsletter->update($data);
-        if (($data['status'] ?? null) === 'sending') {
-            $planner->plan($newsletter);
-        }
+        // Checked again on the locked row: it may have been scheduled or
+        // started sending since it was loaded.
+        $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data, $planner) {
+            $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            $this->requireEditable($newsletter);
+            // A scheduled newsletter goes out as it stands, so changing one is
+            // as good as sending it.
+            if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
+                $this->requireSendPermission();
+            }
+            $newsletter->update($data);
+            if (($data['status'] ?? null) === 'sending') {
+                $planner->plan($newsletter);
+            }
+
+            return $newsletter;
+        });
 
         return redirect("/admin/newsletters/{$newsletter->id}");
     }

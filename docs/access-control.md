@@ -178,6 +178,7 @@ one, the sign-in routes answer 404.
 | `GET sso/login` | `escalated.sso.login` | Start sign-in |
 | `GET sso/saml/metadata` | `escalated.sso.saml.metadata` | SP metadata; its URL is the default SP entity ID |
 | `POST sso/saml/acs` | `escalated.sso.saml.acs` | SAML assertion consumer (HTTP-POST) |
+| `GET sso/complete` | `escalated.sso.complete` | Finish a SAML or JWT sign-in in the browser that started it |
 | `GET sso/oauth/callback` | `escalated.sso.oauth.callback` | OAuth 2 / OIDC redirect URI |
 | `GET\|POST sso/jwt/callback` | `escalated.sso.jwt.callback` | JWT hand-off (`jwt` parameter) |
 
@@ -192,9 +193,15 @@ not as forwarded by a proxy); the validity windows hold (php-saml allows 180
 seconds of drift); `InResponseTo` names an AuthnRequest this install issued in
 the last 10 minutes, used once (IdP-initiated responses only with
 `escalated.sso.allow_idp_initiated`); and the assertion ID has not been used
-before. Request and assertion IDs are kept in `escalated_sso_message_ids`,
-server-side, because the IdP's cross-site POST does not carry a SameSite=Lax
-session cookie.
+before. Request and assertion IDs are kept in `escalated_sso_message_ids`.
+
+The user is signed in only in the browser that opened `sso/login`. The IdP's
+cross-site POST does not carry a SameSite=Lax session cookie, so the ACS
+redirects to `sso/complete` with the checked identity, encrypted and valid for
+two minutes, and that page looks for the cookie `sso/login` set for that
+request. The assertion's `SubjectConfirmationData` must name the request in
+`InResponseTo`, unless the whole Response is signed.
+IdP-initiated responses answer no request, so they are not tied to a browser.
 
 **OAuth 2 / OIDC** (`league/oauth2-client`). Authorization-code flow with a
 single-use `state` in the session and PKCE `S256`. The code is exchanged at
@@ -206,6 +213,12 @@ profile with `email_verified: false` is refused.
 RS* with the public key in the same field), so `alg: none` and algorithm
 switching fail. `exp`, `aud` (= `escalated.sso.jwt_audience`, default
 `app.url`) and `jti` are required; a `jti` works once.
+
+Set `ESCALATED_SSO_JWT_REQUIRE_STATE=true` to sign in only in the browser that
+opened `sso/login`, as SAML does. `return_to` then carries a `state` parameter,
+and the IdP must keep it when it adds `jwt`. Test that before turning it on:
+sign-ins without it are refused, including those that start at the IdP. It is
+recommended wherever the IdP supports it.
 
 ### Users and roles
 

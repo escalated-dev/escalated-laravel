@@ -93,6 +93,9 @@ class TenantReferences
                 if (! is_string($type) || $id === null) {
                     throw new AuthorizationException('Polymorphic references require an identity and type.');
                 }
+                if ($historical && $table === 'attachments' && (string) $id === (string) Models\Attachment::DETACHED) {
+                    continue;
+                }
                 $class = Relation::getMorphedModel($type) ?? $type;
                 if (! is_a($class, Model::class, true)) {
                     throw new AuthorizationException('Invalid referenced model type.');

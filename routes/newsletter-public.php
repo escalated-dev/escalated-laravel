@@ -4,7 +4,7 @@ use Escalated\Laravel\Http\Controllers\Public\NewsletterTrackingController;
 use Escalated\Laravel\Http\Controllers\Public\NewsletterUnsubscribeController;
 use Escalated\Laravel\Http\Controllers\Public\NewsletterViewInBrowserController;
 use Escalated\Laravel\Http\Middleware\EnsureNewslettersEnabled;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
+use Escalated\Laravel\Http\Middleware\WidgetCsrf;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(EnsureNewslettersEnabled::class)->group(function () {
@@ -23,7 +23,7 @@ Route::middleware(EnsureNewslettersEnabled::class)->group(function () {
     Route::post('/u/{token}', [NewsletterUnsubscribeController::class, 'store'])
         ->name('unsubscribe.store')
         ->where('token', '[A-Za-z0-9_-]+')
-        ->withoutMiddleware(VerifyCsrfToken::class);
+        ->withoutMiddleware(WidgetCsrf::CSRF_MIDDLEWARE);
 
     Route::get('/v/{token}', [NewsletterViewInBrowserController::class, 'show'])
         ->name('view')
