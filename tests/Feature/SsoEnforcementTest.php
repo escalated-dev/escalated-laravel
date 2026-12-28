@@ -2,6 +2,7 @@
 
 use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Exceptions\SsoException;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -347,6 +348,56 @@ it('works with a sign-in link the host made itself', function () {
     $this->assertAuthenticatedAs($user);
 });
 
+it('returns each tab to the page it asked for', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $links = [];
+    foreach (['one', 'two'] as $page) {
+        $this->withSession(['url.intended' => 'http://localhost/'.$page]);
+        $links[$page] = samlLink($this, $idp);
+    }
+
+    $this->get($links['one'])->assertRedirect('http://localhost/one');
+    $this->get($links['two'])->assertRedirect('http://localhost/two');
+});
+
+it('sends no session cookie with a refused link, also to a browser that has one', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $link = samlLink($this, $idp);
+    $browser = $this->withCookie(config('session.cookie'), session()->getId());
+
+    $names = array_map(fn ($cookie) => $cookie->getName(), $browser->get($link)->assertRedirect()->headers->getCookies());
+    expect($names)->toContain(config('session.cookie'))
+        ->and($browser->get($link)->assertForbidden()->headers->getCookies())->toBe([]);
+});
+
+it('does not keep the link in the session', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+
+    $this->get(samlLink($this, $idp))->assertRedirect();
+
+    expect(json_encode(session()->all()))->not->toContain('token=');
+});
+
+it('refuses a state again for as long as a session could name it', function () {
+    $handoff = app(SsoHandoff::class);
+    $identity = ['email' => 'person@example.com', 'name' => '', 'role' => ''];
+    $handoff->start(session()->driver(), 'jwt', 'state');
+    $before = session()->all();
+    $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'state', $identity));
+
+    // A copy of the session from before, after the link itself has expired.
+    session()->replace($before);
+    $row = Escalated::db()->table(Escalated::table('sso_message_ids'))->where('kind', 'handoff')->sole();
+    expect((int) $row->expires_at)->toBeGreaterThan(time() + SsoService::SAML_REQUEST_TTL)
+        ->and(fn () => $handoff->open(session()->driver(), 'jwt', $handoff->seal('jwt', 'state', $identity)))->toThrow(SsoException::class, 'already used');
+});
+
 it('opens the last step from a page of this site when session cookies are Strict', function () {
     $idp = new SamlIdp;
     samlOn($idp);
@@ -461,6 +512,20 @@ it('accepts an IdP-initiated response only when allowed', function () {
     samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata')))->assertRedirect();
 
     $this->assertAuthenticatedAs($user);
+});
+
+it('does not take an answer to a request for an IdP-initiated one', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    config(['escalated.sso.allow_idp_initiated' => true]);
+    $xml = $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => samlStart($this)]);
+    // The outer Response is not signed; the assertion still names the request.
+    $stripped = preg_replace('/(<samlp:Response[^>]*) InResponseTo="[^"]+"/', '$1', $xml, 1, $count);
+    expect($count)->toBe(1);
+
+    samlPost($this, $stripped)->assertForbidden();
+    $this->assertGuest();
 });
 
 it('refuses a SAML request ID the second time', function () {

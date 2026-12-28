@@ -383,6 +383,15 @@ class SsoService
 
         $value = trim($doc->documentElement->getAttribute('InResponseTo'));
 
+        // Only the assertion has to be signed, so the outer attribute can be
+        // removed to make an answer look like one the IdP sent unasked.
+        foreach ($doc->getElementsByTagNameNS(SamlConstants::NS_SAML, 'SubjectConfirmationData') as $confirmation) {
+            $signed = trim($confirmation->getAttribute('InResponseTo'));
+            if ($signed !== '' && $signed !== $value) {
+                throw new SsoException('SAML refused: the response and its assertion name different requests.');
+            }
+        }
+
         return $value === '' ? null : $value;
     }
 

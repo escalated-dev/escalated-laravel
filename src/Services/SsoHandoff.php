@@ -23,7 +23,7 @@ class SsoHandoff
     protected const PENDING = 'escalated.sso.pending';
 
     /** Sign-ins one session may have open, for people with several tabs. */
-    protected const MAX_PENDING = 10;
+    protected const MAX_PENDING = 5;
 
     public function __construct(
         protected TenantContext $tenants,
@@ -34,7 +34,12 @@ class SsoHandoff
     public function start(Session $session, string $provider, string $id): void
     {
         $pending = $this->pending($session);
-        $pending[$id] = ['for' => $this->purpose($provider), 'expires' => time() + SsoService::SAML_REQUEST_TTL + self::LINK_TTL];
+        $pending[$id] = array_filter([
+            'for' => $this->purpose($provider),
+            'expires' => time() + SsoService::SAML_REQUEST_TTL + self::LINK_TTL,
+            // Each tab goes back to the page it asked for.
+            'intended' => $session->get('url.intended'),
+        ]);
 
         $session->put(self::PENDING, array_slice($pending, -self::MAX_PENDING, preserve_keys: true));
     }
@@ -71,22 +76,26 @@ class SsoHandoff
 
         $id = (string) $data['id'];
         $pending = $this->pending($session);
-        if (($pending[$id]['for'] ?? null) !== $data['for']) {
+        $started = $pending[$id] ?? null;
+        if ($started === null || $started['for'] !== $data['for']) {
             throw new SsoException('SSO refused: this browser did not start the sign-in.');
         }
         unset($pending[$id]);
         $session->put(self::PENDING, $pending);
 
         // Requests of one session can run at the same time, so the session
-        // alone does not make the link single-use.
-        if (! $this->messageIds->claim('handoff', hash('sha256', $data['for'].'|'.$id), (int) $data['expires'] + 1)) {
+        // alone does not make this single-use. Kept as long as the session
+        // could still name the request.
+        if (! $this->messageIds->claim('handoff', hash('sha256', $data['for'].'|'.$id), (int) $started['expires'] + 1)) {
             throw new SsoException('SSO refused: the sign-in link was already used.');
         }
+
+        isset($started['intended']) ? $session->put('url.intended', $started['intended']) : $session->forget('url.intended');
 
         return $data['identity'];
     }
 
-    /** @return array<string, array{for: string, expires: int}> */
+    /** @return array<string, array{for: string, expires: int, intended?: string}> */
     protected function pending(Session $session): array
     {
         return array_filter((array) $session->get(self::PENDING, []), fn ($entry) => is_array($entry) && $entry['expires'] >= time());

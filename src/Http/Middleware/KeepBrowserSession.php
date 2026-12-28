@@ -17,9 +17,19 @@ class KeepBrowserSession
 {
     protected const DISCARD = 'escalated.discard_new_session';
 
-    public static function discard(Request $request, bool $discard = true): void
+    /**
+     * Send no session cookie with the response. Unless $always, only when the
+     * request came without one.
+     */
+    public static function discard(Request $request, bool $always = false): void
     {
-        $request->attributes->set(self::DISCARD, $discard);
+        $request->attributes->set(self::DISCARD, $always ? 'always' : 'new');
+    }
+
+    /** The session is in use after all. */
+    public static function keep(Request $request): void
+    {
+        $request->attributes->remove(self::DISCARD);
     }
 
     public function handle(Request $request, Closure $next): Response
@@ -28,7 +38,8 @@ class KeepBrowserSession
         $hadSession = $request->cookies->has($session);
         $response = $next($request);
 
-        if (! $hadSession && $request->attributes->get(self::DISCARD) === true) {
+        $discard = $request->attributes->get(self::DISCARD);
+        if ($discard === 'always' || ($discard === 'new' && ! $hadSession)) {
             // The cookie session driver keeps the data in a cookie named by the ID.
             $names = [$session, 'XSRF-TOKEN', $request->hasSession() ? $request->session()->getId() : $session];
             foreach ($response->headers->getCookies() as $cookie) {

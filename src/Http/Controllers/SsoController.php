@@ -90,7 +90,15 @@ class SsoController extends Controller
         $provider = $this->sso->getProvider();
         abort_unless(in_array($provider, ['saml', 'jwt'], true), 404);
 
-        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, $this->text($request, 'token')));
+        // Two requests may open one link. The refused one must not bring back
+        // the session the other has just replaced.
+        KeepBrowserSession::discard($request, always: true);
+
+        $token = $this->text($request, 'token');
+        // Laravel notes the current URL in the session. Leave the token out.
+        $request->server->set('QUERY_STRING', '');
+
+        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, $token));
     }
 
     public function oauthCallback(Request $request): RedirectResponse|Response
@@ -206,7 +214,7 @@ class SsoController extends Controller
             return $this->refuse($e);
         }
 
-        KeepBrowserSession::discard($request, false);
+        KeepBrowserSession::keep($request);
         Auth::guard(config('escalated.sso.guard'))->login($user);
         $request->session()->regenerate();
 
