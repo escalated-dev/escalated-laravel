@@ -105,7 +105,9 @@ class TwoFactorController extends Controller
             if ($twoFactor?->isConfirmed()) {
                 $this->requireTwoFactorCode($request, $service, $twoFactor);
             }
-            $twoFactor?->delete();
+            if ($twoFactor && ! $twoFactor->delete()) {
+                throw new \RuntimeException('Two-factor authentication could not be disabled.');
+            }
         });
 
         return back()->with('success', 'Two-factor authentication disabled.');

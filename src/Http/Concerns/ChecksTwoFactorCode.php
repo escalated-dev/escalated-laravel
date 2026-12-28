@@ -21,7 +21,10 @@ trait ChecksTwoFactorCode
         $submitted = $request->only(['code', 'recovery_code']);
         // A failed validation keeps the request's input in the session, and a
         // code typed into the wrong field may still be unused.
-        unset($request['code'], $request['recovery_code']);
+        foreach (['code', 'recovery_code'] as $key) {
+            $request->query->remove($key);
+            $request->offsetUnset($key);
+        }
 
         $validated = Validator::make($submitted, [
             'code' => ['required_without:recovery_code', 'nullable', 'string', 'max:16'],
