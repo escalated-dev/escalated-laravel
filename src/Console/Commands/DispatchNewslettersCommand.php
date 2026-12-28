@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Console\Commands;
 
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
 use Escalated\Laravel\Services\Newsletter\NewsletterPlannerService;
@@ -22,18 +23,34 @@ class DispatchNewslettersCommand extends Command
         }
 
         $due = Newsletter::where('status', 'scheduled')
-            ->where('scheduled_at', '<=', now())
-            ->get();
+            ->where('scheduled_at', '<=', now());
 
-        foreach ($due as $newsletter) {
-            $this->info("Planning newsletter #{$newsletter->id}");
-            $planner->plan($newsletter);
+        $failed = false;
+        foreach ((clone $due)->get() as $newsletter) {
+            try {
+                // One transaction: a newsletter seen as sending without its
+                // deliveries would be marked as sent.
+                Escalated::db()->transaction(function () use ($due, $newsletter, $planner) {
+                    // It may have been edited since it was selected.
+                    if ((clone $due)->whereKey($newsletter->id)->update(['status' => 'sending']) !== 1) {
+                        return;
+                    }
+                    $newsletter->refresh();
+                    $this->info("Planning newsletter #{$newsletter->id}");
+                    $planner->plan($newsletter);
+                });
+            } catch (\Throwable $e) {
+                // It stays scheduled for the next run, and the others still go out.
+                report($e);
+                $this->error("Newsletter #{$newsletter->id} could not be planned: {$e->getMessage()}");
+                $failed = true;
+            }
         }
 
         $this->info('Dispatching batch…');
         $dispatcher->dispatchBatch();
         $this->info('Done.');
 
-        return self::SUCCESS;
+        return $failed ? self::FAILURE : self::SUCCESS;
     }
 }

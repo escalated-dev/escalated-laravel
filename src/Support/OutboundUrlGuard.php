@@ -69,6 +69,40 @@ class OutboundUrlGuard
     }
 
     /**
+     * HTTP client options that pin the connection to the address that was
+     * checked, so a DNS answer that changes between the check and the request
+     * cannot substitute a private one. Not needed when the URL's host is
+     * already an IP.
+     *
+     * @return array<string, mixed>
+     *
+     * @throws \RuntimeException when the host is a name and the connection cannot be pinned
+     */
+    public function connectTo(string $url, string $address): array
+    {
+        $host = (string) parse_url($url, PHP_URL_HOST);
+
+        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
+            return [];
+        }
+
+        if (! $this->canPin()) {
+            throw new \RuntimeException('Not sent: a webhook to a host name needs the PHP curl extension, so that the request goes to the address that was checked. Enable curl, or use an IP address in the URL.');
+        }
+
+        $port = parse_url($url, PHP_URL_PORT)
+            ?: (strtolower((string) parse_url($url, PHP_URL_SCHEME)) === 'https' ? 443 : 80);
+
+        return ['curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:{$address}"]]];
+    }
+
+    /** Without curl, or with its functions disabled, requests go through PHP streams, which cannot be pinned. */
+    protected function canPin(): bool
+    {
+        return defined('CURLOPT_RESOLVE') && (function_exists('curl_multi_exec') || function_exists('curl_exec'));
+    }
+
+    /**
      * Every address the host resolves to. An IP literal resolves to itself.
      *
      * @return list<string>

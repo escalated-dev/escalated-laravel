@@ -2,6 +2,7 @@
 
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\ReportExportService;
+use Escalated\Laravel\Services\ReportingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 
@@ -120,4 +121,19 @@ it('defaults to 30 day period when no period filter given', function () {
     $data = $response->getData(true);
 
     expect($data['filters'])->toBe([]);
+});
+
+it('writes text that looks like a formula as text and leaves numbers alone', function () {
+    $service = new class(app(ReportingService::class)) extends ReportExportService
+    {
+        protected function getReportData(string $reportType, array $filters): array
+        {
+            return [['=name' => '=1+1', 'a' => '+cmd', 'b' => '-x', 'c' => '@sum', 'd' => "\t=1", 'e' => -5, 'f' => '-1.5', 'g' => 'Jane = Doe', 'h' => null]];
+        }
+    };
+
+    $rows = array_map('str_getcsv', explode("\n", trim($service->exportToCsv('tickets', [])->getContent())));
+
+    expect($rows[0][0])->toBe("'=name")
+        ->and($rows[1])->toBe(["'=1+1", "'+cmd", "'-x", "'@sum", "'\t=1", '-5', '-1.5', 'Jane = Doe', '']);
 });

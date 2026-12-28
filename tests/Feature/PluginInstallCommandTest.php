@@ -269,3 +269,26 @@ it('rejects an artifact whose RSA signature does not match the public key', func
 
     File::delete($artifact['path']);
 });
+
+it('refuses an artifact without a signature when a public key is configured', function (): void {
+    $artifact = makePluginZip('hello');
+    config(['escalated.marketplace.public_key_path' => makeRsaKeypair($this->workspace)['pub']]);
+
+    Http::fake([
+        'marketplace.test/api/v1/*' => Http::response([
+            'data' => [
+                'artifact_sha256' => $artifact['sha256'],
+                'artifact_uri' => 'https://cdn.test/hello.zip',
+                'rsa_signature_base64' => null,
+                'manifest' => ['slug' => 'hello', 'version' => '1.0.0'],
+            ],
+        ], 200),
+        'cdn.test/*' => Http::response($artifact['bytes'], 200),
+    ]);
+
+    $this->artisan('escalated:plugin:install', ['slug' => 'acme/hello'])->assertFailed();
+
+    expect(File::exists($this->workspace.'/hello/Plugin.php'))->toBeFalse();
+
+    File::delete($artifact['path']);
+});

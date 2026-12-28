@@ -55,6 +55,6 @@ class NewsletterPlannerService
 
     private function generateToken(): string
     {
-        return Str::random(40);
+        return Str::random(NewsletterRendererService::SIGNED_TOKEN_LENGTH);
     }
 }
