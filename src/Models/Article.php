@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Models;
 use Escalated\Laravel\Concerns\UsesEscalatedConnection;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Tenancy\TenantContext;
+use Illuminate\Cache\NullStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Facades\Cache;
@@ -102,9 +103,9 @@ class Article extends Model
             $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
         ])));
 
-        // Cache::add() is atomic: only the first vote gets through. It also
-        // answers false when the store could not keep the vote; count it then.
-        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || ! Cache::has($key)) {
+        // Cache::add() is atomic: only the first vote gets through. The null
+        // store keeps nothing and always answers false; count every vote then.
+        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || Cache::getStore() instanceof NullStore) {
             try {
                 $counted = $this->increment($helpful ? 'helpful_count' : 'not_helpful_count') !== false;
             } finally {

@@ -5,8 +5,10 @@ use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Tests\Fixtures\PlainUser;
+use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
@@ -131,6 +133,41 @@ it('reads a public knowledge base anonymously when the token is not valid', func
         $this->getJson('/support/api/v1/mobile/kb/articles', ['Authorization' => 'Bearer '.$token])->assertOk()->assertJsonCount(1, 'data');
         $this->postJson('/support/api/v1/mobile/kb/articles/one/rate', ['helpful' => true], ['Authorization' => 'Bearer '.$token])->assertOk();
     }
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('counts a reader without a token by address, not as the user of the host\'s session', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $user = $this->createTestUser();
+    $rate = fn () => $this->postJson('/support/api/v1/mobile/kb/articles/one/rate', ['helpful' => true])->assertOk();
+
+    $rate();
+    $this->actingAs($user);
+    $rate();
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('does not count a repeated vote the cache cannot read back yet', function () {
+    $store = new class extends ArrayStore
+    {
+        public function get($key)
+        {
+            return null;
+        }
+
+        public function add($key, $value, $seconds)
+        {
+            return parent::get($key) === null && $this->put($key, $value, $seconds);
+        }
+    };
+    Cache::extend('lagging', fn () => Cache::repository($store));
+    config(['cache.stores.lagging' => ['driver' => 'lagging'], 'cache.default' => 'lagging']);
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+
+    $article->recordVote(true, 'reader');
+    $article->recordVote(true, 'reader');
 
     expect($article->fresh()->helpful_count)->toBe(1);
 });

@@ -80,7 +80,8 @@ class MobileKnowledgeBaseController extends Controller
 
         $article = Article::published()->where('slug', $slug)->firstOrFail();
 
-        $user = $request->user();
+        // The host's session may have signed someone in; only a token counts here.
+        $user = $request->attributes->has('api_token') ? $request->user() : null;
         $article->recordVote((bool) $validated['helpful'], $user
             ? $user->getMorphClass().'|'.$user->getKey()
             : ClientAddress::key($request->ip()));
