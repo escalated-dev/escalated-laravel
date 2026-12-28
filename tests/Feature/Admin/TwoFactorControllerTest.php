@@ -4,6 +4,7 @@ use Escalated\Laravel\Models\TwoFactor;
 use Escalated\Laravel\Services\TwoFactorService;
 use Escalated\Laravel\Support\TwoFactorSession;
 use Illuminate\Support\Facades\Gate;
+use Inertia\Testing\AssertableInertia;
 
 beforeEach(function () {
     Gate::define('escalated-agent', fn ($user) => $user->is_agent || $user->is_admin);
@@ -55,23 +56,76 @@ it('confirms a pending setup and flashes recovery codes after success', function
     expect($twoFactor->fresh()?->confirmed_at)->not->toBeNull();
 });
 
-it('disables two-factor for the current user', function () {
-    $admin = $this->createAdmin();
+describe('disabling two-factor', function () {
+    beforeEach(function () {
+        $this->admin = $this->createAdmin();
+        $this->secret = app(TwoFactorService::class)->generateSecret();
+        $this->twoFactor = TwoFactor::create([
+            'user_id' => $this->admin->getKey(),
+            'secret' => $this->secret,
+            'recovery_codes' => ['CODE-1', 'CODE-2'],
+            'confirmed_at' => now(),
+        ]);
+        // The session has passed the challenge, which is not enough by itself.
+        $this->disable = fn (array $data) => $this->actingAs($this->admin)
+            ->withSession([TwoFactorSession::KEY => (string) $this->admin->getKey()])
+            ->from(route('escalated.admin.two-factor.index'))
+            ->post(route('escalated.admin.two-factor.disable'), $data);
+    });
 
-    TwoFactor::create([
-        'user_id' => $admin->getKey(),
-        'secret' => 'ABCDEFGHIJKLMNOP',
-        'recovery_codes' => ['code-1', 'code-2'],
-        'confirmed_at' => now(),
+    it('tells the page that a code is needed', function () {
+        $this->actingAs($this->admin)
+            ->withSession([TwoFactorSession::KEY => (string) $this->admin->getKey()])
+            ->get(route('escalated.admin.two-factor.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('enabled', true)->where('disable_requires_code', true));
+    });
+
+    it('takes an authenticator code or a recovery code', function (string $field) {
+        ($this->disable)([$field => $field === 'code' ? currentTotp($this->secret, now()->timestamp) : 'code-2'])
+            ->assertRedirect(route('escalated.admin.two-factor.index'))
+            ->assertSessionHasNoErrors();
+
+        expect($this->twoFactor->fresh())->toBeNull();
+    })->with(['code', 'recovery_code']);
+
+    it('stays on without a valid code', function (array $data, string $field) {
+        ($this->disable)($data)->assertSessionHasErrors($field);
+
+        expect($this->twoFactor->fresh()?->isConfirmed())->toBeTrue()
+            ->and($this->twoFactor->fresh()->recovery_codes)->toBe(['CODE-1', 'CODE-2']);
+    })->with([
+        'nothing' => [[], 'code'],
+        'empty code' => [['code' => ''], 'code'],
+        'not a number' => [['code' => 'abcdef'], 'code'],
+        'wrong recovery code' => [['recovery_code' => 'CODE-3'], 'recovery_code'],
+        'a list' => [['code' => ['1']], 'code'],
     ]);
 
-    // Switching it off needs a session that has passed the challenge.
-    $this->actingAs($admin)
-        ->withSession([TwoFactorSession::KEY => (string) $admin->getKey()])
-        ->post(route('escalated.admin.two-factor.disable'))
-        ->assertRedirect();
+    it('refuses a code that was already used', function () {
+        $code = currentTotp($this->secret, now()->timestamp);
+        app(TwoFactorService::class)->verifyAndConsume($this->twoFactor, $code);
 
-    expect(TwoFactor::query()->where('user_id', $admin->getKey())->exists())->toBeFalse();
+        ($this->disable)(['code' => $code])->assertSessionHasErrors('code');
+
+        expect($this->twoFactor->fresh())->not->toBeNull();
+    });
+
+    it('limits the attempts', function () {
+        foreach (range(1, 5) as $i) {
+            ($this->disable)(['recovery_code' => 'WRONG'])->assertRedirect();
+        }
+
+        ($this->disable)(['recovery_code' => 'CODE-1'])->assertTooManyRequests();
+        expect($this->twoFactor->fresh())->not->toBeNull();
+    });
+
+    it('removes an unfinished setup without a code', function () {
+        $this->twoFactor->update(['confirmed_at' => null]);
+
+        ($this->disable)([])->assertSessionHasNoErrors();
+
+        expect($this->twoFactor->fresh())->toBeNull();
+    });
 });
 
 function currentTotp(string $secret, int $timestamp): string

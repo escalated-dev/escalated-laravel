@@ -8,6 +8,7 @@ use Escalated\Laravel\Services\TwoFactorService;
 use Escalated\Laravel\Support\TwoFactorSession;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Log;
 
 class TwoFactorController extends Controller
 {
@@ -24,6 +25,7 @@ class TwoFactorController extends Controller
             'enabled' => $twoFactor?->isConfirmed() ?? false,
             'pending' => $twoFactor && ! $twoFactor->isConfirmed(),
             'required' => TwoFactorService::required(),
+            'disable_requires_code' => true,
         ]);
     }
 
@@ -87,11 +89,36 @@ class TwoFactorController extends Controller
             ]);
     }
 
-    public function disable(Request $request)
+    /** Turn two-factor off. A confirmed enrolment needs an authenticator or recovery code. */
+    public function disable(Request $request, TwoFactorService $service)
     {
         $user = $request->user();
+        $twoFactor = TwoFactorService::confirmedFor($user);
 
-        TwoFactor::where('user_id', $user->getKey())->delete();
+        if ($twoFactor) {
+            $validated = $request->validate([
+                'code' => ['required_without:recovery_code', 'nullable', 'string', 'max:16'],
+                'recovery_code' => ['required_without:code', 'nullable', 'string', 'max:64'],
+            ]);
+
+            $usingRecovery = filled($validated['recovery_code'] ?? null);
+            $passed = $usingRecovery
+                ? $service->useRecoveryCode($twoFactor, (string) $validated['recovery_code'])
+                : $service->verifyAndConsume($twoFactor, (string) $validated['code']);
+
+            if (! $passed) {
+                Log::notice('Escalated: refused to disable two-factor, wrong code', ['user_id' => $user->getKey(), 'ip' => $request->ip()]);
+
+                return back()->withErrors($usingRecovery
+                    ? ['recovery_code' => 'That recovery code is not valid.']
+                    : ['code' => 'That code is not valid. If you have just used it, wait for the next one.']);
+            }
+
+            $twoFactor->delete();
+        } else {
+            // Only an unfinished setup: it may have been confirmed since the check above.
+            TwoFactor::where('user_id', $user->getKey())->whereNull('confirmed_at')->delete();
+        }
 
         return back()->with('success', 'Two-factor authentication disabled.');
     }

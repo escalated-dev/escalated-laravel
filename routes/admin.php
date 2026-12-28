@@ -339,7 +339,9 @@ Route::middleware(array_merge(config('escalated.routes.admin_middleware', ['web'
         Route::get('/settings/two-factor', [TwoFactorController::class, 'index'])->name('escalated.admin.two-factor.index');
         Route::post('/settings/two-factor/setup', [TwoFactorController::class, 'setup'])->name('escalated.admin.two-factor.setup');
         Route::post('/settings/two-factor/confirm', [TwoFactorController::class, 'confirm'])->name('escalated.admin.two-factor.confirm');
-        Route::post('/settings/two-factor/disable', [TwoFactorController::class, 'disable'])->name('escalated.admin.two-factor.disable');
+        Route::post('/settings/two-factor/disable', [TwoFactorController::class, 'disable'])
+            ->middleware('throttle:escalated-two-factor')
+            ->name('escalated.admin.two-factor.disable');
     });
 
 // The challenge after the host's password login.
