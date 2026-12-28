@@ -95,7 +95,9 @@ class PostmarkAdapter implements InboundAdapter
         }
 
         // Fallback: check query parameter
-        return hash_equals($configuredToken, $request->query('token', ''));
+        $queryToken = $request->query('token');
+
+        return is_string($queryToken) && hash_equals($configuredToken, $queryToken);
     }
 
     /**

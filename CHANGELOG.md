@@ -15,18 +15,19 @@ All notable changes to this project will be documented in this file.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
 - Security: newsletter provider webhooks are verified, and refused until their key is configured.
-- Security: newsletter click links are signed and redirect only to links in the newsletter.
-- Security: workflow webhooks connect to the address that was checked.
+- Security: newsletter click links are signed and redirect only to links in the newsletter. Previews, test mails and the "view in browser" page have direct links.
+- Security: workflow webhooks connect to the address that was checked. Without the PHP curl extension, webhooks to a host name are not sent and a warning is logged.
 - Security: plugin installs require a valid signature when a public key is configured.
 - Security: newsletters that are sending or sent can no longer be changed, and changing a scheduled one needs the send permission.
 - Security: CSV exports write formula-like text as text.
-- `escalated:purge-expired` also removes attachment files, logged inbound emails and Slack message text.
+- `escalated:purge-expired` also removes attachment files, and the addresses, subject and text of logged inbound emails and Slack messages. It keeps files another attachment still uses, and tickets reopened or restored while it runs.
 - One-click unsubscribe is excluded from CSRF checks on Laravel 13.
 
 ### Upgrading
 
 - The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
 - Newsletter provider webhooks answer 403 until you set the provider's key, so bounces and complaints are not recorded before that. Add the `newsletters.webhooks` block to a published config. For SES, turn off raw message delivery on the SNS topic. See [newsletters](docs/newsletters.md).
+- Webhooks to a host name need the PHP curl extension.
 
 ## [1.9.26] - 2026-12-18
 

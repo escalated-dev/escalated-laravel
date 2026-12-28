@@ -75,10 +75,21 @@ class AttachmentService
         return $attachments;
     }
 
-    /** The record stays when its file could not be deleted, so the delete can be tried again. */
+    /**
+     * Delete an attachment, and its file unless another attachment uses the
+     * same one. The record stays when its file could not be deleted, so the
+     * delete can be tried again.
+     */
     public function delete(Attachment $attachment): bool
     {
-        if (! Storage::disk($attachment->disk)->delete($attachment->path)) {
+        // Without model scopes, so an attachment of any tenant counts.
+        $shared = $attachment->getConnection()->table($attachment->getTable())
+            ->where('disk', $attachment->disk)
+            ->where('path', $attachment->path)
+            ->where('id', '!=', $attachment->getKey())
+            ->exists();
+
+        if (! $shared && ! Storage::disk($attachment->disk)->delete($attachment->path)) {
             return false;
         }
 

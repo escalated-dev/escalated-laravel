@@ -40,7 +40,7 @@ until its key is set. Bounces and complaints are not recorded before then.
 |----------|-----|----------------------------|
 | Postmark | `ESCALATED_POSTMARK_INBOUND_TOKEN` (shared with inbound email) | A secret you choose. Send it from Postmark as the custom header `X-Postmark-Token`, or add `?token=<secret>` to the webhook URL. |
 | Mailgun | `ESCALATED_MAILGUN_SIGNING_KEY` (shared with inbound email) | The HTTP webhook signing key of your Mailgun account. |
-| Amazon SES | `ESCALATED_NEWSLETTER_SES_TOPIC_ARN` | The ARN of the SNS topic that carries the SES events. Falls back to the inbound email topic. Leave "raw message delivery" off: raw messages are not signed. The subscription is confirmed automatically once the ARN is set. |
+| Amazon SES | `ESCALATED_NEWSLETTER_SES_TOPIC_ARN` | The ARN of the SNS topic that carries the SES events. Falls back to the inbound email topic. Leave "raw message delivery" off: raw messages are not signed. The subscription is confirmed automatically once the ARN is set; if that fails, the endpoint answers 503 and SNS tries again. |
 | SendGrid | `ESCALATED_NEWSLETTER_SENDGRID_PUBLIC_KEY` | Turn on the signed event webhook in SendGrid and copy its verification key. |
 
 If you published `config/escalated.php`, add the `newsletters.webhooks` block
@@ -50,10 +50,14 @@ not read from the environment.
 ## Click tracking
 
 Links in a newsletter go through `/escalated/n/c/{token}`, which redirects only
-to links the newsletter contains: each one is signed with `APP_KEY`. An
-unsigned link, from mail sent before links were signed, or a link signed with
-an earlier `APP_KEY`, still works while its newsletter, contact and content are
-unchanged.
+to links that were in the mail: each one is signed with `APP_KEY`. After changing
+`APP_KEY`, keep the old key in `APP_PREVIOUS_KEYS`, or links in mail already sent
+stop working. An unsigned link, from mail sent before links were signed, still
+works while its newsletter, contact and content are unchanged. A template edited
+after the mail was sent counts as changed.
+
+Previews, test mails and the "view in browser" page have direct links, so clicks
+there are not counted.
 
 ## Editing
 

@@ -22,10 +22,14 @@ class DispatchNewslettersCommand extends Command
         }
 
         $due = Newsletter::where('status', 'scheduled')
-            ->where('scheduled_at', '<=', now())
-            ->get();
+            ->where('scheduled_at', '<=', now());
 
-        foreach ($due as $newsletter) {
+        foreach ((clone $due)->get() as $newsletter) {
+            // It may have been edited since it was selected.
+            if ((clone $due)->whereKey($newsletter->id)->update(['status' => 'sending']) !== 1) {
+                continue;
+            }
+            $newsletter->refresh();
             $this->info("Planning newsletter #{$newsletter->id}");
             $planner->plan($newsletter);
         }

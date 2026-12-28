@@ -219,8 +219,10 @@ class SesAdapter implements InboundAdapter
     /**
      * Confirm an SNS subscription by visiting the SubscribeURL.
      * Validates the URL is a legitimate Amazon SNS endpoint before fetching (SSRF prevention).
+     *
+     * @return bool Whether SNS accepted the confirmation.
      */
-    public function confirmSubscription(array $payload): void
+    public function confirmSubscription(array $payload): bool
     {
         $subscribeUrl = $payload['SubscribeURL'] ?? null;
 
@@ -229,21 +231,30 @@ class SesAdapter implements InboundAdapter
                 'url' => $subscribeUrl ?? '(none)',
             ]);
 
-            return;
+            return false;
         }
 
         // Verify the subscription confirmation signature before confirming
         if (! $this->verifySnsSignature($payload)) {
             Log::warning('Escalated: Rejected SNS subscription confirmation — invalid signature.');
 
-            return;
+            return false;
         }
 
         try {
-            $this->snsHttp()->get($subscribeUrl);
+            $response = $this->snsHttp()->get($subscribeUrl);
+            if (! $response->successful()) {
+                Log::error('Escalated: Failed to confirm SNS subscription.', ['status' => $response->status()]);
+
+                return false;
+            }
             Log::info('Escalated: SNS subscription confirmed.', ['topic' => $payload['TopicArn'] ?? 'unknown']);
+
+            return true;
         } catch (\Throwable $e) {
             Log::error('Escalated: Failed to confirm SNS subscription.', ['error' => $e->getMessage()]);
+
+            return false;
         }
     }
 

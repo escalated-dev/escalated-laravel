@@ -25,6 +25,6 @@ class NewsletterViewInBrowserController extends Controller
             );
         }
 
-        return new Response($this->renderer->render($delivery), 200, ['Content-Type' => 'text/html']);
+        return new Response($this->renderer->renderForBrowser($delivery), 200, ['Content-Type' => 'text/html']);
     }
 }

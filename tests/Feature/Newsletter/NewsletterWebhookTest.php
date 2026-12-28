@@ -6,6 +6,7 @@ use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Tests\Support\SamlIdp;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 
 const NEWSLETTER_TOPIC = 'arn:aws:sns:us-east-1:123456789012:newsletter-events';
@@ -125,3 +126,28 @@ it('takes SES events and confirms the subscription only for the configured topic
     ($this->send)('ses', $signed(['Type' => 'SubscriptionConfirmation', 'Message' => 'm', 'Token' => 't', 'SubscribeURL' => $url]), $plain)->assertOk();
     Http::assertSent(fn ($request) => $request->url() === $url);
 });
+
+it('refuses a Postmark token that is not text', function () {
+    config(['escalated.inbound_email.postmark.token' => 'postmark-secret']);
+
+    $this->postJson('/escalated/webhooks/newsletter/postmark?token[]=postmark-secret', [])->assertForbidden();
+    $this->postJson('/escalated/webhooks/newsletter/postmark?token=postmark-secret', [])->assertOk();
+});
+
+it('asks SNS to try again when confirming the subscription failed', function (Closure $answer) {
+    config(['escalated.newsletters.webhooks.ses_topic_arn' => NEWSLETTER_TOPIC]);
+    [$private, $certificate] = SamlIdp::keyPair();
+    Http::fake([NEWSLETTER_CERT_URL => Http::response($certificate), 'https://sns.us-east-1.amazonaws.com/?Action*' => $answer]);
+    $payload = [
+        'Message' => 'm', 'MessageId' => 'm1', 'SubscribeURL' => 'https://sns.us-east-1.amazonaws.com/?Action=ConfirmSubscription&Token=t',
+        'Timestamp' => '2026-12-11T12:00:00.000Z', 'Token' => 't', 'TopicArn' => NEWSLETTER_TOPIC, 'Type' => 'SubscriptionConfirmation',
+    ];
+    $string = implode('', array_map(fn ($key, $value) => "{$key}\n{$value}\n", array_keys($payload), $payload));
+    openssl_sign($string, $signature, $private, OPENSSL_ALGO_SHA256);
+
+    ($this->send)('ses', json_encode($payload + ['SignatureVersion' => '2', 'SigningCertURL' => NEWSLETTER_CERT_URL, 'Signature' => base64_encode($signature)]))
+        ->assertStatus(503);
+})->with([
+    'an error answer' => [fn () => fn () => Http::response('no', 500)],
+    'no connection' => [fn () => fn () => throw new ConnectionException('timeout')],
+]);

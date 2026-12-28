@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
@@ -106,12 +107,20 @@ class NewsletterController extends Controller
     {
         $this->requireEditable($newsletter);
         $data = $this->validateForm($request);
-        // A scheduled newsletter goes out as it stands, so changing one is
-        // as good as sending it.
-        if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
-            $this->requireSendPermission();
-        }
-        $newsletter->update($data);
+        // Checked again on the locked row: it may have been scheduled or
+        // started sending since it was loaded.
+        $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data) {
+            $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            $this->requireEditable($newsletter);
+            // A scheduled newsletter goes out as it stands, so changing one is
+            // as good as sending it.
+            if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
+                $this->requireSendPermission();
+            }
+            $newsletter->update($data);
+
+            return $newsletter;
+        });
         if (($data['status'] ?? null) === 'sending') {
             $planner->plan($newsletter);
         }

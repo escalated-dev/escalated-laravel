@@ -59,3 +59,49 @@ it('lets the right people edit drafts and scheduled newsletters', function (stri
     ['draft', ['newsletters.manage']],
     ['scheduled', ['newsletters.manage', 'newsletters.send']],
 ]);
+
+it('checks the status the newsletter has when it is saved', function (string $status, int $response) {
+    $newsletter = ($this->newsletter)('draft');
+    $user = ($this->editor)('newsletters.manage');
+    // Another request changes the row right after this one has loaded it.
+    $loaded = false;
+    Newsletter::retrieved(function (Newsletter $model) use (&$loaded, $status) {
+        if (! $loaded) {
+            $loaded = true;
+            Newsletter::whereKey($model->id)->update(['status' => $status]);
+        }
+    });
+
+    $this->actingAs($user)->put("/admin/newsletters/{$newsletter->id}", ($this->form)('draft'))->assertStatus($response);
+
+    expect($newsletter->fresh()->subject)->toBe('Before')->and($newsletter->fresh()->status)->toBe($status);
+})->with([['scheduled', 403], ['sending', 422]]);
+
+it('does not send a scheduled newsletter that was turned back into a draft', function () {
+    $newsletter = ($this->newsletter)('scheduled');
+    Newsletter::whereKey($newsletter->id)->update(['scheduled_at' => now()->subMinute()]);
+    $loaded = false;
+    Newsletter::retrieved(function (Newsletter $model) use (&$loaded) {
+        if (! $loaded) {
+            $loaded = true;
+            Newsletter::whereKey($model->id)->update(['status' => 'draft']);
+        }
+    });
+
+    $this->artisan('escalated:newsletters:dispatch')->assertSuccessful();
+
+    expect($newsletter->fresh()->status)->toBe('draft');
+});
+
+it('previews and test-sends a newsletter without signed tracking links', function () {
+    $form = ['body_markdown' => '[Offer](https://landing.example/) [Bad](javascript:alert(1))'] + ($this->form)('draft');
+    $user = ($this->editor)('newsletters.manage', 'newsletters.send');
+
+    $html = $this->actingAs($user)->postJson('/admin/newsletters/preview', $form)->assertOk()->json('html');
+    expect($html)->toContain('href="https://landing.example/"')->not->toContain('/escalated/n/c/')->not->toContain('javascript:');
+
+    config(['mail.default' => 'array']);
+    $this->postJson('/admin/newsletters/test', $form)->assertOk();
+    $mail = app('mailer')->getSymfonyTransport()->messages()->last()->getOriginalMessage()->getHtmlBody();
+    expect($mail)->toContain('href="https://landing.example/"')->not->toContain('/escalated/n/c/');
+});

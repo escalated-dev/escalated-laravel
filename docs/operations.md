@@ -121,12 +121,14 @@ tenant-scoped command runs as `escalated:tenant-run <command>`.
 
 `escalated:purge-expired` applies the retention settings; schedule it daily if
 you use them. Closed tickets past their retention are hidden first and removed
-for good 30 days later (`--force` skips the wait). Final removal takes the
-ticket's attachments with their files, its logged inbound emails and the text
-of its Slack messages. The Slack rows themselves stay, so Slack cannot deliver
-an old conversation again as a new ticket. A ticket whose files cannot be
-deleted is kept, with a warning, and tried again on the next run. `--dry-run`
-shows what would go.
+for good 30 days later (`--force` skips the wait). A ticket that is reopened or
+restored while the command runs is kept. Final removal takes the ticket's
+attachments with their files, and the addresses, subject and text of its logged
+inbound emails and Slack messages. The emptied rows stay, with the email's
+Message-ID, so an old message delivered again does not become a new ticket. A
+file another attachment still uses is kept until the last one is removed. Files
+are deleted after the ticket; when one cannot be deleted, a warning is shown and
+the next run tries again. `--dry-run` shows what would go.
 
 ## Scheduler heartbeat
 

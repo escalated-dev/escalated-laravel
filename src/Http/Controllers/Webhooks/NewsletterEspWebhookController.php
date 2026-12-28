@@ -72,9 +72,10 @@ class NewsletterEspWebhookController extends Controller
         // SNS sends JSON as text/plain, so the body is read as JSON here.
         $payload = $request->json()->all();
         if (($payload['Type'] ?? null) === 'SubscriptionConfirmation') {
-            $adapter->confirmSubscription($payload);
+            $confirmed = $adapter->confirmSubscription($payload);
 
-            return response()->json(['ok' => true]);
+            // SNS delivers the confirmation again after a server error.
+            return response()->json(['ok' => $confirmed], $confirmed ? 200 : 503);
         }
 
         $body = $payload['Message'] ?? null;
