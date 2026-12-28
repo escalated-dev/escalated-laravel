@@ -871,7 +871,7 @@ it('opens a guest ticket for a threaded reply when the requester has not verifie
     config(['escalated.user_model' => VerifiableTestUser::class]);
     $user = VerifiableTestUser::create(['name' => 'Unverified', 'email' => 'customer@example.com', 'password' => 'x']);
     $ticket = Ticket::factory()->create([
-        'requester_type' => $user->getMorphClass(), 'requester_id' => $user->id, 'guest_email' => $guestEmail,
+        'reference' => null, 'requester_type' => $user->getMorphClass(), 'requester_id' => $user->id, 'guest_email' => $guestEmail,
     ]);
     $send = fn () => app(InboundEmailService::class)->process(new InboundMessage(
         fromEmail: 'customer@example.com', fromName: 'Customer', toEmail: 'support@example.com',

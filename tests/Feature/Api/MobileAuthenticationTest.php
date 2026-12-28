@@ -694,3 +694,15 @@ it('deletes mobile tokens once a password reset is committed', function () {
 
     expect(ApiToken::count())->toBe(0);
 });
+
+it('deletes mobile tokens with the password reset when another listener fails after it', function () {
+    $user = mobileRefreshUser();
+    ApiToken::createToken($user, 'Mobile Login', ['customer']);
+
+    expect(fn () => DB::transaction(function () use ($user) {
+        DB::afterCommit(fn () => throw new RuntimeException('Mail server down'));
+        event(new PasswordReset($user));
+    }))->toThrow(RuntimeException::class, 'Mail server down');
+
+    expect(ApiToken::count())->toBe(0);
+});
