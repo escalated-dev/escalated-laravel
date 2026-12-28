@@ -117,6 +117,21 @@ and `escalated:cleanup-abandoned-chats` (live chat),
 (inbound email on the IMAP adapter), all every minute. With tenancy on, each
 tenant-scoped command runs as `escalated:tenant-run <command>`.
 
+## Data retention
+
+`escalated:purge-expired` applies the retention settings; schedule it daily if
+you use them. Closed tickets past their retention are hidden first and removed
+for good 30 days later (`--force` skips the wait). A ticket that is reopened or
+restored while the command runs is kept. Final removal takes the ticket's
+attachments with their files, and the addresses, subject and text of its logged
+inbound emails and Slack messages. The emptied rows stay, with the email's
+Message-ID, so an old message delivered again does not become a new ticket. A
+file another attachment still uses is kept until the last one is removed. Files
+are deleted after the ticket; when one cannot be deleted, a warning is shown and
+the next run tries again. `--dry-run` shows what would go.
+
+## Scheduler heartbeat
+
 `escalated:check-sla` records a heartbeat in the cache each time it runs (even
 with SLAs off). When it is missing or older than 15 minutes, Admin > Settings,
 Admin > Reports and the reports dashboard show a warning naming the commands to

@@ -10,6 +10,13 @@ class NewsletterRendererService
 {
     private const ALLOWED_SCHEMES = ['http', 'https', 'mailto', 'tel'];
 
+    /**
+     * The token length of deliveries whose links are always signed. Tokens
+     * were 40 characters before links were signed, so the length tells the
+     * two apart.
+     */
+    public const SIGNED_TOKEN_LENGTH = 39;
+
     private CommonMarkConverter $markdown;
 
     public function __construct(?CommonMarkConverter $markdown = null)
@@ -20,7 +27,34 @@ class NewsletterRendererService
         ]);
     }
 
+    /** The mail for a delivery. Previews and test mails, which have no stored delivery, get direct links. */
     public function render(NewsletterDelivery $delivery): string
+    {
+        return $this->renderWithLinks($delivery, signed: $delivery->exists);
+    }
+
+    /**
+     * The page for "view in browser". Its links are direct: it shows the
+     * newsletter as it is now, and only links that were mailed are signed.
+     */
+    public function renderForBrowser(NewsletterDelivery $delivery): string
+    {
+        return $this->renderWithLinks($delivery, signed: false);
+    }
+
+    private function renderWithLinks(NewsletterDelivery $delivery, bool $signed): string
+    {
+        $themed = $this->renderUntracked($delivery);
+
+        if (config('escalated.newsletters.tracking_enabled', true)) {
+            $themed = $this->rewriteLinks($themed, $delivery, $signed);
+            $themed = $this->injectPixel($themed, $delivery);
+        }
+
+        return $themed;
+    }
+
+    private function renderUntracked(NewsletterDelivery $delivery): string
     {
         $newsletter = $delivery->newsletter;
         $contact = $delivery->contact;
@@ -33,7 +67,7 @@ class NewsletterRendererService
         $bodyHtml = (string) $this->markdown->convert($bodyMarkdown);
         $bodyHtml = $this->resolveMergeFields($bodyHtml, $contact, $delivery);
 
-        $themed = View::make("escalated::newsletters.themes.{$themeSlug}", [
+        return View::make("escalated::newsletters.themes.{$themeSlug}", [
             'subject' => $newsletter->subject,
             'body' => $bodyHtml,
             'unsubscribe_url' => $this->unsubscribeUrl($delivery),
@@ -41,13 +75,65 @@ class NewsletterRendererService
             'tracking_pixel' => $this->trackingPixelHtml($delivery),
             'brand' => $this->brand(),
         ])->render();
+    }
 
-        if (config('escalated.newsletters.tracking_enabled', true)) {
-            $themed = $this->rewriteLinks($themed, $delivery);
-            $themed = $this->injectPixel($themed, $delivery);
+    /** The click-tracking URL for a link: its target, signed for this delivery. */
+    private function clickUrl(NewsletterDelivery $delivery, string $target): string
+    {
+        return url("/escalated/n/c/{$delivery->tracking_token}")
+            .'?u='.rtrim(strtr(base64_encode($target), '+/', '-_'), '=')
+            .'&s='.$this->clickSignature((string) $delivery->tracking_token, $target, (string) config('app.key'));
+    }
+
+    /**
+     * Whether a click-tracking request may be sent on to $target: the link is
+     * signed, or (mail sent before links were signed) the newsletter that
+     * went out with this token contains that link and its template has not
+     * changed since.
+     */
+    public function isTrackedLink(string $token, string $target, string $signature): bool
+    {
+        foreach (array_filter([config('app.key'), ...(array) config('app.previous_keys', [])]) as $key) {
+            if (hash_equals($this->clickSignature($token, $target, (string) $key), $signature)) {
+                return true;
+            }
         }
 
-        return $themed;
+        if (strlen($token) === self::SIGNED_TOKEN_LENGTH) {
+            return false;
+        }
+
+        $delivery = NewsletterDelivery::where('tracking_token', $token)->first();
+        if (! $delivery?->newsletter || ! $delivery->contact) {
+            return false;
+        }
+        $template = $delivery->newsletter->body_markdown === null ? $delivery->newsletter->template : null;
+        if ($template?->updated_at?->gt($delivery->sent_at ?? $delivery->created_at)) {
+            return false;
+        }
+
+        foreach ($this->document($this->renderUntracked($delivery))->getElementsByTagName('a') as $node) {
+            if ($node->getAttribute('href') === $target) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function clickSignature(string $token, string $target, string $key): string
+    {
+        return substr(hash_hmac('sha256', "newsletter-click|{$token}|{$target}", $key), 0, 32);
+    }
+
+    private function document(string $html): \DOMDocument
+    {
+        $dom = new \DOMDocument;
+        libxml_use_internal_errors(true);
+        $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
+        libxml_clear_errors();
+
+        return $dom;
     }
 
     private function resolveMergeFields(string $html, $contact, NewsletterDelivery $delivery): string
@@ -107,15 +193,12 @@ class NewsletterRendererService
         return sprintf('<img src="%s" width="1" height="1" alt="" />', e($url));
     }
 
-    private function rewriteLinks(string $html, NewsletterDelivery $delivery): string
+    private function rewriteLinks(string $html, NewsletterDelivery $delivery, bool $signed): string
     {
         $unsubPrefix = $this->unsubscribeUrl($delivery);
         $viewPrefix = $this->viewInBrowserUrl($delivery);
 
-        $dom = new \DOMDocument;
-        libxml_use_internal_errors(true);
-        $dom->loadHTML('<?xml encoding="utf-8" ?>'.$html, LIBXML_NOERROR | LIBXML_NOWARNING);
-        libxml_clear_errors();
+        $dom = $this->document($html);
 
         foreach ($dom->getElementsByTagName('a') as $node) {
             if (! $node->hasAttribute('href')) {
@@ -137,8 +220,9 @@ class NewsletterRendererService
             if (str_starts_with($href, $unsubPrefix) || str_starts_with($href, $viewPrefix)) {
                 continue;
             }
-            $tracked = url("/escalated/n/c/{$delivery->tracking_token}").'?u='.rtrim(strtr(base64_encode($href), '+/', '-_'), '=');
-            $node->setAttribute('href', $tracked);
+            if ($signed) {
+                $node->setAttribute('href', $this->clickUrl($delivery, $href));
+            }
         }
 
         $output = $dom->saveHTML();

@@ -75,10 +75,35 @@ class AttachmentService
         return $attachments;
     }
 
+    /**
+     * Delete an attachment, and its file unless another attachment uses the
+     * same one. The record stays when its file could not be deleted, so the
+     * delete can be tried again.
+     */
     public function delete(Attachment $attachment): bool
     {
-        Storage::disk($attachment->disk)->delete($attachment->path);
+        $connection = $attachment->getConnection();
 
-        return $attachment->delete();
+        // Not retried: a deleted file does not come back with a rollback. The
+        // record does, and deleting it again works without the file.
+        return $connection->transaction(function () use ($connection, $attachment) {
+            // Locked, so that two deletes at once cannot each leave the file to
+            // the other. Without model scopes, so an attachment of any tenant
+            // counts. Compared here because a database may ignore letter case.
+            $shared = $connection->table($attachment->getTable())
+                ->where('path', $attachment->path)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get(['id', 'disk', 'path'])
+                ->contains(fn ($row) => (string) $row->id !== (string) $attachment->getKey()
+                    && $row->disk === $attachment->disk
+                    && $row->path === $attachment->path);
+
+            if (! $shared && ! Storage::disk($attachment->disk)->delete($attachment->path)) {
+                return false;
+            }
+
+            return (bool) $attachment->delete();
+        });
     }
 }

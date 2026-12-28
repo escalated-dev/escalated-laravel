@@ -661,7 +661,10 @@ class WorkflowEngine
         }
 
         // http(s) to a public address only, to prevent SSRF.
-        if (! app(OutboundUrlGuard::class)->allows($url, fn (string $host) => $this->resolveHost($host))) {
+        $guard = app(OutboundUrlGuard::class);
+        $address = $guard->publicAddressFor($url, fn (string $host) => $this->resolveHost($host));
+
+        if ($address === null) {
             Log::warning('Escalated workflow: webhook blocked - URL does not resolve to a public address', ['url' => $url]);
 
             return;
@@ -671,7 +674,7 @@ class WorkflowEngine
         $payload = $this->interpolateVariables($payload, $ticket);
 
         try {
-            Http::timeout(10)->withoutRedirecting()->post($url, $payload);
+            Http::timeout(10)->withoutRedirecting()->withOptions($guard->connectTo($url, $address))->post($url, $payload);
         } catch (\Throwable $e) {
             Log::warning('Escalated workflow webhook failed', [
                 'url' => $url,

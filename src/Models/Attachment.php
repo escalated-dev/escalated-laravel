@@ -12,6 +12,9 @@ class Attachment extends Model
 {
     use UsesEscalatedConnection;
 
+    /** The attachable_id of an attachment whose ticket was purged but whose file is not deleted yet. */
+    public const DETACHED = 0;
+
     protected $guarded = ['id'];
 
     protected $appends = ['url'];
