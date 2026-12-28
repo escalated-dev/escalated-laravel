@@ -4246,7 +4246,8 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\OptionalApiToken"
         ]
     },
     "escalated.api.mobile.kb.index": {
@@ -4257,7 +4258,8 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\OptionalApiToken"
         ]
     },
     "escalated.api.mobile.kb.rate": {
@@ -4267,7 +4269,8 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\OptionalApiToken"
         ]
     },
     "escalated.api.mobile.kb.show": {
@@ -4278,7 +4281,8 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
-            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit"
+            "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\OptionalApiToken"
         ]
     },
     "escalated.api.mobile.tickets.close": {

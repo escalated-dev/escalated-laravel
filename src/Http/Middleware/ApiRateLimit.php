@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Middleware;
 
 use Closure;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,7 +15,7 @@ class ApiRateLimit
     public function handle(Request $request, Closure $next): Response
     {
         $apiToken = $request->attributes->get('api_token');
-        $key = 'escalated_api:'.($apiToken ? $apiToken->id : $request->ip());
+        $key = 'escalated_api:'.($apiToken ? $apiToken->id : ClientAddress::key($request->ip()));
         $maxAttempts = config('escalated.api.rate_limit', 60);
 
         if ($this->limiter->tooManyAttempts($key, $maxAttempts)) {

@@ -4,12 +4,17 @@ namespace Escalated\Laravel\Models;
 
 use Escalated\Laravel\Concerns\UsesEscalatedConnection;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Tenancy\TenantContext;
+use Illuminate\Cache\NullStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Cache;
 
 class Article extends Model
 {
     use UsesEscalatedConnection;
+
+    private const VOTE_MEMORY_DAYS = 365;
 
     protected $guarded = ['id'];
 
@@ -81,6 +86,40 @@ class Article extends Model
     public function incrementViews(): void
     {
         $this->increment('view_count');
+    }
+
+    /**
+     * Count a reader's helpful / not helpful vote. A voter (a user or a
+     * client address) counts once per article for as long as the cache
+     * remembers them, up to VOTE_MEMORY_DAYS; later votes are ignored.
+     */
+    public function recordVote(bool $helpful, string $voter): void
+    {
+        // Article ids repeat between databases, told apart by connection and
+        // database name. The host is left out: a connection with several may
+        // pick another one each time. One hash keeps the key short enough for
+        // every cache store.
+        $connection = $this->getConnection();
+        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', serialize([
+            $connection->getName(), $connection->getDatabaseName(),
+            $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
+        ])));
+
+        // Cache::add() is atomic: only the first vote gets through. The null
+        // store keeps nothing and always answers false; count every vote then.
+        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || Cache::getStore() instanceof NullStore) {
+            try {
+                // One transaction with the model's listeners, so a vote is
+                // forgotten only when it was not saved.
+                $counted = $connection->transaction(
+                    fn () => $this->increment($helpful ? 'helpful_count' : 'not_helpful_count') !== false,
+                );
+            } finally {
+                if (! ($counted ?? false)) {
+                    Cache::forget($key); // Not counted, so the reader may try again.
+                }
+            }
+        }
     }
 
     public function markHelpful(): void

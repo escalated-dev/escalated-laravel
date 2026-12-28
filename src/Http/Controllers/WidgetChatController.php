@@ -4,13 +4,13 @@ namespace Escalated\Laravel\Http\Controllers;
 
 use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Models\ChatSession;
-use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\ChatAvailabilityService;
 use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Services\CustomerPresenceTracker;
 use Escalated\Laravel\Services\GuestAccess;
+use Escalated\Laravel\Support\RequesterDepartments;
 use Escalated\Laravel\Support\WidgetMetadata;
 use Escalated\Laravel\Support\WidgetVisitor;
 use Illuminate\Http\JsonResponse;
@@ -59,7 +59,7 @@ class WidgetChatController extends Controller
             ] : []),
             'subject' => ['nullable', 'string', 'max:255'],
             'message' => ['nullable', 'string', 'max:5000'],
-            'department_id' => ['nullable', 'integer', 'exists:'.Department::class.',id'],
+            'department_id' => RequesterDepartments::rules(widget: true),
             ...WidgetMetadata::rules(),
         ]);
         $validated['metadata'] = WidgetMetadata::fromRequest($request);
@@ -146,12 +146,18 @@ class WidgetChatController extends Controller
             return response()->json(['message' => 'Chat must be ended before rating.'], 422);
         }
 
+        if ($session->rating !== null) {
+            return response()->json(['message' => 'This chat has already been rated.'], 422);
+        }
+
         $validated = $request->validate([
             'rating' => ['required', 'integer', 'min:1', 'max:5'],
             'comment' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $this->chatSessionService->rateChat($session, $validated['rating'], $validated['comment'] ?? null);
+        if (! $this->chatSessionService->rateChat($session, $validated['rating'], $validated['comment'] ?? null)) {
+            return response()->json(['message' => 'This chat has already been rated.'], 422);
+        }
 
         return response()->json(['message' => 'Rating submitted.']);
     }

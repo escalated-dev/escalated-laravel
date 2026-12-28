@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\RateLimiter;
  * `escalated.guest_rate_limits`; counters live in the app's rate-limiter
  * cache store (`cache.limiter`, else the default cache store).
  *
- * The key is `$request->ip()`. Behind a load balancer or proxy the host must
+ * The key is ClientAddress::key(): the IPv4 address or the IPv6 /64. Behind a load balancer or proxy the host must
  * configure trusted proxies, or every guest shares the proxy's address.
  */
 class GuestRateLimits
@@ -32,7 +32,7 @@ class GuestRateLimits
                 // Share limits across web, mobile and widget entry points.
                 // Changing an email, token, route or account must not reset an
                 // anonymous caller's budget.
-                return Limit::perMinute($maximum)->by(hash('sha256', (string) $request->ip()));
+                return Limit::perMinute($maximum)->by(hash('sha256', ClientAddress::key($request->ip())));
             });
         }
     }

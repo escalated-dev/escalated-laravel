@@ -6,6 +6,7 @@ use Escalated\Laravel\Http\Resources\MobileArticleResource;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -15,7 +16,11 @@ class MobileKnowledgeBaseController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $this->ensureKnowledgeBaseAccessible();
+        $this->ensureKnowledgeBaseAccessible($request);
+
+        $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
 
         $query = Article::published()->with('category');
 
@@ -42,9 +47,9 @@ class MobileKnowledgeBaseController extends Controller
         ]);
     }
 
-    public function show(string $slug): JsonResponse
+    public function show(string $slug, Request $request): JsonResponse
     {
-        $this->ensureKnowledgeBaseAccessible();
+        $this->ensureKnowledgeBaseAccessible($request);
 
         $article = Article::published()->where('slug', $slug)->firstOrFail();
         $article->load('category');
@@ -63,7 +68,7 @@ class MobileKnowledgeBaseController extends Controller
 
     public function rate(string $slug, Request $request): JsonResponse
     {
-        $this->ensureKnowledgeBaseAccessible();
+        $this->ensureKnowledgeBaseAccessible($request);
 
         if (! EscalatedSettings::knowledgeBaseFeedbackEnabled()) {
             throw new NotFoundHttpException;
@@ -75,18 +80,18 @@ class MobileKnowledgeBaseController extends Controller
 
         $article = Article::published()->where('slug', $slug)->firstOrFail();
 
-        if ($validated['helpful']) {
-            $article->markHelpful();
-        } else {
-            $article->markNotHelpful();
-        }
+        // The host's session may have signed someone in; only a token counts here.
+        $user = $request->attributes->has('api_token') ? $request->user() : null;
+        $article->recordVote((bool) $validated['helpful'], $user
+            ? $user->getMorphClass().'|'.$user->getKey()
+            : ClientAddress::key($request->ip()));
 
         return response()->json(['message' => 'Thank you for your feedback.']);
     }
 
-    public function categories(): JsonResponse
+    public function categories(Request $request): JsonResponse
     {
-        $this->ensureKnowledgeBaseAccessible();
+        $this->ensureKnowledgeBaseAccessible($request);
 
         $categories = ArticleCategory::query()
             ->withCount(['articles' => fn ($query) => $query->published()])
@@ -103,10 +108,18 @@ class MobileKnowledgeBaseController extends Controller
         ]);
     }
 
-    protected function ensureKnowledgeBaseAccessible(): void
+    /**
+     * The customer knowledge base's two admin settings: 404 while it is off
+     * and, while it is not public, readable only with a valid API token.
+     */
+    protected function ensureKnowledgeBaseAccessible(Request $request): void
     {
         if (! EscalatedSettings::knowledgeBaseEnabled()) {
             throw new NotFoundHttpException;
         }
+
+        // Set by the OptionalApiToken middleware, for a valid token only.
+        abort_unless(EscalatedSettings::knowledgeBasePublic() || $request->attributes->has('api_token'),
+            response()->json(['message' => 'Unauthenticated.'], 401));
     }
 }

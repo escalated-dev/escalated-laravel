@@ -12,6 +12,16 @@ All notable changes to this project will be documented in this file.
 
 - An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.
 - Chats waiting in a queue (offline behaviour `queue`) no longer wait forever after the visitor leaves. Once the visitor has not been seen for `escalated.chat.abandoned_timeout_minutes` (default 10), `escalated:cleanup-abandoned-chats` turns the chat into an open ticket, so later replies are emailed. The command now reads that setting instead of a fixed 10 minutes.
+- Security: the customer ticket list sends only the fields its page shows.
+- Security: ticket channel broadcasts no longer include staff ids or escalation reasons.
+- Security: the mobile knowledge base requires a valid API token while the knowledge base is not public.
+- Security: mentions are read only in staff replies and parsed in linear time. Ticket descriptions and replies are limited to 65,535 characters.
+- Security: per-client limits count an IPv6 client by its /64 network.
+- Security: guest uploads accept the same file types as customer uploads.
+- Customer and guest forms accept only active departments, and the widget only those it offers.
+- Mobile knowledge base pages are limited to 100 articles. Mobile attachments show their original file name.
+- Article feedback counts once per reader, and a chat can be rated once.
+- Customer and guest ticket pages no longer show automated replies under the requester's name. They show "Support", and no name when the author of a signed-in customer's reply was not recorded.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
 - Security: inbound HTML email is reduced to an allowlist of tags, attributes, styles and URL schemes.
 - Security: the sender address is read outside quoted names and comments. A message with several senders is treated as unidentified, on IMAP and Postmark too, and its ticket is not assigned to the shared guest account, so that account is not sent its mail.
@@ -21,8 +31,10 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrading
 
-- The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
 - Published copies of the notification email views keep their old behaviour. Wrap ticket text in `Escalated\Laravel\Mail\MarkdownText` as the package views do, or publish them again.
+- The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
+- Custom Echo listeners on ticket channels no longer receive `agent_id`, `causer_id`, `assigned_to` or `reason`, and get a null `author_id` for staff replies. Reload the ticket instead. Custom customer list pages receive only the fields of the shared page.
+- Mobile clients must send their token to read a private knowledge base.
 
 ## [1.9.26] - 2026-12-18
 

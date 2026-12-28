@@ -2,8 +2,13 @@
 
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\AttachmentService;
+use Escalated\Laravel\Support\CustomerTicketPayload;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 
 /*
  * Guest-facing ticket payloads are built from explicit allow-lists. Staff
@@ -220,3 +225,112 @@ it('tells the customer ticket page when the ticket was already rated', function 
 
     expect($ticketProp['satisfaction_rating'])->toBe(['rating' => 4, 'comment' => 'Thanks']);
 });
+
+it('renders the customer ticket list from an allow-list', function () {
+    $customer = $this->createTestUser(['name' => 'Cust Omer', 'email' => 'customer@example.com']);
+    $agent = $this->createAgent(['name' => 'Agent Smith', 'email' => 'agent.smith@example.com']);
+    $department = Department::factory()->create(['name' => 'Billing', 'description' => 'Handles chargebacks']);
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->id,
+        'assigned_to' => $agent->id, 'department_id' => $department->id,
+        'metadata' => ['internal_score' => 'vip-risk'],
+        'chat_metadata' => ['visitor_ip' => '203.0.113.9'],
+        'external_reference' => 'ORDER-SECRET-1',
+    ]);
+    Reply::create([
+        'ticket_id' => $ticket->id, 'author_type' => $agent->getMorphClass(), 'author_id' => $agent->id,
+        'body' => 'Agent answer', 'is_internal_note' => false, 'type' => 'reply',
+        'metadata' => ['source' => 'internal-tool'],
+    ]);
+
+    $tickets = $this->actingAs($customer)
+        ->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => ''])
+        ->get(route('escalated.customer.tickets.index'))
+        ->assertOk()
+        ->json('props.tickets');
+
+    expect($tickets)->toHaveKeys(['data', 'links', 'current_page', 'last_page', 'per_page', 'total']);
+    $row = $tickets['data'][0];
+    expect(array_keys($row))->toEqualCanonicalizing([
+        'id', 'reference', 'subject', 'status', 'priority', 'ticket_type', 'requester_name', 'requester_email',
+        'assignee', 'department', 'tags', 'last_reply_at', 'last_reply_author', 'created_at',
+        'first_response_due_at', 'resolution_due_at', 'sla_first_response_breached', 'sla_resolution_breached',
+    ])
+        ->and($row['requester_name'])->toBe('Cust Omer')
+        ->and($row['requester_email'])->toBe('customer@example.com')
+        ->and($row['assignee'])->toBe(['name' => 'Agent Smith'])
+        ->and($row['department'])->toBe(['name' => 'Billing'])
+        ->and($row['last_reply_author'])->toBe('Agent Smith')
+        ->and($row['last_reply_at'])->not->toBeNull();
+
+    expect(json_encode($tickets))->not->toContain('agent.smith@example.com')
+        ->not->toContain('vip-risk')
+        ->not->toContain('ORDER-SECRET-1')
+        ->not->toContain('203.0.113.9')
+        ->not->toContain('internal-tool');
+});
+
+it('lists mobile tickets with the assignee reduced to a display name', function () {
+    $customer = $this->createTestUser(['email' => 'customer@example.com']);
+    $agent = $this->createAgent(['name' => 'Agent Smith']);
+    Ticket::factory()->create([
+        'requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->id, 'assigned_to' => $agent->id,
+    ]);
+    $token = ApiToken::createToken($customer, 'Mobile Token', ['customer'])['plainTextToken'];
+
+    $this->withToken($token)->getJson(route('escalated.api.mobile.tickets.index'))
+        ->assertOk()->assertJsonPath('data.0.assignee', ['id' => 0, 'name' => 'Agent Smith']);
+});
+
+it('names mobile attachments as they were uploaded', function () {
+    Storage::fake('local');
+    [$ticket, $token] = exposedGuestTicket($this);
+    $reply = $ticket->publicReplies()->first();
+    app(AttachmentService::class)->store($reply, UploadedFile::fake()->create('invoice.pdf', 1));
+
+    $replies = $this->getJson('/support/api/v1/mobile/guest/tickets/'.$token)->assertOk()->json('data.replies');
+
+    expect(collect($replies)->firstWhere('id', $reply->id)['attachments'][0]['filename'])->toBe('invoice.pdf');
+});
+
+it('does not look up a hosted ticket\'s list row in the local tables', function () {
+    $agent = $this->createAgent(['name' => 'Local Agent']);
+    $local = Ticket::factory()->create(['assigned_to' => $agent->id]);
+    Reply::factory()->create(['ticket_id' => $local->id]);
+
+    // As CloudDriver builds one: marked as existing, no relations loaded.
+    $hosted = (new Ticket)->forceFill([
+        'id' => $local->id, 'reference' => 'HOSTED-1', 'subject' => 'Hosted', 'status' => 'open', 'priority' => 'low',
+        'assigned_to' => $agent->id, 'guest_name' => 'Guest', 'guest_email' => 'guest@example.com',
+    ]);
+    $hosted->exists = true;
+
+    $row = CustomerTicketPayload::listItem($hosted);
+
+    expect($row['reference'])->toBe('HOSTED-1')
+        ->and($row['assignee'])->toBeNull()
+        ->and($row['tags'])->toBe([])
+        ->and($row['last_reply_at'])->toBeNull()
+        ->and($row['last_reply_author'])->toBeNull();
+});
+
+it('names the requester only on replies they wrote', function (bool $guest, ?array $metadata, string $name) {
+    $customer = $this->createTestUser(['name' => 'Cust Omer', 'email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->create($guest
+        ? ['requester_type' => null, 'requester_id' => null, 'guest_name' => 'Guest Person', 'guest_email' => 'guest@example.com']
+        : ['requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->id]);
+    $reply = Reply::create([
+        'ticket_id' => $ticket->id, 'body' => 'We got your request.', 'is_internal_note' => false, 'type' => 'reply', 'metadata' => $metadata,
+    ]);
+
+    $author = CustomerTicketPayload::replyAuthor($ticket, $reply);
+
+    expect($author['name'])->toBe($name)
+        ->and($author['email'])->toBe($name === 'Guest Person' ? 'guest@example.com' : '')
+        ->and(CustomerTicketPayload::listItem($ticket->load('latestReply'))['last_reply_author'])->toBe($name === '' ? null : $name);
+})->with([
+    'guest reply' => [true, null, 'Guest Person'],
+    'workflow reply to a guest' => [true, ['workflow_id' => 1], 'Support'],
+    'workflow reply to a customer' => [false, ['workflow_id' => 1], 'Support'],
+    'unattributed reply to a customer' => [false, null, ''],
+]);

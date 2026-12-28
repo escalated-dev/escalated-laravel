@@ -164,3 +164,20 @@ it('agent channel allows only the agent themselves', function () {
     expect((int) $agent->id === (int) $agent->id)->toBeTrue();
     expect((int) $agent->id === 9999)->toBeFalse();
 });
+
+it('keeps staff ids and escalation reasons out of what a requester can receive', function () {
+    $agent = $this->createAgent(['name' => 'Dana Agent']);
+    $ticket = Ticket::factory()->create(['assigned_to' => $agent->id]);
+    $events = [
+        new TicketUpdated($ticket),
+        new TicketAssigned($ticket, $agent->id, $agent),
+        new TicketStatusChanged($ticket, TicketStatus::Open, TicketStatus::Resolved, $agent),
+        new TicketEscalated($ticket, 'Escalation rule: VIP'),
+    ];
+
+    foreach ($events as $event) {
+        expect($event->broadcastOn()[0]->name)->toBe('private-escalated.tickets.'.$ticket->id)
+            ->and($event->broadcastWith())->toHaveKeys(['ticket_id', 'reference'])
+            ->and(array_intersect(array_keys($event->broadcastWith()), ['reason', 'agent_id', 'causer_id', 'assigned_to']))->toBe([]);
+    }
+});
