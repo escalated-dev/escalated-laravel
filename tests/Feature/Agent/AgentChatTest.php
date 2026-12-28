@@ -609,3 +609,23 @@ it('announces a saved transfer even when routing it fails', function () {
         ->and($session->fresh()->status)->toBe(ChatSessionStatus::Waiting)
         ->and($session->fresh()->ticket->assigned_to)->toBeNull();
 });
+
+it('announces a transferred ticket with the agent who accepted the chat first', function () {
+    // Real events: the chat is accepted by a listener of the transfer.
+    Event::swap(Event::getFacadeRoot()->dispatcher);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $new = $this->createAgent();
+    AgentProfile::forUser($new->id)->update(['chat_status' => ChatStatus::Online]);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    Event::listen(ChatTransferred::class, fn () => app(ChatSessionService::class)->acceptChat($session->fresh(), $owner->id));
+    $seen = [];
+    Event::listen(TicketUpdated::class, function (TicketUpdated $event) use (&$seen) {
+        $seen[] = $event->ticket->assigned_to;
+    });
+
+    app(ChatSessionService::class)->transferChat($session, null, $to->id);
+
+    expect(array_unique($seen))->toBe([$owner->id])
+        ->and($session->fresh()->agent_id)->toBe($owner->id);
+});

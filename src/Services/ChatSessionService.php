@@ -269,10 +269,11 @@ class ChatSessionService
                     $ticketChanged = $this->routingService->route($session) || $ticketChanged;
                 }
             } finally {
-                // After routing, so the ticket is announced once, with its
-                // agent. The transfer is saved even when routing fails.
+                // After routing, so the ticket is announced once, as stored
+                // by then: routed, or accepted by someone in the meantime.
+                // The transfer is saved even when routing fails.
                 if ($ticketChanged) {
-                    TicketUpdated::dispatch($session->ticket);
+                    TicketUpdated::dispatch($session->storedTicket() ?? $ticket);
                 }
             }
         });

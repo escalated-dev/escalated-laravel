@@ -20,6 +20,7 @@ use Escalated\Laravel\Models\WebhookDelivery;
 use Escalated\Laravel\Support\ExtractResult;
 use Escalated\Laravel\Support\OutboundUrlGuard;
 use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
@@ -510,3 +511,12 @@ it('keeps submitted secrets out of the session when the settings are refused', f
     'moved server' => ['imap_password', ['imap_host' => 'mail.example.net', 'imap_password' => '********']],
     'invalid field' => ['imap_port', ['imap_port' => 'x']],
 ]);
+
+it('does not take a failure while updating a setting for another request creating it', function () {
+    EscalatedSettings::set('imap_mailbox', 'Old');
+    EscalatedSettings::updated(fn () => EscalatedSettings::query()->toBase()->insert(['key' => 'imap_mailbox', 'value' => 'Duplicate']));
+
+    expect(fn () => Escalated::db()->transaction(fn () => EscalatedSettings::set('imap_mailbox', 'New')))
+        ->toThrow(UniqueConstraintViolationException::class)
+        ->and(EscalatedSettings::query()->where('key', 'imap_mailbox')->value('value'))->toBe('Old');
+});

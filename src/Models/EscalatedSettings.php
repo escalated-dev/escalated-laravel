@@ -62,11 +62,15 @@ class EscalatedSettings extends Model
         $save = fn (self $setting) => $setting->fill(['value' => (string) $value])->save();
         $setting = static::firstOrNew(['key' => $key]);
 
-        try {
-            $saved = $setting->exists ? $save($setting) : static::query()->withSavepointIfNeeded(fn () => $save($setting));
-        } catch (UniqueConstraintViolationException $e) {
-            // Another request created it in the meantime.
-            $saved = $save(static::query()->useWritePdo()->where('key', $key)->first() ?? throw $e);
+        if (! $setting->exists) {
+            try {
+                $saved = static::query()->withSavepointIfNeeded(fn () => $save($setting));
+            } catch (UniqueConstraintViolationException $e) {
+                // Another request created it in the meantime.
+                $saved = $save(static::query()->useWritePdo()->where('key', $key)->first() ?? throw $e);
+            }
+        } else {
+            $saved = $save($setting);
         }
         static::flushCache();
 
