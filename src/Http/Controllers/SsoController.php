@@ -3,6 +3,8 @@
 namespace Escalated\Laravel\Http\Controllers;
 
 use Escalated\Laravel\Exceptions\SsoException;
+use Escalated\Laravel\Http\Middleware\KeepBrowserSession;
+use Escalated\Laravel\Services\SsoHandoff;
 use Escalated\Laravel\Services\SsoService;
 use Escalated\Laravel\Services\SsoUserResolver;
 use Escalated\Laravel\Support\StaffAccess;
@@ -12,6 +14,7 @@ use Illuminate\Http\Response;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 /**
  * Sign-in through the SSO provider chosen in Admin > Settings > SSO.
@@ -27,6 +30,7 @@ class SsoController extends Controller
     public function __construct(
         protected SsoService $sso,
         protected SsoUserResolver $users,
+        protected SsoHandoff $handoff,
     ) {}
 
     public function login(Request $request): RedirectResponse|Response
@@ -36,9 +40,9 @@ class SsoController extends Controller
 
         try {
             return match ($provider) {
-                'saml' => redirect()->away($this->sso->samlLoginUrl()),
+                'saml' => $this->startSaml($request),
                 'oauth' => $this->startOauth($request),
-                'jwt' => $this->startJwt(),
+                'jwt' => $this->startJwt($request),
             };
         } catch (SsoException $e) {
             return $this->refuse($e);
@@ -62,7 +66,31 @@ class SsoController extends Controller
     {
         $this->requireProvider('saml');
 
-        return $this->signIn($request, fn () => $this->sso->validateSamlResponse((string) $request->input('SAMLResponse', '')));
+        KeepBrowserSession::discard($request);
+
+        $response = (string) $request->input('SAMLResponse', '');
+
+        try {
+            $identity = $this->sso->validateSamlResponse($response);
+            $requestId = $this->sso->samlRequestId($response);
+        } catch (SsoException $e) {
+            return $this->refuse($e);
+        }
+
+        // Without a request ID the IdP started the sign-in, which passes
+        // validation only when allow_idp_initiated is on.
+        return $requestId === null
+            ? $this->signIn($request, fn () => $identity)
+            : $this->handOff('saml', $requestId, $identity);
+    }
+
+    /** The second half of a SAML or JWT sign-in, in the browser that started it. */
+    public function complete(Request $request): RedirectResponse|Response
+    {
+        $provider = $this->sso->getProvider();
+        abort_unless(in_array($provider, ['saml', 'jwt'], true), 404);
+
+        return $this->signIn($request, fn () => $this->handoff->open($request->session(), $provider, (string) $request->query('token', '')));
     }
 
     public function oauthCallback(Request $request): RedirectResponse|Response
@@ -91,7 +119,36 @@ class SsoController extends Controller
     {
         $this->requireProvider('jwt');
 
-        return $this->signIn($request, fn () => $this->sso->validateJwtToken((string) $request->input('jwt', '')));
+        KeepBrowserSession::discard($request);
+
+        $token = (string) $request->input('jwt', '');
+        if (! $this->jwtNeedsState()) {
+            return $this->signIn($request, fn () => $this->sso->validateJwtToken($token));
+        }
+
+        try {
+            $state = $request->input('state');
+            if (! is_string($state) || $state === '') {
+                throw new SsoException('JWT refused: no state. The identity provider must send the user back to return_to as it was given.');
+            }
+
+            return $this->handOff('jwt', $state, $this->sso->validateJwtToken($token));
+        } catch (SsoException $e) {
+            return $this->refuse($e);
+        }
+    }
+
+    protected function jwtNeedsState(): bool
+    {
+        return (bool) config('escalated.sso.jwt_require_state', false);
+    }
+
+    protected function startSaml(Request $request): RedirectResponse
+    {
+        $login = $this->sso->samlLogin();
+        $this->handoff->start($request->session(), $login['id']);
+
+        return redirect()->away($login['url']);
     }
 
     protected function startOauth(Request $request): RedirectResponse
@@ -105,7 +162,7 @@ class SsoController extends Controller
         return redirect()->away($url);
     }
 
-    protected function startJwt(): RedirectResponse
+    protected function startJwt(Request $request): RedirectResponse
     {
         $config = $this->sso->getConfig();
         $url = trim((string) ($config['sso_login_url'] ?: $config['sso_url']));
@@ -114,9 +171,20 @@ class SsoController extends Controller
             throw new SsoException('JWT sign-in has no login URL configured.');
         }
 
-        $query = http_build_query(['return_to' => route('escalated.sso.jwt.callback')]);
+        $parameters = [];
+        if ($this->jwtNeedsState()) {
+            $parameters['state'] = Str::random(40);
+            $this->handoff->start($request->session(), $parameters['state']);
+        }
+        $query = http_build_query(['return_to' => route('escalated.sso.jwt.callback', $parameters)]);
 
         return redirect()->away($url.(str_contains($url, '?') ? '&' : '?').$query);
+    }
+
+    /** @param  array{email: string, name: string, role: string}  $identity */
+    protected function handOff(string $provider, string $id, array $identity): RedirectResponse
+    {
+        return redirect()->route('escalated.sso.complete', ['token' => $this->handoff->seal($provider, $id, $identity)]);
     }
 
     /** @param  callable(): array{email: string, name: string, role: string}  $identify */
@@ -128,6 +196,7 @@ class SsoController extends Controller
             return $this->refuse($e);
         }
 
+        KeepBrowserSession::discard($request, false);
         Auth::guard(config('escalated.sso.guard'))->login($user);
         $request->session()->regenerate();
 

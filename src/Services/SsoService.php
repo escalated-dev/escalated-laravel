@@ -237,6 +237,18 @@ class SsoService
      */
     public function samlLoginUrl(): string
     {
+        return $this->samlLogin()['url'];
+    }
+
+    /**
+     * The sign-in URL with the ID of its AuthnRequest.
+     *
+     * @return array{url: string, id: string}
+     *
+     * @throws SsoException
+     */
+    public function samlLogin(): array
+    {
         $settings = $this->samlSettings();
         $request = new AuthnRequest($settings);
 
@@ -245,7 +257,7 @@ class SsoService
         $query = http_build_query(['SAMLRequest' => $request->getRequest()]);
         $url = (string) $settings->getIdPData()['singleSignOnService']['url'];
 
-        return $url.(str_contains($url, '?') ? '&' : '?').$query;
+        return ['url' => $url.(str_contains($url, '?') ? '&' : '?').$query, 'id' => $request->getId()];
     }
 
     /** @throws SsoException */
@@ -353,6 +365,17 @@ class SsoService
                 $_SERVER['QUERY_STRING'] = $savedQuery;
             }
         }
+    }
+
+    /**
+     * The request a posted SAMLResponse answers, or null for one the IdP sent
+     * unasked. Only to be trusted once validateSamlResponse() has passed.
+     *
+     * @throws SsoException
+     */
+    public function samlRequestId(string $samlResponse): ?string
+    {
+        return $this->samlInResponseTo((string) base64_decode($samlResponse, true));
     }
 
     protected function samlInResponseTo(string $xml): ?string

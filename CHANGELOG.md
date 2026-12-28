@@ -32,6 +32,7 @@ All notable changes to this project will be documented in this file.
 - Security: two-factor also covers SDK plugin pages and endpoints, and the private broadcast channels.
 - Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
 - Security: two-factor and recovery codes work once, also for simultaneous requests.
+- Security: a SAML sign-in finishes only in the browser that started it, and then opens the page the user first asked for. `ESCALATED_SSO_JWT_REQUIRE_STATE` does the same for JWT, when the identity provider keeps the `state` in `return_to`.
 - Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
 - Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
 - Signed-in mobile requests are rate limited per token instead of per IP. Mobile registration fires Laravel's `Registered` event.

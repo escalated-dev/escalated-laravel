@@ -511,6 +511,9 @@ return [
     | sp_entity_id         SAML SP entity ID (default: the SP metadata URL).
     | allow_idp_initiated  Accept SAML responses that answer no request.
     | jwt_audience         The `aud` a JWT must carry (default: app.url).
+    | jwt_require_state    Sign in with a JWT only in the browser that started
+    |                      the sign-in. The IdP must return the user to
+    |                      `return_to` with its `state` parameter intact.
     | clock_skew           Seconds of JWT clock skew (max 300). SAML uses
     |                      php-saml's fixed 180 seconds.
     | create_users         Create a host user for an unknown email. Off:
@@ -526,6 +529,7 @@ return [
         'sp_entity_id' => env('ESCALATED_SSO_SP_ENTITY_ID'),
         'allow_idp_initiated' => (bool) env('ESCALATED_SSO_ALLOW_IDP_INITIATED', false),
         'jwt_audience' => env('ESCALATED_SSO_JWT_AUDIENCE'),
+        'jwt_require_state' => (bool) env('ESCALATED_SSO_JWT_REQUIRE_STATE', false),
         'clock_skew' => (int) env('ESCALATED_SSO_CLOCK_SKEW', 120),
         'create_users' => (bool) env('ESCALATED_SSO_CREATE_USERS', false),
         'sync_roles' => (bool) env('ESCALATED_SSO_SYNC_ROLES', false),
