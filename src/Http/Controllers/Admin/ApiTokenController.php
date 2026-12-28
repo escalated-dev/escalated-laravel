@@ -128,10 +128,22 @@ class ApiTokenController extends Controller
             throw ValidationException::withMessages([$field => 'API tokens can only be given to staff.']);
         }
 
-        if (AccessFeatures::rolesPermissions() && array_diff(
-            CheckPermission::userPermissions($owner->getKey()),
-            CheckPermission::userPermissions($request->user()->getKey()),
-        ) !== []) {
+        if (! AccessFeatures::rolesPermissions()) {
+            return;
+        }
+
+        try {
+            $missing = array_diff(
+                CheckPermission::userPermissionsOrFail($owner->getKey()),
+                CheckPermission::userPermissionsOrFail($request->user()->getKey()),
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            throw ValidationException::withMessages([$field => 'The permissions of this user could not be checked.']);
+        }
+
+        if ($missing !== []) {
             throw ValidationException::withMessages([$field => 'This user has permissions you do not have.']);
         }
     }

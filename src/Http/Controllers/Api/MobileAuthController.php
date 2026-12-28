@@ -10,11 +10,14 @@ use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -49,14 +52,24 @@ class MobileAuthController extends Controller
         }
 
         if ($hash === '' || ! Hash::check($validated['password'], $hash)) {
-            $limiter->failed($email);
+            return $this->invalidCredentials();
+        }
 
-            return response()->json(['message' => 'Invalid credentials.'], 422);
+        abort_unless(app(TenantContext::class)->canAccess($user), 403);
+        $token = ApiToken::createToken($user, 'Mobile Login', ['customer'], $this->configuredExpiry());
+
+        // A password reset deletes the tokens that exist at that moment, so
+        // check that the password was not replaced before this one did.
+        $current = (string) $user->newQueryWithoutScopes()->whereKey($user->getKey())->toBase()->value('password');
+        if ($current !== $hash && ! Hash::check($validated['password'], $current)) {
+            $token['token']->delete();
+
+            return $this->invalidCredentials();
         }
 
         $limiter->succeeded($email, $request->ip());
 
-        return $this->tokenResponse($user, 'Mobile Login');
+        return $this->tokenPayload($user, $token['plainTextToken']);
     }
 
     public function register(Request $request): JsonResponse
@@ -77,7 +90,9 @@ class MobileAuthController extends Controller
             'email' => $validated['email'],
             'password' => Hash::make($validated['password']),
         ]);
-        $user->save();
+        if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
+            return $this->tooManyAttempts($retryAfter);
+        }
 
         event(new Registered($user));
 
@@ -99,20 +114,23 @@ class MobileAuthController extends Controller
         $apiToken = $request->attributes->get('api_token');
         $user = $request->user();
 
-        // The replacement keeps the original abilities and name, and never
-        // outlives the original token: its expiry is the earlier of the
-        // original expiry and the configured mobile token lifetime.
-        $abilities = $apiToken->abilities ?? ['customer'];
+        // The token keeps its abilities and name, and never lives longer than
+        // before: its expiry is the earlier of the original expiry and the
+        // configured mobile token lifetime.
         $expiresAt = $this->configuredExpiry();
 
         if ($apiToken->expires_at && (! $expiresAt || $apiToken->expires_at->lt($expiresAt))) {
             $expiresAt = $apiToken->expires_at;
         }
 
-        $name = $apiToken->name ?: 'Mobile Refresh';
-        $apiToken->delete();
+        abort_unless(app(TenantContext::class)->canAccess($user), 403);
 
-        return $this->tokenResponse($user, $name, 200, $abilities, $expiresAt);
+        $plainText = $apiToken->rotate($expiresAt);
+        if ($plainText === null) {
+            return response()->json(['message' => 'Invalid token.'], 401);
+        }
+
+        return $this->tokenPayload($user, $plainText);
     }
 
     public function validateToken(Request $request): JsonResponse
@@ -138,16 +156,28 @@ class MobileAuthController extends Controller
             'email' => ['bail', 'sometimes', 'email', 'max:255', ...$this->uniqueEmail($user)],
         ]);
 
-        $emailChanges = isset($validated['email']) && $validated['email'] !== $user->getAttribute('email');
-        if ($emailChanges && ($retryAfter = $this->confirmPassword($request, $user)) !== null) {
-            return $this->tooManyAttempts($retryAfter);
+        // fill() would skip an email the model guards.
+        if (isset($validated['email']) && $validated['email'] !== $user->getAttribute('email') && ! $user->isFillable('email')) {
+            throw ValidationException::withMessages(['email' => 'The email address cannot be changed here.']);
         }
 
+        // What the model will store decides: a mutator may normalize the email.
         $user->fill($validated);
-        if ($emailChanges && array_key_exists('email_verified_at', $user->getAttributes())) {
-            $user->forceFill(['email_verified_at' => null]);
+        $emailChanges = $user->isDirty('email');
+
+        if ($emailChanges) {
+            if (($retryAfter = $this->confirmPassword($request, $user)) !== null) {
+                return $this->tooManyAttempts($retryAfter);
+            }
+            if (array_key_exists('email_verified_at', $user->getAttributes())) {
+                $user->forceFill(['email_verified_at' => null]);
+            }
+            if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
+                return $this->tooManyAttempts($retryAfter);
+            }
+        } else {
+            $user->save();
         }
-        $user->save();
 
         if ($emailChanges && $user instanceof MustVerifyEmail) {
             $user->sendEmailVerificationNotification();
@@ -182,6 +212,30 @@ class MobileAuthController extends Controller
     }
 
     /**
+     * Save the user, checking the email again under a lock on the address in
+     * lower case, so two mobile requests cannot both take it. Accounts the
+     * host creates elsewhere do not use this lock. Seconds to wait while
+     * another request holds it, null when saved.
+     *
+     * @throws ValidationException
+     */
+    protected function saveWithUniqueEmail(Model $user): ?int
+    {
+        $email = (string) $user->getAttribute('email');
+
+        try {
+            Cache::lock('escalated:mobile-email:'.hash('sha256', Str::lower($email)), 10)->block(3, function () use ($user, $email) {
+                Validator::make(['email' => $email], ['email' => ['bail', ...$this->uniqueEmail($user)]])->validate();
+                $user->save();
+            });
+        } catch (LockTimeoutException) {
+            return 10;
+        }
+
+        return null;
+    }
+
+    /**
      * Check `current_password`. Seconds to wait after too many attempts,
      * null when it is right.
      *
@@ -207,6 +261,11 @@ class MobileAuthController extends Controller
         return null;
     }
 
+    protected function invalidCredentials(): JsonResponse
+    {
+        return response()->json(['message' => 'Invalid credentials.'], 422);
+    }
+
     protected function tooManyAttempts(int $retryAfter): JsonResponse
     {
         return response()->json(['message' => 'Too many requests.', 'retry_after' => $retryAfter], 429)
@@ -226,11 +285,16 @@ class MobileAuthController extends Controller
         $expiresAt ??= $this->configuredExpiry();
         $token = ApiToken::createToken($user, $tokenName, $abilities, $expiresAt);
 
+        return $this->tokenPayload($user, $token['plainTextToken'], $status);
+    }
+
+    protected function tokenPayload(mixed $user, string $plainText, int $status = 200): JsonResponse
+    {
         return response()->json([
-            'token' => $token['plainTextToken'],
+            'token' => $plainText,
             'user' => new MobileUserResource($user),
             'data' => [
-                'token' => $token['plainTextToken'],
+                'token' => $plainText,
                 'user' => new MobileUserResource($user),
             ],
         ], $status);

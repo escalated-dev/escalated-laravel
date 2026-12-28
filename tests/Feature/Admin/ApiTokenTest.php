@@ -1,11 +1,13 @@
 <?php
 
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     Gate::define('escalated-agent', fn ($user) => $user->is_agent || $user->is_admin);
@@ -196,4 +198,30 @@ it('does not add staff abilities to a customer\'s token', function () {
         ->assertSessionHasErrors('abilities');
 
     expect($token->fresh()->abilities)->toBe(['customer']);
+});
+
+it('refuses a token when the permissions of its owner cannot be read', function () {
+    (new PermissionSeeder)->run();
+    config(['escalated.access.roles_permissions' => true]);
+    [$creator, $senior] = [adminUser(), adminUser()];
+    tokenRole($creator, ['api_token.view', 'api_token.manage']);
+    tokenRole($senior, ['ticket.delete']);
+    $token = ApiToken::createToken($senior, 'Senior', ['agent'])['token'];
+    // The owner is loaded after the route has checked the creator.
+    $table = Escalated::table('role_user');
+    TestUser::retrieved(function (TestUser $user) use ($senior, $table) {
+        if ($user->is($senior) && Schema::hasTable($table)) {
+            Schema::rename($table, $table.'_away');
+        }
+    });
+
+    $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $senior->getKey(), 'abilities' => ['agent']])
+        ->assertSessionHasErrors('user_id');
+    Schema::rename($table.'_away', $table);
+    $this->actingAs($creator)
+        ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
+
+    expect(ApiToken::count())->toBe(1)->and($token->fresh()->abilities)->toBe(['agent']);
 });

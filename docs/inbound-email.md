@@ -12,9 +12,9 @@ Escalated can create and reply to tickets from incoming emails. Supports **Mailg
 4. The `InboundEmailService` processes the message:
    - **Thread matching**: when `ESCALATED_EMAIL_INBOUND_SECRET` is set, only the signed Reply-To address (`reply+{id}.{hmac8}@domain`) that outbound notifications carry identifies a ticket. Without a secret, the `In-Reply-To` / `References` headers and the subject reference (e.g., `[ESC-00001]`) are used instead
    - **Agent replies**: while agent reply by email is on, a message sent to a staff member's own signed Reply-To (`reply+{id}.a{userId}.{mac16}@domain`) posts on the ticket as that staff member, or is rejected. It never opens a ticket. See [Agent reply by email](agent-email-replies.md)
-   - **Sender check**: a threaded email becomes a reply only when the `From` address is the ticket's requester (the guest email, or the requester user's email). The reply is posted as that requester. Staff identity is never taken from the `From` header alone
+   - **Sender check**: a threaded email becomes a reply only when the `From` address is the ticket's requester (the guest email, or the requester user's email). The reply is posted as that requester. A requester user who must verify their address (`MustVerifyEmail`) and has not is treated as a different sender. Staff identity is never taken from the `From` header alone
    - **Match found**: adds a reply to the existing ticket; reopens a resolved or closed ticket as `reopen_on_reply.requester` says (default: always)
-   - **No match, or a sender who is not the requester**: creates a new ticket — if the sender is a registered user they become the requester, otherwise a guest ticket is created
+   - **No match, or a sender who is not the requester**: creates a new ticket — if the sender is a registered user (with a verified address, when the user model requires that) they become the requester, otherwise a guest ticket is created
 5. Every inbound email is logged to `escalated_inbound_emails` for audit
 
 ### Enable Inbound Email

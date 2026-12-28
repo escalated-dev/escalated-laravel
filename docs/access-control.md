@@ -37,8 +37,9 @@ role.
 - Applying a macro needs `macro.view` and `ticket.edit`.
 - API tokens act as their owner, so the staff API checks the owner's
   permissions as well as the token's abilities. An admin can create a token
-  only for staff, and not for someone with permissions the admin lacks; adding
-  abilities to a token is checked the same way.
+  only for staff, and not for someone with permissions the admin lacks or
+  whose permissions cannot be read; adding abilities to a token is checked the
+  same way.
 - The newsletter screens check `newsletters.manage` and `newsletters.send` only
   while the switch is on.
 - Your own two-factor settings need no permission.

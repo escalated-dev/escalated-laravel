@@ -94,6 +94,22 @@ class ApiToken extends Model
         return ['token' => $token, 'plainTextToken' => $plainText];
     }
 
+    /**
+     * Replace the token's secret and expiry, on the same row, so deleting the
+     * token by id also ends a refresh made meanwhile. Null when this secret
+     * is no longer valid: the token was deleted or already refreshed.
+     */
+    public function rotate(?\DateTimeInterface $expiresAt): ?string
+    {
+        $plainText = bin2hex(random_bytes(32));
+
+        $rotated = static::whereKey($this->getKey())
+            ->where('token', $this->token)
+            ->update(['token' => hash('sha256', $plainText), 'expires_at' => $expiresAt]);
+
+        return $rotated ? $plainText : null;
+    }
+
     public static function findByPlainText(string $plainText): ?static
     {
         return static::where('token', hash('sha256', $plainText))->first();

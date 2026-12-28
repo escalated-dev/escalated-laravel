@@ -35,7 +35,7 @@ Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
             Route::post('/guest/tickets/{token}/replies', [MobileGuestTicketController::class, 'reply'])->middleware('throttle:escalated-guest-replies')->name('escalated.api.mobile.guest.tickets.reply');
         });
 
-        // Per IP too: a refreshed token would start with a new per-token limit.
+        // Here, not below: refreshes are limited per IP.
         Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->middleware(AuthenticateApiToken::class.':customer')->name('escalated.api.mobile.auth.refresh');
     });
 

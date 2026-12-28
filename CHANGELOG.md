@@ -12,12 +12,12 @@ All notable changes to this project will be documented in this file.
 
 - An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.
 - Security: changing the email through the mobile API needs the current password and marks the new address unverified.
-- Security: mail from the address of an unverified account opens a guest ticket when the user model requires verification.
+- Security: mail from the address of an unverified account opens a guest ticket when the user model requires verification, also when it replies to one of that account's tickets.
 - Security: API tokens can only be created for staff and, with roles on, not for someone with permissions the creator lacks.
 - Security: two-factor also covers SDK plugin pages and endpoints, and the private broadcast channels.
 - Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
 - Security: two-factor and recovery codes work once, also for simultaneous requests.
-- Security: a password reset signs the user out of the mobile API.
+- Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
 - Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
 - Signed-in mobile requests are rate limited per token instead of per IP. Mobile registration fires Laravel's `Registered` event.
 - Chats waiting in a queue (offline behaviour `queue`) no longer wait forever after the visitor leaves. Once the visitor has not been seen for `escalated.chat.abandoned_timeout_minutes` (default 10), `escalated:cleanup-abandoned-chats` turns the chat into an open ticket, so later replies are emailed. The command now reads that setting instead of a fixed 10 minutes.
@@ -28,7 +28,7 @@ All notable changes to this project will be documented in this file.
 
 - The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
 - Mobile apps must send `current_password` when they change the email, and handle a 429 on login and profile. See [mobile API accounts and limits](docs/configuration.md#mobile-api-accounts-and-limits).
-- User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail.
+- User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail. Until a user has verified, their emailed replies open guest tickets.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 
 ## [1.9.26] - 2026-12-18

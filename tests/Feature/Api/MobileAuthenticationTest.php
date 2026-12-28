@@ -1,13 +1,18 @@
 <?php
 
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\MobileLoginLimiter;
+use Escalated\Laravel\Tests\Fixtures\LowercaseEmailTestUser;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Escalated\Laravel\Tests\Fixtures\VerifiableTestUser;
 use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Auth\Events\Registered;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
 
 it('registers a customer and returns a mobile token payload', function () {
     $this->postJson('/support/api/v1/mobile/auth/register', [
@@ -228,6 +233,71 @@ it('treats an email address as taken whatever its case', function () {
     ], mobileProfileHeaders($user))->assertOk();
 });
 
+it('checks the email again when saving, in case another request just took it', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    $taken = null;
+    DB::listen(function ($query) use (&$taken) {
+        if ($taken !== null && str_contains($query->sql, 'LOWER(email)')) {
+            [$email, $taken] = [$taken, null];
+            TestUser::create(['name' => 'First', 'email' => $email, 'password' => 'x']);
+        }
+    });
+
+    $taken = 'New@Example.com';
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'Second', 'email' => 'new@example.com',
+        'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertJsonValidationErrors('email');
+
+    $taken = 'Moved@Example.com';
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'moved@example.com', 'current_password' => 'password123',
+    ], $headers)->assertJsonValidationErrors('email');
+
+    expect(TestUser::whereIn('email', ['new@example.com', 'moved@example.com'])->exists())->toBeFalse();
+});
+
+it('does not save an email while another request is saving it in any letter case', function () {
+    $lock = Cache::lock('escalated:mobile-email:'.hash('sha256', 'busy@example.com'), 30);
+    $lock->get();
+    $data = ['name' => 'Busy', 'email' => 'Busy@Example.com', 'password' => 'password123', 'password_confirmation' => 'password123'];
+
+    $this->postJson('/support/api/v1/mobile/auth/register', $data)
+        ->assertTooManyRequests()->assertHeader('Retry-After')->assertJsonStructure(['message', 'retry_after']);
+    expect(TestUser::count())->toBe(0);
+
+    $lock->release();
+    $this->postJson('/support/api/v1/mobile/auth/register', $data)->assertCreated();
+});
+
+it('refuses an email change the user model does not accept', function () {
+    $user = mobileRefreshUser();
+    $user->forceFill(['email_verified_at' => now()])->save();
+    $headers = mobileProfileHeaders($user);
+    TestUser::retrieved(fn (TestUser $user) => $user->guard(['email']));
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertJsonValidationErrors('email');
+    $this->putJson('/support/api/v1/mobile/auth/profile', ['name' => 'Renamed', 'email' => $user->email], $headers)
+        ->assertOk()->assertJsonPath('data.name', 'Renamed');
+
+    expect($user->fresh()->email)->toBe($user->email)
+        ->and($user->fresh()->email_verified_at)->not->toBeNull();
+});
+
+it('does not treat an email the model stores unchanged as a change', function () {
+    config(['escalated.user_model' => LowercaseEmailTestUser::class]);
+    $user = LowercaseEmailTestUser::create([
+        'name' => 'Lower', 'email' => 'lower@example.com', 'password' => bcrypt('password123'), 'email_verified_at' => now(),
+    ]);
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', ['email' => 'Lower@Example.com'], mobileProfileHeaders($user))->assertOk();
+
+    expect($user->fresh()->email_verified_at)->not->toBeNull();
+});
+
 // --- Sign-in limits -------------------------------------------------------------
 
 function mobileLogin($test, string $email, string $password, string $ip = '192.0.2.1')
@@ -262,11 +332,50 @@ it('caps failed sign-ins for one email across addresses but not from an address 
 
     $failures = MobileLoginLimiter::EMAIL_FAILURES_PER_HOUR;
     foreach (range(1, $failures) as $i) {
-        app(MobileLoginLimiter::class)->failed('known@example.com');
+        app(MobileLoginLimiter::class)->attempt('known@example.com', "address-{$i}");
     }
 
     mobileLogin($this, 'known@example.com', 'password123', '192.0.2.9')->assertTooManyRequests();
     mobileLogin($this, 'known@example.com', 'password123', '192.0.2.1')->assertOk();
+});
+
+it('counts sign-ins still in progress towards the limit across addresses', function () {
+    $limiter = app(MobileLoginLimiter::class);
+    foreach (range(1, MobileLoginLimiter::EMAIL_FAILURES_PER_HOUR) as $i) {
+        expect($limiter->attempt('known@example.com', "address-{$i}"))->toBeNull();
+    }
+
+    expect($limiter->attempt('known@example.com', 'address-new'))->toBeInt();
+
+    // A sign-in that succeeds gives its place back.
+    $limiter->succeeded('known@example.com', 'address-1');
+    expect($limiter->attempt('known@example.com', 'address-new'))->toBeNull()
+        ->and($limiter->attempt('known@example.com', 'address-other'))->toBeInt();
+});
+
+it('remembers an address for 30 days from its last sign-in', function () {
+    $limiter = app(MobileLoginLimiter::class);
+    $signIn = function () use ($limiter) {
+        $limiter->attempt('known@example.com', 'home');
+        $limiter->succeeded('known@example.com', 'home');
+    };
+    $signIn();
+    $this->travel(29)->days();
+    $signIn();
+    $this->travel(2)->days();
+
+    foreach (range(1, MobileLoginLimiter::EMAIL_FAILURES_PER_HOUR) as $i) {
+        $limiter->attempt('known@example.com', "address-{$i}");
+    }
+
+    expect($limiter->attempt('known@example.com', 'elsewhere'))->toBeInt()
+        ->and($limiter->attempt('known@example.com', 'home'))->toBeNull();
+
+    $this->travel(29)->days();
+    foreach (range(1, MobileLoginLimiter::EMAIL_FAILURES_PER_HOUR) as $i) {
+        $limiter->attempt('known@example.com', "address-{$i}");
+    }
+    expect($limiter->attempt('known@example.com', 'home'))->toBeInt();
 });
 
 it('hashes once for an unknown email as it does for a known one', function () {
@@ -294,6 +403,45 @@ it('deletes the user\'s mobile tokens on a password reset and keeps the others',
     event(new PasswordReset($user));
 
     expect(ApiToken::orderBy('id')->pluck('id')->all())->toBe($kept);
+});
+
+it('does not refresh a token deleted by a password reset during the request', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    // The token check records the token's use before the controller runs.
+    ApiToken::updated(fn () => event(new PasswordReset($user)));
+
+    $this->postJson('/support/api/v1/mobile/auth/refresh', [], $headers)->assertUnauthorized();
+
+    expect(ApiToken::count())->toBe(0);
+});
+
+it('deletes a token that is refreshed while a password reset is deleting it', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    $refreshed = false;
+    DB::listen(function ($query) use (&$refreshed, $headers) {
+        if (! $refreshed && str_starts_with($query->sql, 'select "id", "abilities"')) {
+            $refreshed = true;
+            $this->postJson('/support/api/v1/mobile/auth/refresh', [], $headers)->assertOk();
+        }
+    });
+
+    event(new PasswordReset($user));
+
+    expect($refreshed)->toBeTrue()->and(ApiToken::count())->toBe(0);
+});
+
+it('does not sign in with a password that is reset during the request', function () {
+    $user = mobileRefreshUser();
+    ApiToken::creating(function () use ($user) {
+        $user->forceFill(['password' => bcrypt('new-password')])->save();
+        event(new PasswordReset($user));
+    });
+
+    mobileLogin($this, $user->email, 'password123')->assertUnprocessable();
+
+    expect(ApiToken::count())->toBe(0);
 });
 
 // --- Request limits -----------------------------------------------------------------
@@ -324,4 +472,38 @@ it('limits refused tokens per address without stopping valid ones', function () 
 
     $this->getJson($url, ['Authorization' => 'Bearer wrong'])->assertTooManyRequests()->assertHeader('Retry-After');
     $this->getJson($url, $headers)->assertOk();
+});
+
+it('stops logging refused tokens once an address is over the limit', function () {
+    config(['escalated.api.rate_limit' => 3]);
+    $headers = mobileProfileHeaders(mobileRefreshUser());
+    $url = '/support/api/v1/mobile/auth/me';
+    Log::spy();
+
+    foreach (range(1, 6) as $i) {
+        $this->getJson($url, ['Authorization' => 'Bearer wrong'.$i])->assertStatus($i > 3 ? 429 : 401);
+    }
+
+    Log::shouldHaveReceived('warning')->times(3);
+    $this->getJson($url, $headers)->assertOk();
+});
+
+it('counts tokens refused with 403 but not what a signed-in customer may not see', function () {
+    config(['escalated.api.rate_limit' => 3]);
+    $user = mobileRefreshUser();
+    $ticket = Ticket::factory()->create();
+    $headers = mobileProfileHeaders($user);
+    $agent = ['Authorization' => 'Bearer '.ApiToken::createToken($user, 'Agent', ['agent'])['plainTextToken']];
+    $mcp = ['Authorization' => 'Bearer '.ApiToken::createToken($user, 'MCP', ['*'], null, 'mcp')['plainTextToken']];
+    $url = '/support/api/v1/mobile/auth/me';
+
+    foreach (range(1, 3) as $i) {
+        $this->getJson('/support/api/v1/mobile/tickets/'.$ticket->reference, $headers)->assertForbidden();
+    }
+
+    $this->getJson($url, $agent)->assertForbidden();
+    $this->getJson($url, $mcp)->assertForbidden();
+    $this->getJson($url, $agent)->assertForbidden();
+    $this->getJson($url, $mcp)->assertTooManyRequests();
+    $this->getJson($url, $agent)->assertTooManyRequests();
 });

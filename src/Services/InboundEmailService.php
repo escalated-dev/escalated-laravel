@@ -261,7 +261,8 @@ class InboundEmailService
      * when the From address is the ticket's guest email or its requester's
      * email, and false when the sender is anyone else. Staff identity is
      * never derived from the From header: an agent replying by email is
-     * not the requester, so the message becomes a new ticket instead.
+     * not the requester, so the message becomes a new ticket instead. So
+     * does mail from a requester who must verify their address and has not.
      */
     protected function resolveReplyAuthor(Ticket $ticket, InboundMessage $message): Ticketable|false|null
     {
@@ -277,6 +278,7 @@ class InboundEmailService
         if ($ticket->requester_type !== null) {
             $requester = $ticket->requester;
             if ($requester instanceof Ticketable
+                && ! $this->addressUnverified($requester)
                 && $this->normalizeEmail((string) ($requester->email ?? '')) === $sender) {
                 return $requester;
             }
@@ -574,6 +576,11 @@ class InboundEmailService
         }
     }
 
+    protected function addressUnverified(mixed $user): bool
+    {
+        return $user instanceof MustVerifyEmail && ! $user->hasVerifiedEmail();
+    }
+
     /**
      * Find an Eloquent user by email address using the configured user model.
      * A user who must verify their address and has not is no match: the mail
@@ -586,7 +593,7 @@ class InboundEmailService
         try {
             $user = Escalated::userQuery()->where('email', $email)->first();
 
-            if ($user instanceof MustVerifyEmail && ! $user->hasVerifiedEmail()) {
+            if ($this->addressUnverified($user)) {
                 return null;
             }
 

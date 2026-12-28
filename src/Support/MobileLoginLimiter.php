@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Support;
 
 use Illuminate\Cache\RateLimiter;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -28,7 +29,7 @@ class MobileLoginLimiter
     /**
      * Count an attempt. Seconds to wait when it is over a limit, else null.
      * Counted before the password is checked, so parallel attempts cannot
-     * all pass on the same count.
+     * all pass on the same count; succeeded() takes it off again.
      */
     public function attempt(string $email, ?string $ip): ?int
     {
@@ -38,23 +39,30 @@ class MobileLoginLimiter
         }
 
         $all = $this->key('email', $email);
-        if ($this->limiter->tooManyAttempts($all, self::EMAIL_FAILURES_PER_HOUR)
-            && ! $this->limiter->attempts($this->key('known', $email, $ip))) {
+        if ($this->limiter->hit($all, 3600) > self::EMAIL_FAILURES_PER_HOUR
+            && ! Cache::has($this->key('known', $email, $ip))) {
+            $this->release($all);
+
             return $this->limiter->availableIn($all);
         }
 
         return null;
     }
 
-    public function failed(string $email): void
-    {
-        $this->limiter->hit($this->key('email', $email), 3600);
-    }
-
     public function succeeded(string $email, ?string $ip): void
     {
         $this->limiter->clear($this->key('pair', $email, $ip));
-        $this->limiter->hit($this->key('known', $email, $ip), self::KNOWN_FOR);
+        $this->release($this->key('email', $email));
+        // put(), not a limiter hit, which would keep the first expiry.
+        Cache::put($this->key('known', $email, $ip), true, self::KNOWN_FOR);
+    }
+
+    private function release(string $key): void
+    {
+        // The count may have expired since the attempt.
+        if ($this->limiter->attempts($key) > 0) {
+            $this->limiter->decrement($key, 3600);
+        }
     }
 
     private function key(string $kind, string $email, ?string $ip = null): string
