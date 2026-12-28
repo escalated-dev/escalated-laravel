@@ -4,6 +4,9 @@ use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Tests\Fixtures\PlainUser;
+use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
 it('lists mobile knowledge base articles and categories', function () {
@@ -184,4 +187,34 @@ it('lets a reader vote again when saving the vote was cancelled', function () {
     $article->fresh()->recordVote(true, 'reader');
 
     expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('takes a vote from staff whose user model is not Ticketable', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    config(['escalated.user_model' => PlainUser::class]);
+    Gate::define('escalated-agent', fn ($user) => true);
+    $user = PlainUser::findOrFail($this->createAgent()->id);
+    $token = ApiToken::createToken($user, 'Staff', ['agent'])['plainTextToken'];
+
+    $this->postJson('/support/api/v1/mobile/kb/articles/one/rate', ['helpful' => true], ['Authorization' => 'Bearer '.$token])->assertOk();
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('remembers a vote under a short key of its own database', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $keys = [];
+    Event::listen(KeyWritten::class, function ($event) use (&$keys) {
+        $keys[] = $event->key;
+    });
+
+    $article->recordVote(true, 'reader');
+    config(['database.connections.other' => config('database.connections.'.$article->getConnection()->getName())]);
+    $other = (new Article)->setConnection('other')->forceFill(['id' => $article->id]);
+    $other->exists = true;
+    rescue(fn () => $other->recordVote(true, 'reader'), report: false);
+
+    expect($keys)->toHaveCount(2)
+        ->and($keys[0])->not->toBe($keys[1])
+        ->and(strlen($keys[0]))->toBeLessThan(120);
 });

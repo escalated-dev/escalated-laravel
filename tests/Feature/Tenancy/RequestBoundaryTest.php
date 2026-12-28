@@ -227,3 +227,12 @@ it('counts a member whose token has no usable ability as an anonymous reader', f
     $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
     $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
 });
+
+it('takes no tenant from an optional token without a usable ability', function (array $abilities) {
+    tenantArticles($this->context, true);
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'Token', $abilities)['plainTextToken']);
+    $this->resolver->agents = ['a' => []];
+    $this->resolver->admins = ['a' => []];
+
+    $this->withToken($token)->getJson(route('escalated.api.mobile.kb.index'))->assertForbidden();
+})->with(['no abilities' => [[]], 'staff who left' => [['agent', 'admin']]]);

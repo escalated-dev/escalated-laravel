@@ -3,6 +3,9 @@
 namespace Escalated\Laravel\Http\Middleware;
 
 use Closure;
+use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Support\McpSettings;
+use Escalated\Laravel\Support\StaffAccess;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -18,20 +21,30 @@ class OptionalApiToken
 
     public function __construct(protected AuthenticateApiToken $authenticator) {}
 
+    /**
+     * Whether the token may identify its owner here: as a customer, or as
+     * staff who still are. ResolveTenant asks before it takes the tenant from
+     * the token.
+     */
+    public static function accepts(ApiToken $token, mixed $owner): bool
+    {
+        return $token->kind !== McpSettings::TOKEN_KIND && ($token->hasAbility('customer')
+            || ($token->hasAbility('agent') && StaffAccess::isAgent($owner))
+            || ($token->hasAbility('admin') && StaffAccess::isAdmin($owner)));
+    }
+
     public function handle(Request $request, Closure $next): Response
     {
         if ($request->bearerToken() && ! $request->attributes->get(self::REFUSED)) {
-            // Any seat will do. Sets the user and `api_token` on success. A
-            // refusal is not returned: the request goes on without either.
-            foreach (['customer', 'agent', 'admin'] as $ability) {
-                if ($this->authenticator->handle($request, fn () => response()->noContent(), $ability)->getStatusCode() !== 403) {
-                    break;
-                }
-            }
+            $anonymous = $request->getUserResolver();
+            // Sets the user and `api_token` on success. A refusal is not
+            // returned: the request goes on without either.
+            $this->authenticator->handle($request, fn () => response()->noContent());
 
-            if (! $request->attributes->has('api_token')) {
-                // ResolveTenant may have set the token's owner already.
-                $request->setUserResolver(fn () => null);
+            $token = $request->attributes->get('api_token');
+            if ($token && ! self::accepts($token, $request->user())) {
+                $request->attributes->remove('api_token');
+                $request->setUserResolver($anonymous);
             }
         }
 

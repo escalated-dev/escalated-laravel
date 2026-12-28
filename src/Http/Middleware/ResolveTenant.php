@@ -5,7 +5,6 @@ namespace Escalated\Laravel\Http\Middleware;
 use Closure;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
-use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -38,7 +37,7 @@ class ResolveTenant
                 $tokenTenant = $this->tokenTenant($request, $context);
             } elseif ($optionalToken && $bearer) {
                 try {
-                    $tokenTenant = $this->tokenTenant($request, $context, allowMcp: false);
+                    $tokenTenant = $this->tokenTenant($request, $context, optional: true);
                 } catch (HttpExceptionInterface) {
                     // The request stays anonymous.
                     $context->set(null);
@@ -72,10 +71,10 @@ class ResolveTenant
 
     /**
      * Sign the request in as the owner of its bearer token and return the
-     * token's tenant. Aborts when the token is not usable. Pass $allowMcp
-     * false where nothing after this refuses the whole request for an MCP token.
+     * token's tenant. Aborts when the token is not usable. An
+     * optional token must also be one OptionalApiToken accepts.
      */
-    private function tokenTenant(Request $request, TenantContext $context, bool $allowMcp = true): string
+    private function tokenTenant(Request $request, TenantContext $context, bool $optional = false): string
     {
         $bearer = $request->bearerToken();
         abort_unless(is_string($bearer) && $bearer !== '', 401);
@@ -86,11 +85,11 @@ class ResolveTenant
         abort_unless($row, 401);
         $token = (new ApiToken)->newFromBuilder((array) $row);
         abort_if($token->isExpired(), 401);
-        abort_if(! $allowMcp && $token->kind === McpSettings::TOKEN_KIND, 403);
         $context->set($token->tenant_id);
         $tenant = $context->id();
         $owner = $token->tokenable;
         abort_unless($owner instanceof Model && $context->canAccess($owner), 403);
+        abort_if($optional && ! OptionalApiToken::accepts($token, $owner), 403);
         $request->setUserResolver(fn () => $owner);
 
         return $tenant;

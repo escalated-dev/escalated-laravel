@@ -94,7 +94,13 @@ class Article extends Model
      */
     public function recordVote(bool $helpful, string $voter): void
     {
-        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', $this->getConnection()->getDatabaseName().'|'.$this->getTable()).'.'.$this->getKey().'.'.hash('sha256', $voter));
+        // Article ids repeat between databases. One hash keeps the key short
+        // enough for every cache store.
+        $connection = $this->getConnection();
+        $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', implode('|', [
+            $connection->getName(), $connection->getConfig('host'), $connection->getDatabaseName(),
+            $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
+        ])));
 
         // Cache::add() is atomic: only the first vote gets through. It also
         // answers false when the store could not keep the vote; count it then.
