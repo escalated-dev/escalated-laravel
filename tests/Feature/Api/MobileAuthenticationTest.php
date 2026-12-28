@@ -581,3 +581,16 @@ it('keeps the real verification date visible to observers of an email change', f
         ->and((string) $seen[1])->toStartWith('2026-01-02 03:04:05')
         ->and($user->fresh()->email_verified_at)->toBeNull();
 });
+
+it('marks a changed email unverified when an observer verifies the old one while it is saved', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    TestUser::updating(fn (TestUser $user) => DB::table('users')->where('id', $user->getKey())->update(['email_verified_at' => now()]));
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertOk();
+
+    expect($user->fresh()->email)->toBe('changed@example.com')
+        ->and($user->fresh()->email_verified_at)->toBeNull();
+});

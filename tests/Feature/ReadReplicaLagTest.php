@@ -1,12 +1,16 @@
 <?php
 
+use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Services\SsoUserResolver;
+use Escalated\Laravel\Tenancy\TenantContext;
+use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
@@ -167,4 +171,33 @@ it('checks the admin and the token owner as they are now when changing API token
         ->assertSessionHasErrors('user_id');
 
     expect(ApiToken::query()->useWritePdo()->count())->toBe(1);
+});
+
+it('gives no API token to a user the tenant can no longer see', function () {
+    Gate::define('escalated-admin', fn ($user) => (bool) $user->is_admin);
+    Gate::define('escalated-agent', fn ($user) => (bool) ($user->is_agent || $user->is_admin));
+    $creator = replicaUser('creator@example.com', ['is_admin' => true]);
+    $owner = replicaUser('owner@example.com', ['is_admin' => true]);
+    $resolver = new class extends TestTenantResolver
+    {
+        public function scope(Builder $query, string $tenantId): void
+        {
+            $query->where('name', '!=', 'Hidden');
+        }
+    };
+    $resolver->members = ['a' => [$creator->id, $owner->id]];
+    $resolver->selected = 'a';
+    app()->instance(TenantResolver::class, $resolver);
+    config(['escalated.tenancy.enabled' => true]);
+    replicate($this->files);
+    $token = app(TenantContext::class)->run('a', fn () => ApiToken::createToken($owner, 'Owner', ['agent'])['token']);
+    replicate($this->files);
+    $owner->forceFill(['name' => 'Hidden'])->save();
+
+    $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $owner->id, 'abilities' => ['agent']])
+        ->assertSessionHasErrors('user_id');
+    $this->actingAs($creator)
+        ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
 });
