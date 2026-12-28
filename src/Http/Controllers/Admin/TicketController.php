@@ -6,6 +6,7 @@ use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Http\Requests\AssignTicketRequest;
 use Escalated\Laravel\Http\Requests\ChangePriorityRequest;
 use Escalated\Laravel\Http\Requests\ChangeStatusRequest;
@@ -29,11 +30,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Gate;
 
 class TicketController extends Controller
 {
+    use AuthorizesTickets;
+
     public function __construct(
         protected TicketService $ticketService,
         protected AssignmentService $assignmentService,
@@ -42,6 +46,7 @@ class TicketController extends Controller
 
     public function index(Request $request): mixed
     {
+        Gate::forUser($request->user())->authorize('viewAny', Ticket::class);
         $request->validate(TicketAccounts::filterRules());
         $tickets = $this->ticketService->list(
             $request->only(['status', 'priority', 'ticket_type', 'assigned_to', 'unassigned', 'department_id', 'account_type', 'account_id', 'search', 'sla_breached', 'tag_ids', 'sort_by', 'sort_dir', 'per_page', 'following', 'snoozed']),
@@ -60,6 +65,7 @@ class TicketController extends Controller
 
     public function show(Ticket $ticket, Request $request): mixed
     {
+        $this->authorizeTicket('view', $ticket);
         $ticket->load([
             'replies' => fn ($q) => $q->with('author', 'attachments')->latest(),
             'attachments', 'tags', 'department', 'requester', 'assignee',
@@ -67,6 +73,7 @@ class TicketController extends Controller
             'satisfactionRating', 'pinnedNotes.author', 'chatSession',
             'linksAsParent.childTicket', 'linksAsChild.parentTicket',
         ]);
+        $this->hideUnviewableLinks($ticket);
         // The Related card reads ticket.subjects in the API resource's shape.
         // The links stay models, so host code (ticket actions) can read them.
         TicketSubjectResource::presentOn($ticket, $request);
@@ -88,6 +95,7 @@ class TicketController extends Controller
 
     public function reply(Ticket $ticket, ReplyToTicketRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('reply', $ticket);
         $this->ticketService->reply($ticket, $request->user(), $request->validated('body'), $request->file('attachments', []));
 
         return back()->with('success', __('escalated::messages.ticket.reply_sent'));
@@ -95,6 +103,7 @@ class TicketController extends Controller
 
     public function note(Ticket $ticket, ReplyToTicketRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('addNote', $ticket);
         $this->ticketService->addNote($ticket, $request->user(), $request->validated('body'), $request->file('attachments', []));
 
         return back()->with('success', __('escalated::messages.ticket.note_added'));
@@ -102,6 +111,7 @@ class TicketController extends Controller
 
     public function assign(Ticket $ticket, AssignTicketRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('assign', $ticket);
         $this->assignmentService->assign($ticket, $request->validated('agent_id'), $request->user());
 
         return back()->with('success', __('escalated::messages.ticket.assigned'));
@@ -109,13 +119,16 @@ class TicketController extends Controller
 
     public function status(Ticket $ticket, ChangeStatusRequest $request): RedirectResponse
     {
-        $this->ticketService->changeStatus($ticket, TicketStatus::from($request->validated('status')), $request->user());
+        $status = TicketStatus::from($request->validated('status'));
+        $this->authorizeStatus($ticket, $status);
+        $this->ticketService->changeStatus($ticket, $status, $request->user());
 
         return back()->with('success', __('escalated::messages.ticket.status_updated'));
     }
 
     public function priority(Ticket $ticket, ChangePriorityRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $this->ticketService->changePriority($ticket, TicketPriority::from($request->validated('priority')), $request->user());
 
         return back()->with('success', __('escalated::messages.ticket.priority_updated'));
@@ -123,6 +136,7 @@ class TicketController extends Controller
 
     public function tags(Ticket $ticket, UpdateTagsRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $newTagIds = collect($request->validated('tag_ids'))->map(fn ($id) => (int) $id);
         $currentTagIds = $ticket->tags()->pluck('id');
 
@@ -141,6 +155,7 @@ class TicketController extends Controller
 
     public function department(Ticket $ticket, Request $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $request->validate(['department_id' => 'required|integer']);
 
         $this->ticketService->changeDepartment($ticket, $request->integer('department_id'), $request->user());
@@ -150,6 +165,7 @@ class TicketController extends Controller
 
     public function applyMacro(Ticket $ticket, Request $request, MacroService $macroService): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $request->validate(['macro_id' => 'required|integer']);
 
         $macro = Macro::forAgent($request->user()->getKey())->findOrFail($request->integer('macro_id'));
@@ -160,6 +176,7 @@ class TicketController extends Controller
 
     public function follow(Ticket $ticket, Request $request): RedirectResponse
     {
+        $this->authorizeTicket('view', $ticket);
         $userId = $request->user()->getKey();
 
         if ($ticket->isFollowedBy($userId)) {
@@ -201,6 +218,7 @@ class TicketController extends Controller
 
     public function split(Ticket $ticket, Request $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $request->validate([
             'reply_id' => 'required|integer',
             'subject' => 'nullable|string|max:255',
@@ -222,6 +240,9 @@ class TicketController extends Controller
 
     public function pin(Ticket $ticket, Reply $reply, Request $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
+        abort_unless((string) $reply->ticket_id === (string) $ticket->getKey(), 404);
+
         if (! $reply->is_internal_note) {
             return back()->with('error', __('escalated::messages.ticket.only_internal_notes_pinned'));
         }
@@ -233,6 +254,7 @@ class TicketController extends Controller
 
     public function snooze(Ticket $ticket, SnoozeTicketRequest $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $until = Carbon::parse($request->validated('snoozed_until'));
 
         $this->ticketService->snoozeTicket($ticket, $until, $request->user());
@@ -242,6 +264,7 @@ class TicketController extends Controller
 
     public function unsnooze(Ticket $ticket, Request $request): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $this->ticketService->unsnoozeTicket($ticket, $request->user());
 
         return back()->with('success', 'Ticket unsnoozed.');

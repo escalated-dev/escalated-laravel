@@ -697,8 +697,9 @@ class Ticket extends Model
 
     public function getRelatedTicketsAttribute(): array
     {
-        $parentIds = $this->linksAsChild()->pluck('parent_ticket_id');
-        $childIds = $this->linksAsParent()->pluck('child_ticket_id');
+        // Loaded links may have been narrowed to the tickets a user may view.
+        $parentIds = ($this->relationLoaded('linksAsChild') ? $this->linksAsChild : $this->linksAsChild())->pluck('parent_ticket_id');
+        $childIds = ($this->relationLoaded('linksAsParent') ? $this->linksAsParent : $this->linksAsParent())->pluck('child_ticket_id');
 
         return self::whereIn('id', $parentIds->merge($childIds))
             ->get(['id', 'reference', 'subject', 'status'])
@@ -830,7 +831,7 @@ class Ticket extends Model
      */
     public function addReply(?Ticketable $author, string $body, bool $isNote = false): Reply
     {
-        $reply = $this->replies()->create([
+        $reply = $this->replies()->make([
             'ticket_id' => $this->id,
             'author_type' => $author?->getMorphClass(),
             'author_id' => $author?->getKey(),
@@ -838,6 +839,10 @@ class Ticket extends Model
             'is_internal_note' => $isNote,
             'type' => $isNote ? 'note' : 'reply',
         ]);
+        // For the listeners: the author may just have moved the ticket to a
+        // department they cannot see, and loading it would come back empty.
+        $reply->setRelation('ticket', $this->fresh());
+        $reply->save();
 
         $activityType = $isNote ? ActivityType::NoteAdded : ActivityType::Replied;
         $this->logActivity($activityType, $author);

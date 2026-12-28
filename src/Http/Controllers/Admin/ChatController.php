@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Services\TicketService;
@@ -14,6 +15,8 @@ use Illuminate\Routing\Controller;
 
 class ChatController extends Controller
 {
+    use AuthorizesTickets;
+
     public function __construct(
         protected ChatSessionService $chatSessionService
     ) {}
@@ -50,11 +53,9 @@ class ChatController extends Controller
      */
     public function accept(ChatSession $session, Request $request): JsonResponse
     {
-        if ($session->status !== ChatSessionStatus::Waiting) {
+        if (! $this->chatSessionService->acceptChat($session, $request->user()->id)) {
             return response()->json(['message' => 'Chat is not in the queue.'], 422);
         }
-
-        $this->chatSessionService->assignAgent($session, $request->user()->id);
 
         return response()->json(['message' => 'Chat accepted.', 'session' => $session->fresh()]);
     }
@@ -121,6 +122,9 @@ class ChatController extends Controller
             'is_internal_note' => ['sometimes', 'boolean'],
         ]);
 
+        abort_unless($session->ticket !== null, 404);
+        $this->authorizeTicket($this->messageAbility($request), $session->ticket);
+
         // The chat composer can write internal notes too. A note goes on the
         // ticket only and is never sent to the visitor.
         if ($request->boolean('is_internal_note')) {
@@ -137,6 +141,12 @@ class ChatController extends Controller
         );
 
         return response()->json(['message' => 'Message sent.', 'reply_id' => $reply->id]);
+    }
+
+    /** The ticket ability a chat message needs: a note's or a reply's. */
+    protected function messageAbility(Request $request): string
+    {
+        return $request->boolean('is_internal_note') ? 'addNote' : 'reply';
     }
 
     /**

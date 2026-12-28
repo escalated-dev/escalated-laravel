@@ -279,3 +279,15 @@ it('denies access when user loses agent role', function () {
     // Now denied
     $this->getJson('/support/api/v1/tickets', $headers)->assertStatus(403);
 });
+
+it('refuses to assign a ticket to a user who is not staff', function () {
+    $agent = apiAgent();
+    $customer = $this->createTestUser();
+    $ticket = createTicket($customer);
+
+    $this->postJson("/support/api/v1/tickets/{$ticket->reference}/assign", ['agent_id' => $customer->id], $agent['headers'])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('agent_id');
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
+});

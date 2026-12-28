@@ -39,10 +39,10 @@ admin-only.
 |---|---|---|---|---|
 | `GET /{prefix}/agent/chat/active` | `escalated.agent.chat.active` | any agent | | `{ "sessions": [chat] }`, the agent's own active chats |
 | `GET /{prefix}/agent/chat/queue` | `escalated.agent.chat.queue` | any agent | | `{ "sessions": [chat] }`, waiting chats, oldest first |
-| `POST /{prefix}/agent/chat/{session}/accept` | `escalated.agent.chat.accept` | any agent who can see the ticket | | `{ "message", "session" }`; 422 when the chat is not waiting |
+| `POST /{prefix}/agent/chat/{session}/accept` | `escalated.agent.chat.accept` | any agent who can see the ticket | | `{ "message", "session" }`; 422 when the chat is not waiting or the user is not staff who can see the ticket |
 | `POST /{prefix}/agent/chat/{session}/end` | `escalated.agent.chat.end` | the chat's agent, admins | | `{ "message" }`; closes the ticket |
-| `POST /{prefix}/agent/chat/{session}/transfer` | `escalated.agent.chat.transfer` | the chat's agent, admins | `{ "agent_id" }` or `{ "department_id" }` | `{ "message", "session" }`; 422 when the agent is not staff or cannot see the ticket |
-| `POST /{prefix}/agent/chat/{session}/message` | `escalated.agent.chat.message` | the chat's agent, admins | `{ "body", "is_internal_note"? }` | `{ "message", "reply_id" }` |
+| `POST /{prefix}/agent/chat/{session}/transfer` | `escalated.agent.chat.transfer` | the chat's agent, admins | `{ "agent_id" }` or `{ "department_id" }` | `{ "message", "session" }`; 422 when the agent is not staff or cannot see the ticket (in the new department, when both are sent) |
+| `POST /{prefix}/agent/chat/{session}/message` | `escalated.agent.chat.message` | the chat's agent, admins | `{ "body", "is_internal_note"? }` | `{ "message", "reply_id" }`; a note asks the ticket policy's `addNote`, a message `reply` |
 | `POST /{prefix}/agent/chat/{session}/typing` | `escalated.agent.chat.typing` | the chat's agent, admins | | `{ "message" }` |
 
 `{session}` is the numeric chat session id (`ticket.chat_session_id`), not the
@@ -165,7 +165,8 @@ The bell in the agent panel lists the agent's in-app notifications. They are
 Laravel database notifications in the host's `notifications` table, which
 Escalated already writes through the `database` channel in
 `escalated.notifications.channels` (on by default). The feed lists only
-Escalated's own notification classes.
+Escalated's own notification classes. Assignees and followers who are no longer
+staff are not notified.
 
 The feed is **available** while `database` is one of the channels and the
 `notifications` table exists. Otherwise the routes answer 404 and the shared

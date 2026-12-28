@@ -309,6 +309,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Workflow Conditions
+    |--------------------------------------------------------------------------
+    |
+    | The fields a workflow condition may read from the ticket's requester
+    | (your user model) as `requester.<field>`, and from its department as
+    | `department.<field>`. Anything else reads as empty, and so does an
+    | attribute in the model's $hidden even when it is listed here. Values are
+    | shown to admins who test a workflow, so list only what they may see.
+    |
+    */
+    'workflows' => [
+        'condition_fields' => [
+            'requester' => ['id', 'name', 'email'],
+            'department' => ['id', 'name', 'slug', 'description', 'is_active'],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | SLA
     |--------------------------------------------------------------------------
     */

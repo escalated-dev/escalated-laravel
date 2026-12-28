@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Services;
 
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
 use Escalated\Laravel\Models\Skill;
 use Escalated\Laravel\Models\Ticket;
 use Illuminate\Support\Collection;
@@ -64,6 +65,7 @@ class SkillRoutingService
         $agentIds = $agentSkillRows->pluck('user_id')->unique()->values();
 
         $openTicketCounts = Ticket::query()
+            ->withoutGlobalScope(TicketVisibilityScope::class)
             ->open()
             ->whereIn('assigned_to', $agentIds->all())
             ->selectRaw('assigned_to, COUNT(*) as aggregate')

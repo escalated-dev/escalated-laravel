@@ -3,11 +3,16 @@
 use Escalated\Laravel\Drivers\CloudDriver;
 use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\EscalatedManager;
 use Escalated\Laravel\Http\Client\HostedApiClient;
+use Escalated\Laravel\Models\Macro;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\AssignmentService;
+use Escalated\Laravel\Services\MacroService;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Http;
 
 beforeEach(function () {
@@ -182,4 +187,27 @@ it('raises a RequestException when the cloud responds with an error', function (
 
     expect(fn () => $this->driver->createTicket($customer, ['subject' => 'x', 'description' => 'y']))
         ->toThrow(RequestException::class);
+});
+
+it('leaves the check of an assignee to the hosted service', function () {
+    Http::fake(['cloud.escalated.dev/api/v1/commands' => Http::response(cloudTicket(['assigned_to' => 9001]))]);
+    $ticket = (new Ticket)->forceFill(['id' => 501, 'reference' => 'ESC-00007']);
+
+    app(AssignmentService::class)->assign($ticket, 9001);
+
+    Http::assertSent(fn (Request $request) => str_contains($request->body(), '9001'));
+});
+
+it('applies a macro that assigns a hosted agent', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
+    $ticket = Ticket::factory()->create(['reference' => 'ESC-00007']);
+    $driver = Mockery::mock(CloudDriver::class);
+    $driver->shouldReceive('assignTicket')->once()->withArgs(fn ($given, $agentId) => $agentId === 9001)->andReturn($ticket);
+    $manager = Mockery::mock(EscalatedManager::class);
+    $manager->shouldReceive('driver')->andReturn($driver);
+    $this->app->instance(EscalatedManager::class, $manager);
+    $agent = $this->createAgent();
+    $macro = Macro::create(['name' => 'Hand over', 'actions' => [['type' => 'assign', 'value' => 9001]], 'is_shared' => true, 'created_by' => $agent->id]);
+
+    app(MacroService::class)->apply($macro, $ticket, $agent);
 });

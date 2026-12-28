@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Support;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 
 /**
@@ -39,6 +40,18 @@ final class StaffDirectory
         return $query->limit($limit)->get()
             ->filter(fn ($user) => StaffAccess::isStaff($user))
             ->values();
+    }
+
+    /** Whether the user is one staff() lists: staff by the gates, or in the host's scope. */
+    public static function includes(mixed $user): bool
+    {
+        if (StaffAccess::isStaff($user)) {
+            return true;
+        }
+
+        return $user instanceof Model
+            && is_callable(config('escalated.authorization.agent_scope'))
+            && self::staff(Escalated::userQuery()->whereKey($user->getKey()))->contains(fn ($staff) => $staff->is($user));
     }
 
     /** @return array{id: int|string, name: string|null, email: string|null} */
