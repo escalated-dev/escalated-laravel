@@ -101,3 +101,17 @@ it('rejects request when no postmark token is configured', function () {
 
     expect($adapter->verifyRequest($request))->toBeFalse();
 });
+
+it('takes the sender only when From and FromFull name the same mailbox', function (array $from, string $email, ?string $name) {
+    $request = Request::create('/inbound/postmark', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($from + ['Subject' => 'Hi']));
+
+    $message = (new PostmarkAdapter)->parseRequest($request);
+
+    expect($message->fromEmail)->toBe($email)->and($message->fromName)->toBe($name);
+})->with([
+    'same' => [['From' => '"Doe, Jane" <Jane@example.org>', 'FromFull' => ['Email' => 'jane@example.org', 'Name' => 'Doe, Jane']], 'jane@example.org', 'Doe, Jane'],
+    'only FromFull' => [['FromFull' => ['Email' => 'jane@example.org', 'Name' => 'Jane']], 'jane@example.org', 'Jane'],
+    'only From' => [['From' => 'Jane <jane@example.org>'], 'jane@example.org', 'Jane'],
+    'several in From' => [['From' => 'jane@example.org, bob@example.com', 'FromFull' => ['Email' => 'jane@example.org', 'Name' => 'Jane']], '', 'jane@example.org, bob@example.com'],
+    'they disagree' => [['From' => 'Bob <bob@example.com>', 'FromFull' => ['Email' => 'jane@example.org', 'Name' => 'Jane']], '', 'Bob <bob@example.com>'],
+]);

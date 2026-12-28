@@ -38,10 +38,15 @@ All notable changes to this project will be documented in this file.
 - Article feedback counts once per reader, and a chat can be rated once.
 - Customer and guest ticket pages no longer show automated replies under the requester's name. They show "Support", and no name when the author of a signed-in customer's reply was not recorded.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
+- Security: inbound HTML email is reduced to an allowlist of tags, attributes, styles and URL schemes.
+- Security: the sender address is read outside quoted names and comments. A message with several senders is treated as unidentified, on IMAP and Postmark too, and its ticket is not assigned to the shared guest account, so that account is not sent its mail.
+- Security: ticket text appears literally in notification emails instead of being read as Markdown.
+- `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY. It fails when it loses its hold on the mailbox or the cache store does not accept it, rejects a `--limit` below 1, and records a message it could not download completely as failed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
 
 ### Upgrading
 
+- Published copies of the notification email views keep their old behaviour. Wrap ticket text in `Escalated\Laravel\Mail\MarkdownText` as the package views do, or publish them again.
 - The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
 - Workflows that test other requester or department fields, such as `requester.plan`, must list them in `escalated.workflows.condition_fields`. Until then the condition reads them as empty.
 - With department visibility on, a workflow that assigns a ticket and then moves it must move it first, or an agent who cannot see it yet is not assigned.

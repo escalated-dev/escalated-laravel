@@ -823,6 +823,29 @@ it('does not open a second ticket when retrying a message whose ticket was alrea
         ->and(InboundEmail::count())->toBe(1);
 });
 
+it('opens a guest ticket without an address when the sender is not identified', function () {
+    $this->createTestUser(['email' => 'staff@example.com']);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: '', fromName: 'staff@example.com, jane@example.org', toEmail: 'support@example.com',
+        subject: 'Hi', bodyText: 'Hello', bodyHtml: null,
+    ));
+
+    expect($inbound->status)->toBe('processed')
+        ->and($inbound->ticket->requester_type)->toBeNull()
+        ->and($inbound->ticket->guest_name)->toBe('staff@example.com, jane@example.org')
+        ->and($inbound->ticket->guestNotificationEmail())->toBeNull();
+});
+
+it('stores an HTML body with formatting only', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'jane@example.org', fromName: null, toEmail: 'support@example.com', subject: 'Hi', bodyText: null,
+        bodyHtml: '<p>Grüße</p><img src="x"onerror="a()"><a href="java&#115;cript:a()">x</a>',
+    ));
+
+    expect($inbound->body_html)->toBe('<p>Grüße</p><img><a>x</a>');
+});
+
 it('takes over a message left pending for more than ten minutes', function () {
     $pending = InboundEmail::create([
         'message_id' => '<retry-5@mail.example.net>',

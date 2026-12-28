@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Mail\Adapters;
 
+use Escalated\Laravel\Mail\AddressParser;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\S3ObjectFetcher;
 use Escalated\Laravel\Mail\SenderAuthentication;
@@ -54,8 +55,7 @@ class SesAdapter implements InboundAdapter
         $commonHeaders = $mail['commonHeaders'] ?? [];
         $headers = $this->parseHeaders($mail['headers'] ?? []);
 
-        $fromAddresses = $commonHeaders['from'] ?? [$mail['source'] ?? ''];
-        $fromRaw = is_array($fromAddresses) ? ($fromAddresses[0] ?? '') : $fromAddresses;
+        $sender = $this->sender($mail);
 
         $toAddresses = $commonHeaders['to'] ?? ($mail['destination'] ?? []);
         $toRaw = is_array($toAddresses) ? ($toAddresses[0] ?? '') : $toAddresses;
@@ -76,9 +76,9 @@ class SesAdapter implements InboundAdapter
         }
 
         return new InboundMessage(
-            fromEmail: $this->extractEmail($fromRaw),
-            fromName: $this->extractName($fromRaw) ?: null,
-            toEmail: $this->extractEmail($toRaw),
+            fromEmail: $sender['email'],
+            fromName: $sender['name'] ?: null,
+            toEmail: AddressParser::firstEmail((string) $toRaw),
             subject: $subject,
             bodyText: $bodyText,
             bodyHtml: $bodyHtml,
@@ -89,6 +89,35 @@ class SesAdapter implements InboundAdapter
             attachments: $attachments,
             authentication: $this->authentication($message),
         );
+    }
+
+    /**
+     * The one mailbox in the From header. SES also passes the header as it
+     * was received, which is what its DMARC verdict covers: when that is
+     * present it must be a single header naming the same address, or the
+     * message has no identified sender.
+     *
+     * @return array{email: string, name: string}
+     */
+    protected function sender(array $mail): array
+    {
+        // An empty list means no known sender; the envelope address is not one.
+        $listed = $mail['commonHeaders']['from'] ?? $mail['source'] ?? '';
+        $listed = implode(', ', array_filter((array) $listed, 'is_string'));
+        $sender = AddressParser::sender($listed);
+
+        $received = [];
+        foreach ((array) ($mail['headers'] ?? []) as $header) {
+            if (is_array($header) && strcasecmp(trim((string) ($header['name'] ?? '')), 'From') === 0) {
+                $received[] = AddressParser::sender((string) ($header['value'] ?? ''))['email'];
+            }
+        }
+
+        if ($received === [] || (count($received) === 1 && strcasecmp($received[0], $sender['email']) === 0)) {
+            return $sender;
+        }
+
+        return ['email' => '', 'name' => mb_substr($listed, 0, 255)];
     }
 
     /**
@@ -447,30 +476,6 @@ class SesAdapter implements InboundAdapter
             'quoted-printable' => quoted_printable_decode($content),
             default => $content,
         };
-    }
-
-    /**
-     * Extract email address from a "Name <email>" formatted string.
-     */
-    protected function extractEmail(string $from): string
-    {
-        if (preg_match('/<([^>]+)>/', $from, $matches)) {
-            return $matches[1];
-        }
-
-        return trim($from);
-    }
-
-    /**
-     * Extract display name from a "Name <email>" formatted string.
-     */
-    protected function extractName(string $from): string
-    {
-        if (preg_match('/^(.+?)\s*</', $from, $matches)) {
-            return trim($matches[1], '" ');
-        }
-
-        return '';
     }
 
     /**

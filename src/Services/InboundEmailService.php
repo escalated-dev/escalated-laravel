@@ -7,6 +7,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
+use Escalated\Laravel\Mail\HtmlSanitizer;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
 use Escalated\Laravel\Mail\QuotedReply;
@@ -28,11 +29,6 @@ use Illuminate\Support\Str;
 
 class InboundEmailService
 {
-    /**
-     * Allowed HTML tags for inbound email body sanitization.
-     */
-    protected const ALLOWED_TAGS = '<p><br><b><strong><i><em><u><a><ul><ol><li><h1><h2><h3><h4><h5><h6><blockquote><pre><code><table><thead><tbody><tr><th><td><img><hr><div><span><sub><sup>';
-
     /*
      * Why an agent's emailed reply was refused. Stored on the inbound
      * email (status "rejected", reason in error_message). The first two
@@ -578,7 +574,9 @@ class InboundEmailService
      */
     protected function findUserByEmail(string $email): ?Ticketable
     {
-        $userModelClass = Escalated::userModel();
+        if (trim($email) === '') {
+            return null;
+        }
 
         try {
             $user = Escalated::userQuery()->where('email', $email)->first();
@@ -675,7 +673,9 @@ class InboundEmailService
         ];
 
         $mode = EscalatedSettings::get('guest_policy_mode', 'unassigned');
-        if ($mode === 'guest_user') {
+        // The shared account must not stand in for a sender nobody identified:
+        // without a guest address, customer mail would go to that account.
+        if ($mode === 'guest_user' && trim($message->fromEmail) !== '') {
             $guestUserId = EscalatedSettings::get('guest_policy_user_id');
             if (! empty($guestUserId)) {
                 $attrs['requester_type'] = config('escalated.user_model', 'App\\Models\\User');
@@ -778,6 +778,26 @@ class InboundEmailService
     }
 
     /**
+     * Record a message that could not be read or logged, so a poller can count
+     * it as handled. Holds only what fits in any database; the message itself
+     * stays in the mailbox, where $mailboxId names it.
+     */
+    public function recordUnreadable(string $adapter, \Throwable $error, ?InboundMessage $message = null, ?string $mailboxId = null): InboundEmail
+    {
+        $text = fn (?string $value): string => str_replace("\0", '', mb_scrub((string) $value, 'UTF-8'));
+
+        return InboundEmail::create([
+            'from_email' => Str::limit($text($message?->fromEmail), 250, ''),
+            'to_email' => Str::limit($text($message?->toEmail), 250, ''),
+            'subject' => Str::limit($text($message?->subject), 200, ''),
+            'status' => 'failed',
+            'error_message' => Str::limit(($mailboxId !== null ? $mailboxId.': ' : '').$text($error->getMessage()), 1000),
+            'adapter' => $adapter,
+            'processed_at' => now(),
+        ]);
+    }
+
+    /**
      * How long a record may stay pending before a redelivery may take it over.
      */
     protected const STALE_PENDING_MINUTES = 10;
@@ -857,10 +877,7 @@ class InboundEmailService
     protected function sanitizeSubject(string $subject): string
     {
         // Remove common reply/forward prefixes (may be stacked: FW: RE: ...)
-        $cleaned = trim($subject);
-        while (preg_match('/^(RE|FW|FWD)\s*:\s*/i', $cleaned)) {
-            $cleaned = preg_replace('/^(RE|FW|FWD)\s*:\s*/i', '', $cleaned);
-        }
+        $cleaned = (string) preg_replace('/^(?:(?:RE|FWD?)\s*+:\s*+)++/i', '', trim($subject));
 
         // Remove ticket reference brackets if present (will be re-added)
         $prefix = EscalatedSettings::get('ticket_reference_prefix', 'ESC');
@@ -871,7 +888,7 @@ class InboundEmailService
 
     /**
      * Sanitize HTML content from inbound emails to prevent XSS.
-     * Strips dangerous tags/attributes while keeping safe formatting.
+     * Keeps ordinary formatting only; see {@see HtmlSanitizer}.
      */
     protected function sanitizeHtml(?string $html): ?string
     {
@@ -879,24 +896,7 @@ class InboundEmailService
             return $html;
         }
 
-        // Strip all tags except allowed safe formatting tags
-        $clean = strip_tags($html, self::ALLOWED_TAGS);
-
-        // Remove event handler attributes (onclick, onerror, onload, etc.)
-        $clean = preg_replace('/\s+on\w+\s*=\s*["\'][^"\']*["\']/i', '', $clean);
-        $clean = preg_replace('/\s+on\w+\s*=\s*\S+/i', '', $clean);
-
-        // Remove javascript: protocol from href/src/action attributes
-        $clean = preg_replace('/\b(href|src|action)\s*=\s*["\']?\s*javascript\s*:/i', '$1="', $clean);
-
-        // Remove data: URLs with script content (allow data:image)
-        $clean = preg_replace('/\b(href|src|action)\s*=\s*["\']?\s*data\s*:(?!image\/)/i', '$1="', $clean);
-
-        // Remove style attributes containing expression() or url(javascript:)
-        $clean = preg_replace('/style\s*=\s*["\'][^"\']*expression\s*\([^"\']*["\']/i', '', $clean);
-        $clean = preg_replace('/style\s*=\s*["\'][^"\']*url\s*\(\s*["\']?\s*javascript:[^"\']*["\']/i', '', $clean);
-
-        return $clean;
+        return HtmlSanitizer::sanitize($html);
     }
 
     /**

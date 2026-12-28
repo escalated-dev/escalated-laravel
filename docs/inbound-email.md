@@ -139,6 +139,30 @@ Schedule the poll command:
 Schedule::command('escalated:poll-imap')->everyMinute();
 ```
 
+Each run takes up to 50 unread messages, oldest first (`--limit=50`); the rest
+stay unread for the next run. A message is marked read once there is a record of
+the outcome in `escalated_inbound_emails`, a failed one included, so one bad
+message is not tried forever. To try it again, mark it unread in the mailbox.
+For a message that could not be read, `error_message` starts with its UID and
+the mailbox's UIDVALIDITY (`IMAP UID 42, UIDVALIDITY 1700000000`), so it can be
+found there. A message whose header, body or attachment could not be downloaded
+counts as one that could not be read. `--dry-run` lists messages and leaves them
+unread. A `--limit` that is not a whole number of 1 or more is an error.
+
+One run at a time polls a mailbox; a run that starts while another is still
+going says so and ends successfully. A run that cannot keep its hold on the
+mailbox stops before its next message, prints a warning and exits with a
+failure code; the messages it did not get to stay unread. The hold is kept in
+the default cache store (a store that does not accept it makes the command
+fail), so when several servers poll the same mailbox they must share that store.
+A run that was killed holds the mailbox for at most 15 minutes.
+
+Use a store with atomic locks: `redis`, `memcached`, `dynamodb`, `database`
+or `file`. The `storage` store has none, so two runs that start at the same
+moment can both take the mailbox. The `apc`, `session`, `array` and `null`
+stores are not shared between command runs, so with them runs are not kept
+apart.
+
 ### Webhook URL
 
 ```
@@ -160,6 +184,8 @@ password again.
 - **Thread detection** via the signed Reply-To address, or (without an inbound secret) the `In-Reply-To` / `References` headers and subject reference pattern (`[ESC-00001]`); replies are accepted only from the ticket's requester
 - **Guest tickets** for unknown senders — display name derived from email (e.g., `john.doe@example.com` → `John Doe`)
 - **Subject sanitization** — strips `RE:`, `FW:`, `FWD:` prefixes (including stacked)
+- **HTML sanitizing** — HTML bodies keep ordinary formatting only: a fixed list of tags, attributes, style properties and URL schemes (`http`, `https`, `mailto`, `tel`, `cid`, inline images). The allowlist is in `src/Mail/HtmlSanitizer.php`
+- **One sender** — text in a quoted display name or a comment is never read as the address. A `From` header with several mailboxes, or (SES) one that differs from the received header, or (Postmark) one that differs from `FromFull`, has no identified sender: it becomes a guest ticket with no email address and no requester, also when guest tickets go to a shared account, so nobody is sent customer mail for it
 - **HTML fallback** — uses stripped HTML body when plain text is empty
 - **Duplicate detection** — skips messages with duplicate `Message-ID` headers
 - **Attachment handling** — stores attachments respecting `max_attachment_size_kb` and `max_attachments_per_reply`
