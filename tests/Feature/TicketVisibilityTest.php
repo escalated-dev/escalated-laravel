@@ -8,12 +8,16 @@ use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\SatisfactionRating;
+use Escalated\Laravel\Models\Skill;
 use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Notifications\NewTicketNotification;
 use Escalated\Laravel\Policies\TicketPolicy;
+use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\ReportExportService;
 use Escalated\Laravel\Services\ReportingService;
+use Escalated\Laravel\Services\WorkflowEngine;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\Gate;
 
@@ -195,3 +199,27 @@ it('pins a note only through its own ticket', function () {
     expect($note->fresh()->is_pinned)->toBeFalse()
         ->and($own->fresh()->is_pinned)->toBeTrue();
 });
+
+it('counts all of an agent\'s tickets when picking who gets one, whoever is signed in', function (string $picker) {
+    $busy = $this->createAgent(['email' => 'busy@example.com']);
+    $free = $this->createAgent(['email' => 'free@example.com']);
+    $target = Department::factory()->create();
+    $target->agents()->attach([$busy->id, $free->id]);
+    Ticket::factory()->create(['department_id' => null, 'status' => 'open'])->updateQuietly(['department_id' => $target->id, 'assigned_to' => $busy->id]);
+    $ticket = Ticket::factory()->create(['department_id' => null, 'status' => 'open']);
+    $ticket->updateQuietly(['department_id' => $target->id]);
+    if ($picker === 'skill') {
+        $skill = Skill::create(['name' => 'Skill', 'routing_department_ids' => [$target->id]]);
+        $skill->agents()->sync([$busy->id => ['proficiency' => 3], $free->id => ['proficiency' => 3]]);
+    }
+    $this->actingAs($this->agent);
+
+    if (in_array($picker, ['least_busy', 'round_robin'], true)) {
+        $workflow = Workflow::create(['name' => 'Pick', 'trigger_event' => 'ticket.updated', 'conditions' => [], 'actions' => [], 'is_active' => true]);
+        app(WorkflowEngine::class)->executeAction($workflow, $ticket, ['type' => 'assign_agent', 'value' => ['strategy' => $picker]]);
+    } else {
+        app(AssignmentService::class)->autoAssign($ticket);
+    }
+
+    expect(Ticket::withoutGlobalScopes()->find($ticket->id)->assigned_to)->toBe($free->id);
+})->with(['department', 'skill', 'least_busy', 'round_robin']);

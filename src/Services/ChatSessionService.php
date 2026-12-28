@@ -13,6 +13,7 @@ use Escalated\Laravel\Events\ChatMessage;
 use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
+use Escalated\Laravel\Events\TicketUpdated;
 use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
@@ -105,18 +106,10 @@ class ChatSessionService
         }
 
         $ticket->dispatchCreatedAfterCommit();
-        $tenant = app(TenantContext::class)->enabled() ? (string) $ticket->tenant_id : null;
-        Escalated::db()->afterCommit(function () use ($session, $tenant) {
-            $route = function () use ($session) {
-                $session->refresh();
-                $this->routingService->evaluateRouting($session);
-                ChatStarted::dispatch($session->fresh());
-            };
-            if ($tenant !== null) {
-                app(TenantContext::class)->run($tenant, $route);
-            } else {
-                $route();
-            }
+        $this->afterCommit($ticket, function () use ($session) {
+            $session->refresh();
+            $this->routingService->evaluateRouting($session);
+            ChatStarted::dispatch($session->fresh());
         });
 
         return [
@@ -132,9 +125,16 @@ class ChatSessionService
     /**
      * Give a waiting chat to the agent who accepts it. False when it is no
      * longer waiting; of two agents accepting together, one gets it.
+     *
+     * @throws InvalidAssigneeException when the agent is not staff or cannot see the ticket
      */
     public function acceptChat(ChatSession $session, int|string $agentId): bool
     {
+        $agent = Escalated::findUser($agentId);
+        if (! $agent || ! $session->ticket || ! app(AssignmentService::class)->canTake($agent, $session->ticket)) {
+            throw new InvalidAssigneeException('Only staff who can see the ticket can accept this chat.');
+        }
+
         if (! $session->claim($agentId)) {
             return false;
         }
@@ -193,40 +193,53 @@ class ChatSessionService
         $ticket = $session->ticket;
 
         if ($toAgentId) {
-            $moved = clone $ticket;
-            if ($toDepartmentId) {
-                $moved->unsetRelation('department')->setAttribute('department_id', $toDepartmentId);
-            }
-            app(AssignmentService::class)->ensureAssignable($moved, $toAgentId);
+            app(AssignmentService::class)->ensureAssignable($ticket, $toAgentId, $toDepartmentId);
         }
 
-        $updates = [];
+        $ticketUpdates = $toDepartmentId ? ['department_id' => $toDepartmentId] : [];
+        $sessionUpdates = [];
 
         if ($toAgentId) {
-            $updates['agent_id'] = $toAgentId;
-            $ticket->update(['assigned_to' => $toAgentId]);
+            $ticketUpdates['assigned_to'] = $toAgentId;
+            $sessionUpdates['agent_id'] = $toAgentId;
+        } elseif ($toDepartmentId) {
+            $ticketUpdates['assigned_to'] = null;
+            $sessionUpdates = ['agent_id' => null, 'status' => ChatSessionStatus::Waiting];
         }
 
-        if ($toDepartmentId) {
-            $ticket->update(['department_id' => $toDepartmentId]);
+        $ticket->fill($ticketUpdates);
+        $ticketChanged = $ticket->isDirty();
 
-            if (! $toAgentId) {
-                $updates['agent_id'] = null;
-                $updates['status'] = ChatSessionStatus::Waiting;
-                $ticket->update(['assigned_to' => null]);
+        // Saved together, and announced only once both are.
+        Escalated::db()->transaction(function () use ($session, $ticket, $sessionUpdates) {
+            Ticket::withoutUpdatedEvent(fn () => $ticket->save());
+            $session->update($sessionUpdates);
+        });
+
+        $this->afterCommit($ticket, function () use ($session, $ticket, $ticketChanged, $fromAgentId, $toAgentId, $toDepartmentId) {
+            $session->refresh();
+            // The signed-in agent may not see the ticket in its new department.
+            $session->setRelation('ticket', $ticket);
+
+            if ($ticketChanged) {
+                TicketUpdated::dispatch($ticket);
             }
-        }
+            ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
 
-        $session->update($updates);
-        $session->refresh();
-        // The signed-in agent may not see the ticket in its new department.
-        $session->setRelation('ticket', $ticket);
+            if (! $toAgentId && $toDepartmentId) {
+                $this->routingService->evaluateRouting($session);
+            }
+        });
+    }
 
-        ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
+    /** Run the callback once the transaction commits (at once outside one), in the ticket's tenant. */
+    protected function afterCommit(Ticket $ticket, callable $callback): void
+    {
+        $tenant = app(TenantContext::class)->enabled() ? (string) $ticket->tenant_id : null;
 
-        if (! $toAgentId && $toDepartmentId) {
-            $this->routingService->evaluateRouting($session);
-        }
+        Escalated::db()->afterCommit(fn () => $tenant !== null
+            ? app(TenantContext::class)->run($tenant, $callback)
+            : $callback());
     }
 
     /**

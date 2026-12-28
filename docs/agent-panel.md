@@ -39,7 +39,7 @@ admin-only.
 |---|---|---|---|---|
 | `GET /{prefix}/agent/chat/active` | `escalated.agent.chat.active` | any agent | | `{ "sessions": [chat] }`, the agent's own active chats |
 | `GET /{prefix}/agent/chat/queue` | `escalated.agent.chat.queue` | any agent | | `{ "sessions": [chat] }`, waiting chats, oldest first |
-| `POST /{prefix}/agent/chat/{session}/accept` | `escalated.agent.chat.accept` | any agent who can see the ticket | | `{ "message", "session" }`; 422 when the chat is not waiting |
+| `POST /{prefix}/agent/chat/{session}/accept` | `escalated.agent.chat.accept` | any agent who can see the ticket | | `{ "message", "session" }`; 422 when the chat is not waiting or the user is not staff who can see the ticket |
 | `POST /{prefix}/agent/chat/{session}/end` | `escalated.agent.chat.end` | the chat's agent, admins | | `{ "message" }`; closes the ticket |
 | `POST /{prefix}/agent/chat/{session}/transfer` | `escalated.agent.chat.transfer` | the chat's agent, admins | `{ "agent_id" }` or `{ "department_id" }` | `{ "message", "session" }`; 422 when the agent is not staff or cannot see the ticket (in the new department, when both are sent) |
 | `POST /{prefix}/agent/chat/{session}/message` | `escalated.agent.chat.message` | the chat's agent, admins | `{ "body", "is_internal_note"? }` | `{ "message", "reply_id" }`; a note asks the ticket policy's `addNote`, a message `reply` |

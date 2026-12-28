@@ -37,13 +37,15 @@ trait AuthorizesTickets
 
     /**
      * The links whose other ticket (the `$other` relation) the user may view.
+     * That relation is empty for a deleted ticket and for one outside the
+     * agent's departments or account, so those are left out too.
      *
      * @param  Collection<int, TicketLink>  $links
      * @return Collection<int, TicketLink>
      */
     protected function viewableLinks(Collection $links, string $other): Collection
     {
-        return $links->filter(fn (TicketLink $link) => ! $link->{$other} || $this->canViewTicket($link->{$other}))->values();
+        return $links->filter(fn (TicketLink $link) => $link->{$other} && $this->canViewTicket($link->{$other}))->values();
     }
 
     /** Leave tickets the user may not view out of the loaded links, and so out of related_tickets. */

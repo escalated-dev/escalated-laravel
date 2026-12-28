@@ -8,6 +8,7 @@ use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Models\CustomFieldValue;
 use Escalated\Laravel\Models\DelayedAction;
 use Escalated\Laravel\Models\Macro;
+use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
 use Escalated\Laravel\Models\Tag;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
@@ -505,7 +506,7 @@ class WorkflowEngine
     protected function findLeastBusyAgent(Ticket $ticket): int|string|null
     {
         $agents = $this->assignmentCandidates($ticket);
-        $counts = Ticket::query()->whereIn('assigned_to', $agents->modelKeys())
+        $counts = Ticket::query()->withoutGlobalScope(TicketVisibilityScope::class)->whereIn('assigned_to', $agents->modelKeys())
             ->whereNotIn('status', [TicketStatus::Resolved->value, TicketStatus::Closed->value])
             ->selectRaw('assigned_to, COUNT(*) as aggregate')->groupBy('assigned_to')
             ->pluck('aggregate', 'assigned_to');
@@ -515,7 +516,8 @@ class WorkflowEngine
 
     protected function findRoundRobinAgent(Ticket $ticket): int|string|null
     {
-        $lastAssigned = Ticket::where('department_id', $ticket->department_id)
+        $lastAssigned = Ticket::withoutGlobalScope(TicketVisibilityScope::class)
+            ->where('department_id', $ticket->department_id)
             ->whereNotNull('assigned_to')
             ->latest('updated_at')
             ->first()?->assigned_to;

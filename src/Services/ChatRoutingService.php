@@ -8,6 +8,7 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Scopes\TicketChildVisibilityScope;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\StaffDirectory;
 use Illuminate\Database\Eloquent\Model;
@@ -106,11 +107,12 @@ class ChatRoutingService
     }
 
     /**
-     * Get the number of active chat sessions for a specific agent.
+     * Get the number of active chat sessions for a specific agent, including
+     * chats the signed-in user may not see.
      */
     public function getAgentChatCount(int|string $agentId): int
     {
-        return ChatSession::active()->forAgent($agentId)->count();
+        return ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)->active()->forAgent($agentId)->count();
     }
 
     /**
@@ -137,7 +139,8 @@ class ChatRoutingService
 
         // Round robin: agents who never had a chat, then the one whose last
         // chat is the longest ago.
-        $lastAssigned = ChatSession::whereIn('agent_id', $agentIds)
+        $lastAssigned = ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)
+            ->whereIn('agent_id', $agentIds)
             ->orderByDesc('created_at')
             ->pluck('agent_id')
             ->unique()

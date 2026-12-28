@@ -5,6 +5,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Events\InternalNoteAdded;
 use Escalated\Laravel\Events\ReplyCreated;
+use Escalated\Laravel\Events\TicketAssigned;
 use Escalated\Laravel\Events\TicketCustomActionTriggered;
 use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\ApiToken;
@@ -14,6 +15,7 @@ use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\SideConversation;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TicketLink;
+use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\SystemTicketActions;
 use Escalated\Laravel\Services\TicketActionRegistry;
@@ -605,4 +607,129 @@ it('shows and creates ticket links only to tickets the policy lets the user view
     $url = route('escalated.admin.tickets.links.store', $ticket->reference);
     $this->post($url, ['target_reference' => $unlinked->reference, 'link_type' => 'related'])->assertNotFound();
     expect(TicketLink::count())->toBe(3);
+});
+
+it('honors host denials for users listed only by the agent scope', function (string $source) {
+    config(['escalated.authorization.agent_scope' => fn ($query) => $query->where('name', 'like', 'Scoped%')]);
+    $denied = $this->createTestUser(['name' => 'Scoped Denied']);
+    $allowed = $this->createTestUser(['name' => 'Scoped', 'email' => 'scoped@example.com']);
+    $ticket = Ticket::factory()->create(['assigned_to' => null]);
+    if ($source === 'Gate::before') {
+        Gate::before(fn ($user, $ability) => $ability === 'view' && $user->is($denied) ? false : null);
+    } else {
+        Gate::policy(Ticket::class, get_class(new class extends TicketPolicy
+        {
+            public function before($user, string $ability): ?bool
+            {
+                return $user->name === 'Scoped Denied' ? false : null;
+            }
+        }));
+    }
+
+    expect(fn () => app(AssignmentService::class)->assign($ticket, $denied->id))->toThrow(InvalidAssigneeException::class)
+        ->and(array_column(AssignableAgents::for($ticket), 'id'))->toBe([$allowed->id]);
+
+    app(AssignmentService::class)->assign($ticket, $allowed->id);
+    expect($ticket->fresh()->assigned_to)->toBe($allowed->id)
+        // Being assignable gives them nothing the policy does not.
+        ->and(Gate::forUser($allowed)->allows('view', $ticket))->toBeFalse();
+})->with(['Gate::before', 'policy before()']);
+
+it('works with a host that lets super admins do everything', function () {
+    config(['escalated.visibility' => 'department', 'escalated.authorization.agent_scope' => fn ($query) => $query->where('name', 'Scoped')]);
+    $super = $this->createTestUser(['name' => 'Super']);
+    $customer = $this->createTestUser(['email' => 'customer@example.com']);
+    Gate::before(fn ($user) => $user->is($super) ? true : null);
+    $ticket = Ticket::factory()->create(['department_id' => Department::factory()->create()->id, 'assigned_to' => null]);
+    $service = app(AssignmentService::class);
+
+    expect($service->canTake($super, $ticket))->toBeTrue()
+        ->and($service->canTake($customer, $ticket))->toBeFalse();
+});
+
+it('applies a macro that moves the ticket to a department the agent cannot see', function () {
+    config(['escalated.visibility' => 'department']);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $agent = $this->createAgent();
+    $from->agents()->attach($agent);
+    $ticket = Ticket::factory()->create(['department_id' => $from->id, 'priority' => 'low']);
+    $macro = Macro::create(['name' => 'Send on', 'actions' => [
+        ['type' => 'department', 'value' => $to->id],
+        ['type' => 'priority', 'value' => 'high'],
+        ['type' => 'note', 'value' => 'Moved'],
+    ], 'is_shared' => true, 'created_by' => $agent->id]);
+
+    $this->actingAs($agent)
+        ->post(route('escalated.agent.tickets.macro', $ticket->reference), ['macro_id' => $macro->id])
+        ->assertRedirect()->assertSessionHasNoErrors();
+
+    $ticket = Ticket::withoutGlobalScopes()->find($ticket->id);
+    expect($ticket->only(['department_id', 'priority']))->toBe(['department_id' => $to->id, 'priority' => TicketPriority::High])
+        ->and($ticket->replies()->withoutGlobalScopes()->count())->toBe(1);
+});
+
+it('refuses a macro whose assignee cannot take the ticket before changing anything', function (string $panel, bool $assignFirst) {
+    config(['escalated.visibility' => 'department']);
+    [$from, $to] = Department::factory()->count(2)->create();
+    $admin = $this->createAdmin();
+    $old = $this->createAgent();
+    $new = $this->createAgent(['email' => 'new@example.com']);
+    $from->agents()->attach($old);
+    $to->agents()->attach($new);
+    $ticket = Ticket::factory()->create(['department_id' => null, 'priority' => 'low', 'assigned_to' => null]);
+    $ticket->updateQuietly(['department_id' => $from->id]);
+    $assigned = [];
+    Event::listen(TicketAssigned::class, function (TicketAssigned $event) use (&$assigned) {
+        $assigned[] = [$event->agentId, $event->ticket->department_id];
+    });
+    $apply = function (int $agentId) use ($admin, $ticket, $to, $panel, $assignFirst) {
+        $move = [['type' => 'assign', 'value' => $agentId], ['type' => 'department', 'value' => $to->id]];
+        $macro = Macro::create(['name' => 'Hand over', 'actions' => [
+            ['type' => 'priority', 'value' => 'urgent'],
+            ['type' => 'reply', 'value' => 'On it'],
+            ...($assignFirst ? $move : array_reverse($move)),
+        ], 'is_shared' => true, 'created_by' => $admin->id]);
+
+        return $this->actingAs($admin)->post(route("escalated.{$panel}.tickets.macro", $ticket->reference), ['macro_id' => $macro->id]);
+    };
+
+    $apply($old->id)->assertSessionHasErrors('agent_id');
+    expect($ticket->fresh()->only(['department_id', 'priority', 'assigned_to']))
+        ->toBe(['department_id' => $from->id, 'priority' => TicketPriority::Low, 'assigned_to' => null])
+        ->and($ticket->replies()->count())->toBe(0);
+
+    $apply($new->id)->assertSessionHasNoErrors();
+    expect($ticket->fresh()->only(['department_id', 'priority', 'assigned_to']))
+        ->toBe(['department_id' => $to->id, 'priority' => TicketPriority::Urgent, 'assigned_to' => $new->id])
+        ->and($assigned)->toBe([[$new->id, $to->id]]);
+})->with(['agent', 'admin'])->with(['assign first' => true, 'department first' => false]);
+
+it('leaves out links to tickets that are deleted or outside the agent\'s departments', function () {
+    $this->app->bind(EscalatedUiRenderer::class, fn () => new class implements EscalatedUiRenderer
+    {
+        public function render(string $page, array $props = []): mixed
+        {
+            return response()->json($props);
+        }
+    });
+    [$mine, $other] = Department::factory()->count(2)->create();
+    $agent = $this->createAgent();
+    $mine->agents()->attach($agent);
+    [$ticket, $visible] = Ticket::factory()->count(2)->create(['department_id' => $mine->id]);
+    $outside = Ticket::factory()->create(['department_id' => $other->id]);
+    $deleted = Ticket::factory()->create(['department_id' => $mine->id]);
+    foreach ([$visible, $outside, $deleted] as $child) {
+        TicketLink::create(['parent_ticket_id' => $ticket->id, 'child_ticket_id' => $child->id, 'link_type' => 'related']);
+    }
+    $deleted->delete();
+    config(['escalated.visibility' => 'department']);
+
+    $this->actingAs($agent)->getJson(route('escalated.agent.tickets.show', $ticket->reference))
+        ->assertOk()
+        ->assertJsonCount(1, 'ticket.links_as_parent')
+        ->assertJsonPath('ticket.links_as_parent.0.child_ticket_id', $visible->id);
+    $this->actingAs($this->createAdmin())->getJson(route('escalated.admin.tickets.links.index', $ticket->reference))
+        ->assertOk()
+        ->assertJsonCount(2, 'links')
+        ->assertJsonMissing(['ticket' => null]);
 });

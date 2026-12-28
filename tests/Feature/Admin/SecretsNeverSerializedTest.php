@@ -10,6 +10,7 @@
  */
 
 use Escalated\Laravel\Contracts\ImportAdapter;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\ImportJob;
@@ -18,6 +19,8 @@ use Escalated\Laravel\Models\Webhook;
 use Escalated\Laravel\Models\WebhookDelivery;
 use Escalated\Laravel\Support\ExtractResult;
 use Escalated\Laravel\Support\OutboundUrlGuard;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 
@@ -400,5 +403,48 @@ it('saves the IMAP server and password together or not at all', function () {
         ->assertServerError();
 
     expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});
+
+it('compares the IMAP server with what another save has just stored', function () {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    EscalatedSettings::set('imap_password', 'old-password');
+    // Another admin's save lands between this request's start and its own save.
+    Event::listen(TransactionBeginning::class, function () {
+        static $done = false;
+        if (! $done) {
+            $done = true;
+            EscalatedSettings::query()->where('key', 'imap_host')->toBase()->update(['value' => 'mail.example.net']);
+            EscalatedSettings::query()->where('key', 'imap_password')->toBase()->update(['value' => 'new-password']);
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'imap.example.com', 'imap_password' => '********'])
+        ->assertSessionHasErrors('imap_password');
+});
+
+it('locks the stored settings before it reads them', function () {
+    EscalatedSettings::set('imap_password', 'stored-password');
+    $table = Escalated::table('settings');
+    $queries = [];
+    $saving = false;
+    Event::listen(TransactionBeginning::class, function () use (&$queries, &$saving, $table) {
+        if ($saving) {
+            return;
+        }
+        $saving = true;
+        Escalated::db()->listen(function ($query) use (&$queries, $table) {
+            if (str_contains($query->sql, $table)) {
+                $queries[] = strtolower(strtok($query->sql, ' '));
+            }
+        });
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_mailbox' => 'Support'])
+        ->assertSessionHasNoErrors();
+
+    expect($queries[0])->toBe('update')->and($queries[1])->toBe('select')
         ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
 });

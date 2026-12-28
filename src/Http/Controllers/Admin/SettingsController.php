@@ -145,13 +145,15 @@ class SettingsController extends Controller
 
         $sensitiveKeys = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
 
-        if ($this->movesImapPassword($validated)) {
-            throw ValidationException::withMessages(['imap_password' => 'Enter the IMAP password again to change its server.']);
-        }
-
         // All or nothing: mail polling must never read a new IMAP server with
         // the password of the old one.
         Escalated::db()->transaction(function () use ($validated, $sensitiveKeys) {
+            $this->lockSettings();
+
+            if ($this->movesImapPassword($validated)) {
+                throw ValidationException::withMessages(['imap_password' => 'Enter the IMAP password again to change its server.']);
+            }
+
             foreach ($validated as $key => $value) {
                 // Skip sensitive fields that still contain the masked placeholder
                 if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
@@ -167,6 +169,18 @@ class SettingsController extends Controller
         });
 
         return redirect()->back()->with('success', __('escalated::messages.settings.updated'));
+    }
+
+    /**
+     * Make other saves wait for this one, and read the settings as the last
+     * one left them. Writing each row its own value locks the rows on MySQL
+     * and PostgreSQL, and the database on SQLite, which ignores FOR UPDATE.
+     */
+    protected function lockSettings(): void
+    {
+        $query = EscalatedSettings::query()->toBase();
+        $query->update(['value' => $query->raw($query->getGrammar()->wrap('value'))]);
+        EscalatedSettings::flushCache();
     }
 
     /**

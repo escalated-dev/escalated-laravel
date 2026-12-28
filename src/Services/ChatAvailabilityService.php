@@ -4,7 +4,6 @@ namespace Escalated\Laravel\Services;
 
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Models\AgentProfile;
-use Escalated\Laravel\Models\ChatSession;
 use Illuminate\Support\Collection;
 
 class ChatAvailabilityService
@@ -49,6 +48,6 @@ class ChatAvailabilityService
      */
     public function getAgentChatCount(int|string $agentId): int
     {
-        return ChatSession::active()->forAgent($agentId)->count();
+        return $this->routingService->getAgentChatCount($agentId);
     }
 }

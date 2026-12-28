@@ -8,6 +8,7 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\EscalatedManager;
 use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\Department;
+use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\AssignableAgents;
 use Escalated\Laravel\Support\StaffDirectory;
@@ -24,15 +25,23 @@ class AssignmentService
     /** @throws InvalidAssigneeException when the user may not be assigned the ticket */
     public function assign(Ticket $ticket, int|string $agentId, ?Ticketable $causer = null): Ticket
     {
-        $driver = $this->manager->driver();
+        $this->ensureAssignableByDriver($ticket, $agentId);
 
-        // A hosted ticket's agent is an account on the hosted service, which
-        // checks it. The local users table does not list it.
-        if (! $driver instanceof CloudDriver) {
-            $this->ensureAssignable($ticket, $agentId);
+        return $this->manager->driver()->assignTicket($ticket, $agentId, $causer);
+    }
+
+    /**
+     * The check assign() makes, for a caller that needs it beforehand. A
+     * hosted ticket's agent is an account on the hosted service, which checks
+     * it: the local users table does not list it.
+     *
+     * @throws InvalidAssigneeException
+     */
+    public function ensureAssignableByDriver(Ticket $ticket, int|string $agentId, int|string|null $departmentId = null): void
+    {
+        if (! $this->manager->driver() instanceof CloudDriver) {
+            $this->ensureAssignable($ticket, $agentId, $departmentId);
         }
-
-        return $driver->assignTicket($ticket, $agentId, $causer);
     }
 
     public function unassign(Ticket $ticket, ?Ticketable $causer = null): Ticket
@@ -48,12 +57,17 @@ class AssignmentService
 
     /**
      * Tickets go only to staff who can see them, the people the assignee
-     * pickers offer (AssignableAgents).
+     * pickers offer (AssignableAgents). For a ticket about to move, pass the
+     * department it moves to.
      *
      * @throws InvalidAssigneeException
      */
-    public function ensureAssignable(Ticket $ticket, int|string $agentId): void
+    public function ensureAssignable(Ticket $ticket, int|string $agentId, int|string|null $departmentId = null): void
     {
+        if ($departmentId) {
+            $ticket = (clone $ticket)->unsetRelation('department')->setAttribute('department_id', $departmentId);
+        }
+
         $user = Escalated::findUser($agentId);
 
         if (! $user) {
@@ -80,8 +94,9 @@ class AssignmentService
         }
 
         // Least busy first, checking each only until one can take the ticket.
+        // Their load counts tickets the signed-in agent may not see.
         $agents = $this->departmentMembers($ticket);
-        $openTickets = Ticket::query()->open()
+        $openTickets = Ticket::query()->withoutGlobalScope(TicketVisibilityScope::class)->open()
             ->whereIn('assigned_to', $agents->modelKeys())
             ->selectRaw('assigned_to, COUNT(*) as aggregate')
             ->groupBy('assigned_to')

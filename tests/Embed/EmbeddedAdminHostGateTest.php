@@ -8,6 +8,7 @@ use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
 use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
 use Escalated\Laravel\Http\Middleware\EnsureTicketableActor;
 use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
+use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Tests\EmbedHostGateTestCase;
@@ -133,4 +134,20 @@ it('counts the host approval only for that owner and only on the embedded admin 
     config(['escalated.ui.embed.replace_admin_gate' => false]);
     request()->attributes->set(EmbedConfig::REQUEST_ATTRIBUTE, true);
     expect(Gate::forUser($owner)->allows('view', $ticket))->toBeFalse();
+});
+
+it('refuses a chat accepted by an owner who is not staff, unless the agent scope lists them', function () {
+    $owner = $this->createTestUser(['email' => EmbedHostMiddleware::OWNER_EMAIL]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null]);
+    $session = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id]);
+    $url = '/backoffice/helpdesk/chat/'.$session->id.'/accept';
+
+    $this->actingAs($owner)->postJson($url)
+        ->assertStatus(422)
+        ->assertJsonPath('message', 'Only staff who can see the ticket can accept this chat.');
+    expect($session->fresh()->agent_id)->toBeNull();
+
+    config(['escalated.authorization.agent_scope' => fn ($query) => $query->where('email', EmbedHostMiddleware::OWNER_EMAIL)]);
+    $this->postJson($url)->assertOk();
+    expect($session->fresh()->agent_id)->toBe($owner->id);
 });
