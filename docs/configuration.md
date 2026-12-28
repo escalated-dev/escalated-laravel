@@ -84,6 +84,36 @@ base is off, and 401 without a valid API token while it is not public. While it
 is public a token is optional: a valid one identifies the reader for article
 feedback, and one that is not valid is ignored.
 
+## Mobile API accounts and limits
+
+- `PUT {mobile_prefix}/auth/profile` needs `current_password` when `email`
+  changes (422 on that field without it, 429 after 5 wrong ones in a minute).
+  `email_verified_at` is cleared, and a user model implementing
+  `MustVerifyEmail` is sent its verification mail. A user model on which
+  `email` is not fillable refuses the change (422).
+- Registration fires Laravel's `Registered` event. If a listener replaces the
+  new user's password, the account is created but the answer is 422 without a
+  token.
+- Email addresses are unique whatever their letter case (on SQLite, for ASCII
+  letters only). Mobile requests for one address wait for each other through a
+  cache lock, so servers must share a cache store. Accounts created elsewhere
+  (your own pages, SSO) do not take that lock.
+- With `MustVerifyEmail`, mail to the help desk from an unverified account's
+  address opens a guest ticket, not one of that account's. That includes
+  replies to the account's existing tickets.
+- Failed sign-ins are limited to 5 a minute per email and IP, and to 500 an
+  hour per email. The second limit does not apply to an IP that signed in to
+  the account in the last 30 days. Sign-ins in progress count until they
+  succeed. Here and below, an IPv6 client counts by its /64 network, because
+  devices change their address within it.
+- Signed-in requests count towards `escalated.api.rate_limit` per token;
+  public ones, token refreshes and refused tokens (401 or 403) count per IP.
+  Over that limit, refused tokens are no longer logged. In tenant mode,
+  tokens refused while the tenant is resolved count too.
+- Laravel's `PasswordReset` event deletes the user's mobile tokens. If your
+  app changes passwords another way, fire that event or delete them yourself.
+  Browser extension, MCP and staff tokens are kept.
+
 ## Scheduling
 
 ```php

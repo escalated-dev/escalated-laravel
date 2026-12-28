@@ -46,7 +46,10 @@ role.
   also when the note is sent with `is_internal_note` through the staff API or
   the chat composer.
 - API tokens act as their owner, so the staff API checks the owner's
-  permissions as well as the token's abilities.
+  permissions as well as the token's abilities. An admin can create a token
+  only for staff, and not for someone with permissions the admin lacks or
+  whose permissions cannot be read; adding abilities to a token is checked the
+  same way.
 - The newsletter screens check `newsletters.manage` and `newsletters.send` only
   while the switch is on.
 - Your own two-factor settings need no permission.
@@ -113,9 +116,12 @@ With `ESCALATED_TWO_FACTOR=true`:
   `POST {prefix}/two-factor/challenge`. Success regenerates the session and
   returns to the page they asked for. JSON requests get 403 with
   `two_factor_required: true` instead of a redirect.
+- The SDK plugins' admin pages and endpoints ask for the challenge too, and
+  staff who have not passed it (or not enrolled while it is required) cannot
+  join Escalated's private broadcast channels.
 - Every login and logout (Laravel's `Login` / `Logout` events) clears the
   mark, so each new login is challenged. The mark is tied to the user ID.
-- A code works once: its time step is recorded and that step or any earlier
+- A code works once, also for requests at the same moment: its time step is recorded and that step or any earlier
   one is refused. Recovery codes are removed when used.
 - The challenge is throttled to 5 attempts a minute per user.
 - **Required.** `ESCALATED_TWO_FACTOR_REQUIRED=true`, or the
@@ -203,7 +209,8 @@ switching fail. `exp`, `aud` (= `escalated.sso.jwt_audience`, default
 
 - The email comes from `sso_attr_email` (SAML falls back to an email-shaped
   NameID), the name from `sso_attr_name`, the role from `sso_attr_role`.
-- The email is matched to a host user case-insensitively. An unknown email is
+- The email is matched to a host user case-insensitively. One that matches
+  several users, in different letter case, is refused. An unknown email is
   refused unless `escalated.sso.create_users` is on, which creates the user
   with an unusable random password.
 - With roles & permissions on and `escalated.sso.sync_roles` on, a role value

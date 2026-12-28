@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Bridge;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
+use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
 use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Http\Request;
@@ -97,7 +98,7 @@ class RouteRegistrar
 
         // Beside the admin: `{prefix}/admin/plugins/...`, or under the host's
         // prefix and middleware while the admin is embedded (ADR 2026-11-05).
-        $middleware = EmbedConfig::adminMiddleware([EnsureIsAdmin::class]);
+        $middleware = EmbedConfig::adminMiddleware([EnsureIsAdmin::class, RequireTwoFactor::class]);
         $base = EmbedConfig::enabled() ? EmbedConfig::prefix() : "{$prefix}/admin";
 
         Route::middleware($middleware)
@@ -169,7 +170,7 @@ class RouteRegistrar
 
         $middleware = array_merge(
             config('escalated.routes.admin_middleware', ['web', 'auth']),
-            [EnsureIsAdmin::class]
+            [EnsureIsAdmin::class, RequireTwoFactor::class]
         );
 
         Route::middleware($middleware)

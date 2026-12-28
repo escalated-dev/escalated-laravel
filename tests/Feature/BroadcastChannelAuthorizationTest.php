@@ -3,6 +3,8 @@
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Models\TwoFactor;
+use Escalated\Laravel\Support\TwoFactorSession;
 use Escalated\Laravel\Tests\Fixtures\UlidTestUser;
 use Escalated\Laravel\Tests\TestDatabase;
 use Illuminate\Support\Facades\Broadcast;
@@ -100,3 +102,29 @@ it('does not treat a ULID user as the assigned agent of another agent\'s chat', 
     expect($join(ulidChannelUser(CHANNEL_TEST_ULID_A), (string) $session->id))->toBeFalse()
         ->and($join(ulidChannelUser(CHANNEL_TEST_ULID_B), (string) $session->id))->toBeTrue();
 })->skip($integerUserColumns, $integerUserColumnsReason);
+
+it('keeps staff off the channels until their session has passed two-factor', function () {
+    config(['escalated.access.two_factor' => true]);
+    $agent = $this->createAgent();
+    $ticket = Ticket::factory()->create();
+    $customer = $this->createTestUser();
+    $own = Ticket::factory()->create(['requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->getKey()]);
+    $session = app('session.store');
+    request()->setLaravelSession($session);
+    $queue = fn () => escalatedChannel('escalated.tickets')($agent);
+    $single = fn () => escalatedChannel('escalated.tickets.{ticketId}')($agent, (string) $ticket->id);
+
+    // Not enrolled and not required to be.
+    expect($queue())->toBeTrue()->and($single())->toBeTrue();
+
+    config(['escalated.two_factor.required' => true]);
+    expect($queue())->toBeFalse()->and($single())->toBeFalse();
+
+    config(['escalated.two_factor.required' => false]);
+    TwoFactor::create(['user_id' => $agent->getKey(), 'secret' => str_repeat('A', 32), 'recovery_codes' => [], 'confirmed_at' => now()]);
+    expect($queue())->toBeFalse()->and($single())->toBeFalse();
+
+    TwoFactorSession::markPassed($session, $agent);
+    expect($queue())->toBeTrue()->and($single())->toBeTrue()
+        ->and(escalatedChannel('escalated.tickets.{ticketId}')($customer, (string) $own->id))->toBeTrue();
+});

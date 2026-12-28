@@ -9,10 +9,12 @@ use Escalated\Laravel\Http\Controllers\Guest\VerificationController;
 use Escalated\Laravel\Http\Middleware\ApiRateLimit;
 use Escalated\Laravel\Http\Middleware\AuthenticateApiToken;
 use Escalated\Laravel\Http\Middleware\GuestPrivacyHeaders;
+use Escalated\Laravel\Http\Middleware\LimitRefusedTokens;
 use Escalated\Laravel\Http\Middleware\OptionalApiToken;
 use Escalated\Laravel\Http\Middleware\ResolveTicketByReference;
 use Illuminate\Support\Facades\Route;
 
+// Public routes, limited per IP.
 Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
     ->middleware(ApiRateLimit::class)
     ->group(function () {
@@ -37,22 +39,27 @@ Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
             Route::post('/guest/tickets/{token}/replies', [MobileGuestTicketController::class, 'reply'])->middleware('throttle:escalated-guest-replies')->name('escalated.api.mobile.guest.tickets.reply');
         });
 
-        Route::middleware(AuthenticateApiToken::class.':customer')->group(function () {
-            Route::post('/auth/logout', [MobileAuthController::class, 'logout'])->name('escalated.api.mobile.auth.logout');
-            Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->name('escalated.api.mobile.auth.refresh');
-            Route::post('/auth/validate', [MobileAuthController::class, 'validateToken'])->name('escalated.api.mobile.auth.validate');
-            Route::get('/auth/me', [MobileAuthController::class, 'me'])->name('escalated.api.mobile.auth.me');
-            Route::put('/auth/profile', [MobileAuthController::class, 'updateProfile'])->name('escalated.api.mobile.auth.profile');
+        // Here, not below: refreshes are limited per IP.
+        Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->middleware([LimitRefusedTokens::class, AuthenticateApiToken::class.':customer'])->name('escalated.api.mobile.auth.refresh');
+    });
 
-            Route::get('/tickets', [MobileTicketController::class, 'index'])->name('escalated.api.mobile.tickets.index');
-            Route::post('/tickets', [MobileTicketController::class, 'store'])->name('escalated.api.mobile.tickets.store');
+// Signed-in routes, limited per token, and per IP for tokens that are refused.
+Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
+    ->middleware([LimitRefusedTokens::class, AuthenticateApiToken::class.':customer', ApiRateLimit::class])
+    ->group(function () {
+        Route::post('/auth/logout', [MobileAuthController::class, 'logout'])->name('escalated.api.mobile.auth.logout');
+        Route::post('/auth/validate', [MobileAuthController::class, 'validateToken'])->name('escalated.api.mobile.auth.validate');
+        Route::get('/auth/me', [MobileAuthController::class, 'me'])->name('escalated.api.mobile.auth.me');
+        Route::put('/auth/profile', [MobileAuthController::class, 'updateProfile'])->name('escalated.api.mobile.auth.profile');
 
-            Route::middleware(ResolveTicketByReference::class)->group(function () {
-                Route::get('/tickets/{ticket}', [MobileTicketController::class, 'show'])->name('escalated.api.mobile.tickets.show');
-                Route::post('/tickets/{ticket}/replies', [MobileTicketController::class, 'reply'])->name('escalated.api.mobile.tickets.reply');
-                Route::post('/tickets/{ticket}/close', [MobileTicketController::class, 'close'])->name('escalated.api.mobile.tickets.close');
-                Route::post('/tickets/{ticket}/reopen', [MobileTicketController::class, 'reopen'])->name('escalated.api.mobile.tickets.reopen');
-                Route::post('/tickets/{ticket}/rate', [MobileTicketController::class, 'rate'])->name('escalated.api.mobile.tickets.rate');
-            });
+        Route::get('/tickets', [MobileTicketController::class, 'index'])->name('escalated.api.mobile.tickets.index');
+        Route::post('/tickets', [MobileTicketController::class, 'store'])->name('escalated.api.mobile.tickets.store');
+
+        Route::middleware(ResolveTicketByReference::class)->group(function () {
+            Route::get('/tickets/{ticket}', [MobileTicketController::class, 'show'])->name('escalated.api.mobile.tickets.show');
+            Route::post('/tickets/{ticket}/replies', [MobileTicketController::class, 'reply'])->name('escalated.api.mobile.tickets.reply');
+            Route::post('/tickets/{ticket}/close', [MobileTicketController::class, 'close'])->name('escalated.api.mobile.tickets.close');
+            Route::post('/tickets/{ticket}/reopen', [MobileTicketController::class, 'reopen'])->name('escalated.api.mobile.tickets.reopen');
+            Route::post('/tickets/{ticket}/rate', [MobileTicketController::class, 'rate'])->name('escalated.api.mobile.tickets.rate');
         });
     });

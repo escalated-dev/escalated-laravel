@@ -298,3 +298,25 @@ it('never falls back to the session when a download names a bearer token', funct
         }
     }
 });
+
+it('limits tokens refused while resolving the tenant per address without stopping valid ones', function () {
+    config(['escalated.api.rate_limit' => 4]);
+    [$valid, $expired] = $this->context->run('a', fn () => [
+        ApiToken::createToken($this->agentA, 'Mobile Login', ['customer'])['plainTextToken'],
+        ApiToken::createToken($this->agentA, 'Expired', ['customer'], now()->subMinute())['plainTextToken'],
+    ]);
+    $former = $this->context->run('b', fn () => ApiToken::createToken($this->agentB, 'Former', ['customer'])['plainTextToken']);
+    $this->resolver->members['b'] = [];
+    $url = route('escalated.api.mobile.auth.me');
+    $with = fn (string $token) => ['Authorization' => 'Bearer '.$token];
+
+    $this->getJson($url)->assertUnauthorized();
+    $this->getJson($url, $with($expired))->assertUnauthorized();
+    $this->getJson($url, $with($former))->assertForbidden();
+    $this->postJson(route('escalated.api.mobile.auth.refresh'), [], $with('unknown'))->assertUnauthorized();
+
+    $this->getJson($url, $with('unknown'))->assertTooManyRequests()->assertHeader('Retry-After');
+    $this->postJson(route('escalated.api.mobile.auth.refresh'), [], $with('unknown'))->assertTooManyRequests();
+    $this->getJson($url, $with($valid))->assertOk();
+    expect($this->context->current())->toBeNull();
+});

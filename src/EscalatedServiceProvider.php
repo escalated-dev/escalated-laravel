@@ -39,6 +39,7 @@ use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Http\Middleware\DenyFraming;
 use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
 use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
+use Escalated\Laravel\Http\Middleware\LimitRefusedTokens;
 use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
 use Escalated\Laravel\Http\Middleware\ResolveTenant;
 use Escalated\Laravel\Http\Middleware\ResolveTicketByReference;
@@ -55,6 +56,7 @@ use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\AdminNavigation;
 use Escalated\Laravel\Support\AgentChats;
 use Escalated\Laravel\Support\AgentStatus;
+use Escalated\Laravel\Support\ClientAddress;
 use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Support\GuestRateLimits;
 use Escalated\Laravel\Support\HookManager;
@@ -74,6 +76,7 @@ use Escalated\Laravel\Tenancy\UnconfiguredTenantResolver;
 use Escalated\Laravel\UI\InertiaUiRenderer;
 use Illuminate\Auth\Events\Login;
 use Illuminate\Auth\Events\Logout;
+use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Debug\ExceptionHandler;
@@ -194,7 +197,7 @@ class EscalatedServiceProvider extends ServiceProvider
     {
         GuestRateLimits::register();
         RateLimiter::for('escalated-two-factor', fn ($request) => Limit::perMinute(5)
-            ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
+            ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? ClientAddress::key($request->ip()))));
         $this->flushSettingsBetweenOperations();
         Queue::createPayloadUsing(static fn () => app(TenantQueueContext::class)->payload());
         $this->callAfterResolving(Kernel::class, function ($kernel) {
@@ -205,6 +208,8 @@ class EscalatedServiceProvider extends ServiceProvider
             foreach (config('escalated.tenancy.middleware', []) as $middleware) {
                 $kernel->addToMiddlewarePriorityBefore(ResolveTenant::class, $middleware);
             }
+            // Around ResolveTenant, which refuses bad tokens itself in tenant mode.
+            $kernel->addToMiddlewarePriorityBefore(ResolveTenant::class, LimitRefusedTokens::class);
         });
         $this->loadViewsFrom(__DIR__.'/../resources/views', 'escalated');
         $this->registerTranslations();
@@ -772,6 +777,7 @@ class EscalatedServiceProvider extends ServiceProvider
                 TwoFactorSession::forget($this->app['session.store']);
             }
         });
+        Event::listen(PasswordReset::class, Listeners\DeleteMobileTokens::class);
         Event::listen(RequestHandled::class, [WidgetCors::class, 'decorateEarlyResponse']);
         if (config('escalated.api.enabled', false)) {
             Event::listen(RequestHandled::class, [DenyFraming::class, 'decorateEarlyResponse']);

@@ -7,6 +7,8 @@ use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Plugin;
 use Escalated\Laravel\Models\PluginStoreRecord;
+use Escalated\Laravel\Models\TwoFactor;
+use Escalated\Laravel\Support\TwoFactorSession;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
@@ -366,4 +368,21 @@ it('mounts neither of two SDK plugins whose names share a slug, and logs both na
     expect(Route::has('escalated.plugin.twin--a.endpoint.get.ping'))->toBeFalse()
         ->and(Route::has('escalated.plugin.solo.endpoint.get.ping'))->toBeTrue();
     Log::shouldHaveReceived('error')->withArgs(fn ($message) => str_contains($message, '@twin/a') && str_contains($message, 'twin/a'));
+});
+
+it('asks for the two-factor challenge on SDK plugin pages and endpoints', function () {
+    bootActivationRuntime();
+    activateSdkPlugins('@acme/plugin-crm');
+    runtimeSaw();
+    config(['escalated.access.two_factor' => true]);
+    $admin = $this->createAdmin();
+    TwoFactor::create(['user_id' => $admin->getKey(), 'secret' => str_repeat('A', 32), 'recovery_codes' => [], 'confirmed_at' => now()]);
+    $this->actingAs($admin);
+
+    $this->get('/support/admin/plugins/acme--plugin-crm/settings')->assertRedirect(route('escalated.two-factor.challenge'));
+    $this->getJson('/support/api/plugins/acme--plugin-crm/ping')->assertForbidden()->assertJsonPath('two_factor_required', true);
+    expect(runtimeSaw())->toBe([]);
+
+    $this->withSession([TwoFactorSession::KEY => (string) $admin->getKey()])
+        ->getJson('/support/api/plugins/acme--plugin-crm/ping')->assertOk();
 });
