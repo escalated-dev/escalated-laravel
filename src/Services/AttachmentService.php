@@ -84,6 +84,8 @@ class AttachmentService
     {
         $connection = $attachment->getConnection();
 
+        // Not retried: a deleted file does not come back with a rollback. The
+        // record does, and deleting it again works without the file.
         return $connection->transaction(function () use ($connection, $attachment) {
             // Locked, so that two deletes at once cannot each leave the file to
             // the other. Without model scopes, so an attachment of any tenant
@@ -102,6 +104,6 @@ class AttachmentService
             }
 
             return (bool) $attachment->delete();
-        }, 3);
+        });
     }
 }

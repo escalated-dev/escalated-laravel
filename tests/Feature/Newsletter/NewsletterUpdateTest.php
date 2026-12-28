@@ -1,12 +1,12 @@
 <?php
 
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\EscalatedServiceProvider;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Services\Newsletter\NewsletterPlannerService;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 beforeEach(function () {
@@ -115,13 +115,13 @@ it('keeps a newsletter scheduled when its deliveries cannot be created, and plan
     $planner = Mockery::mock(NewsletterPlannerService::class);
     $planner->shouldReceive('plan')->twice()->andReturnUsing(function (Newsletter $newsletter) use ($broken) {
         // No other process may see it as sending before its deliveries exist.
-        expect(DB::transactionLevel())->toBeGreaterThan($this->level);
+        expect(Escalated::db()->transactionLevel())->toBeGreaterThan($this->level);
         if ($newsletter->is($broken)) {
             throw new RuntimeException('no recipients');
         }
     });
     app()->instance(NewsletterPlannerService::class, $planner);
-    $this->level = DB::transactionLevel();
+    $this->level = Escalated::db()->transactionLevel();
 
     $this->artisan('escalated:newsletters:dispatch')->assertFailed();
 
