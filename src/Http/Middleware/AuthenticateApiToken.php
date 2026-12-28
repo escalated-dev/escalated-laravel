@@ -15,7 +15,7 @@ class AuthenticateApiToken
 {
     public function handle(Request $request, Closure $next, ?string $ability = null): Response
     {
-        $token = $this->extractToken($request);
+        $token = self::bearer($request);
 
         if (! $token) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
@@ -109,11 +109,12 @@ class AuthenticateApiToken
         $request->attributes->set('api_token', $apiToken);
     }
 
-    protected function extractToken(Request $request): ?string
+    /** The request's token, for every check that reads one. */
+    public static function bearer(Request $request): ?string
     {
         // The scheme comes first, in any letter case.
         $header = (string) $request->header('Authorization', '');
 
-        return stripos($header, 'Bearer ') === 0 ? substr($header, 7) : null;
+        return stripos($header, 'Bearer ') === 0 ? (substr($header, 7) ?: null) : null;
     }
 }

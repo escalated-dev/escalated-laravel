@@ -6,6 +6,7 @@ use Closure;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Support\StaffAccess;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -18,6 +19,9 @@ class OptionalApiToken
 {
     /** Request attribute: ResolveTenant refused the token, so it is not tried again. */
     public const REFUSED = 'escalated_optional_token_refused';
+
+    /** Request attribute: the token and owner ResolveTenant checked. */
+    public const CHECKED = 'escalated_optional_token_checked';
 
     public function __construct(protected AuthenticateApiToken $authenticator) {}
 
@@ -35,15 +39,22 @@ class OptionalApiToken
 
     public function handle(Request $request, Closure $next): Response
     {
-        $bearer = $request->attributes->get(self::REFUSED) ? null : $request->bearerToken();
-        $token = $bearer ? ApiToken::findByPlainText($bearer) : null;
-
-        // Checked before signing in, which also records the token's use.
-        if ($token && ! $token->isExpired() && ($owner = $token->tokenable) && self::accepts($token, $owner)) {
-            // Sets the user and `api_token`.
-            $this->authenticator->signIn($request, $token, $owner);
+        $checked = $request->attributes->get(self::CHECKED) ?? $this->check($request);
+        if ($checked) {
+            // Sets the user and `api_token`, and records the token's use.
+            $this->authenticator->signIn($request, ...$checked);
         }
 
         return $next($request);
+    }
+
+    /** @return array{ApiToken, Model}|null */
+    private function check(Request $request): ?array
+    {
+        $bearer = $request->attributes->get(self::REFUSED) ? null : AuthenticateApiToken::bearer($request);
+        $token = $bearer ? ApiToken::findByPlainText($bearer) : null;
+        $owner = $token && ! $token->isExpired() ? $token->tokenable : null;
+
+        return $owner && self::accepts($token, $owner) ? [$token, $owner] : null;
     }
 }

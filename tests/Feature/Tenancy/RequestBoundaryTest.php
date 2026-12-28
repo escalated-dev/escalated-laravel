@@ -14,6 +14,7 @@ use Escalated\Laravel\Services\WorkflowEngine;
 use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
+use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
@@ -245,8 +246,11 @@ it('accepts the bearer scheme in any letter case', function () {
         $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
     }
 
-    config(['escalated.tenancy.enabled' => false]);
-    $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => 'Basic Bearer '.$this->tokenA])->assertUnauthorized();
+    $misplaced = ['Authorization' => 'Basic Bearer '.$this->tokenA];
+    $this->getJson(route('escalated.api.mobile.kb.index'), $misplaced)->assertForbidden();
+    $this->resolver->selected = 'a';
+    $this->getJson(route('escalated.api.mobile.kb.index'), $misplaced)->assertUnauthorized();
+    $this->getJson(route('escalated.api.tickets.index'), $misplaced)->assertUnauthorized();
 });
 
 it('goes by the token when the host signed in someone from outside the account', function () {
@@ -259,4 +263,22 @@ it('goes by the token when the host signed in someone from outside the account',
         $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
     }
     $this->withToken('wrong')->getJson($url)->assertForbidden();
+});
+
+it('signs in the token checked while resolving the tenant, not the host\'s user', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $this->actingAs($this->agentB);
+    // Revoked once the tenant is resolved.
+    ApiToken::retrieved(fn (ApiToken $token) => Escalated::db()->table($token->getTable())->where('id', $token->getKey())->delete());
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $voters = [];
+    Event::listen(KeyWritten::class, function ($event) use (&$voters) {
+        str_contains($event->key, 'article-vote') && $voters[] = $event->key;
+    });
+
+    $this->withToken($this->tokenA)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => Article::where('slug', 'article-a')->firstOrFail()->recordVote(true, $this->agentA->getMorphClass().'|'.$this->agentA->id));
+
+    expect($voters)->toHaveCount(1);
 });

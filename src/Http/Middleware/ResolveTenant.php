@@ -30,7 +30,7 @@ class ResolveTenant
             $middleware = collect($request->route()?->gatherMiddleware() ?? [])->filter(fn ($middleware) => is_string($middleware));
             $requiresToken = $middleware->contains(fn ($middleware) => str_starts_with($middleware, AuthenticateApiToken::class));
             $optionalToken = ! $requiresToken && $middleware->contains(OptionalApiToken::class);
-            $bearer = $request->bearerToken();
+            $bearer = AuthenticateApiToken::bearer($request);
             $tokenTenant = null;
             if ($requiresToken || ($bearer && $request->route()?->getName() === 'escalated.attachments.download')) {
                 $tokenTenant = $this->tokenTenant($request, $context);
@@ -47,6 +47,7 @@ class ResolveTenant
             $hostTenant = $context->resolver()->resolve($request);
             if ($optionalToken && $tokenTenant !== null && $hostTenant !== null && (string) $hostTenant !== $tokenTenant) {
                 // The token belongs to another account, so it says nothing here.
+                $request->attributes->remove(OptionalApiToken::CHECKED);
                 $request->attributes->set(OptionalApiToken::REFUSED, true);
                 $context->set(null);
                 $tokenTenant = null;
@@ -75,7 +76,7 @@ class ResolveTenant
      */
     private function tokenTenant(Request $request, TenantContext $context, bool $optional = false): string
     {
-        $bearer = $request->bearerToken();
+        $bearer = AuthenticateApiToken::bearer($request);
         abort_unless(is_string($bearer) && $bearer !== '', 401);
         // The only unscoped token read: an opaque credential hash, never
         // a user-supplied tenant ID or an ordinary token-list query.
@@ -89,7 +90,9 @@ class ResolveTenant
         $owner = $token->tokenable;
         abort_unless($owner instanceof Model && $context->canAccess($owner), 403);
         abort_if($optional && ! OptionalApiToken::accepts($token, $owner), 403);
-        if (! $optional) {
+        if ($optional) {
+            $request->attributes->set(OptionalApiToken::CHECKED, [$token, $owner]);
+        } else {
             $request->setUserResolver(fn () => $owner);
         }
 
