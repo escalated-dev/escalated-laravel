@@ -6,6 +6,7 @@ use Escalated\Laravel\Concerns\UsesEscalatedConnection;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 
 class EscalatedSettings extends Model
 {
@@ -58,10 +59,18 @@ class EscalatedSettings extends Model
      */
     public static function set(string $key, mixed $value): bool
     {
-        $setting = static::updateOrCreate(['key' => $key], ['value' => (string) $value]);
+        $save = fn (self $setting) => $setting->fill(['value' => (string) $value])->save();
+        $setting = static::firstOrNew(['key' => $key]);
+
+        try {
+            $saved = $setting->exists ? $save($setting) : static::query()->withSavepointIfNeeded(fn () => $save($setting));
+        } catch (UniqueConstraintViolationException $e) {
+            // Another request created it in the meantime.
+            $saved = $save(static::query()->useWritePdo()->where('key', $key)->first() ?? throw $e);
+        }
         static::flushCache();
 
-        return $setting->exists && ! $setting->isDirty();
+        return $saved;
     }
 
     /**

@@ -18,8 +18,6 @@ use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Reply;
-use Escalated\Laravel\Models\Scopes\TicketChildVisibilityScope;
-use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
@@ -138,7 +136,7 @@ class ChatSessionService
         // The ticket may have moved since the session was loaded, so both are
         // read again and locked.
         $ticket = Escalated::db()->transaction(function () use ($session, $agent, $agentId) {
-            [$ticket, $current] = $this->lockChat($session);
+            [$ticket, $current] = $session->lockWithTicket();
 
             if (! $agent || ! $ticket || ! app(AssignmentService::class)->canTake($agent, $ticket)) {
                 throw new InvalidAssigneeException('Only staff who can see the ticket can accept this chat.');
@@ -167,28 +165,6 @@ class ChatSessionService
         });
 
         return true;
-    }
-
-    /**
-     * The session's ticket and the session as stored now, locked until the
-     * transaction ends, always in this order.
-     *
-     * @return array{0: ?Ticket, 1: ?ChatSession}
-     */
-    protected function lockChat(ChatSession $session): array
-    {
-        return [
-            $this->currentTicket($session, lock: true),
-            ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)->lockForUpdate()->find($session->getKey()),
-        ];
-    }
-
-    /** The session's ticket as stored now, whether or not the signed-in user may see it. */
-    protected function currentTicket(ChatSession $session, bool $lock = false): ?Ticket
-    {
-        return Ticket::withoutGlobalScope(TicketVisibilityScope::class)
-            ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->find($session->ticket_id);
     }
 
     /** A save returns false when a model observer refuses it. Throwing rolls the transaction back. */
@@ -257,7 +233,7 @@ class ChatSessionService
 
         // Saved together, and announced only once both are.
         [$ticket, $ticketChanged, $fromAgentId] = Escalated::db()->transaction(function () use ($session, $ticketUpdates, $sessionUpdates, $toAgentId, $toDepartmentId) {
-            [$ticket, $current] = $this->lockChat($session);
+            [$ticket, $current] = $session->lockWithTicket();
             $this->ensureSaved($ticket && $current);
             $fromAgentId = $current->agent_id;
 
@@ -280,21 +256,24 @@ class ChatSessionService
             $session->refresh();
             // The signed-in agent may not see the ticket in its new department,
             // and the same transaction may have moved it on since.
-            $current = $this->currentTicket($session);
+            $current = $session->storedTicket();
             $ticket = $current ?? $ticket;
             $session->setRelation('ticket', $ticket);
 
-            ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
+            try {
+                ChatTransferred::dispatch($session, $fromAgentId, $toAgentId, $toDepartmentId);
 
-            if (! $toAgentId && $toDepartmentId && $current
-                && $session->status === ChatSessionStatus::Waiting
-                && (string) $current->department_id === (string) $toDepartmentId) {
-                $ticketChanged = $this->routingService->route($session) || $ticketChanged;
-            }
-
-            // After routing, so the ticket is announced once, with its agent.
-            if ($ticketChanged) {
-                TicketUpdated::dispatch($ticket);
+                if (! $toAgentId && $toDepartmentId && $current
+                    && $session->status === ChatSessionStatus::Waiting
+                    && (string) $current->department_id === (string) $toDepartmentId) {
+                    $ticketChanged = $this->routingService->route($session) || $ticketChanged;
+                }
+            } finally {
+                // After routing, so the ticket is announced once, with its
+                // agent. The transfer is saved even when routing fails.
+                if ($ticketChanged) {
+                    TicketUpdated::dispatch($session->ticket);
+                }
             }
         });
     }

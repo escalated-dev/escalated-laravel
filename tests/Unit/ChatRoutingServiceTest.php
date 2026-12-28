@@ -235,3 +235,38 @@ it('announces the ticket of a routed chat once both are saved', function () {
 
     expect($seen)->toBe([[$agent->id, $agent->id]]);
 });
+
+it('routes a chat by the ticket as it is stored now', function () {
+    config(['escalated.visibility' => 'department']);
+    [$old, $new] = Department::factory()->count(2)->create();
+    foreach ([$old, $new] as $n => $department) {
+        $agents[$n] = $this->createAgent(['email' => "agent{$n}@example.com"]);
+        $department->agents()->attach($agents[$n]);
+        AgentProfile::forUser($agents[$n]->id)->update(['chat_status' => ChatStatus::Online]);
+    }
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'department_id' => null, 'assigned_to' => null]);
+    $ticket->updateQuietly(['department_id' => $old->id]);
+    $session = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id])->load('ticket');
+    Ticket::query()->whereKey($ticket->id)->toBase()->update(['department_id' => $new->id]);
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($session->agent_id)->toBe($agents[1]->id)
+        ->and($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $new->id, 'assigned_to' => $agents[1]->id]);
+});
+
+it('does not touch the ticket of a chat that is no longer waiting', function () {
+    $agent = $this->createAgent();
+    AgentProfile::forUser($agent->id)->update(['chat_status' => ChatStatus::Online]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null]);
+    $session = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id])->load('ticket');
+    ChatSession::query()->whereKey($session->id)->toBase()->update(['status' => ChatSessionStatus::Ended->value]);
+    $saves = 0;
+    Ticket::saving(function () use (&$saves) {
+        $saves++;
+    });
+
+    app(ChatRoutingService::class)->evaluateRouting($session);
+
+    expect($saves)->toBe(0)->and($ticket->fresh()->assigned_to)->toBeNull();
+});

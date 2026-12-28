@@ -16,6 +16,9 @@ use Illuminate\Validation\ValidationException;
 
 class SettingsController extends Controller
 {
+    /** Settings shown masked, never sent back or kept in the session. */
+    private const SENSITIVE_KEYS = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
+
     /** The inbound email settings, which need escalated.inbound_email.enabled. */
     protected const INBOUND_KEYS = [
         'inbound_email_enabled', 'inbound_email_adapter', 'inbound_email_address',
@@ -141,13 +144,27 @@ class SettingsController extends Controller
 
     public function update(Request $request)
     {
-        $validated = $request->validate($this->rules());
+        try {
+            return $this->save($request);
+        } catch (ValidationException $e) {
+            // Refused input is kept in the session to fill the form in again.
+            // Secrets must not be.
+            foreach (self::SENSITIVE_KEYS as $key) {
+                $request->query->remove($key);
+                $request->offsetUnset($key);
+            }
 
-        $sensitiveKeys = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
+            throw $e;
+        }
+    }
+
+    protected function save(Request $request)
+    {
+        $validated = $request->validate($this->rules());
 
         // All or nothing: mail polling must never read a new IMAP server with
         // the password of the old one.
-        Escalated::db()->transaction(function () use ($validated, $sensitiveKeys) {
+        Escalated::db()->transaction(function () use ($validated) {
             $this->lockSettings();
 
             if ($this->movesImapPassword($validated)) {
@@ -156,7 +173,7 @@ class SettingsController extends Controller
 
             foreach ($validated as $key => $value) {
                 // Skip sensitive fields that still contain the masked placeholder
-                if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
+                if (in_array($key, self::SENSITIVE_KEYS, true) && $this->isMaskedValue($value)) {
                     continue;
                 }
 

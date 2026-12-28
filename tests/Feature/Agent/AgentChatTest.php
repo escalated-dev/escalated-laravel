@@ -587,3 +587,25 @@ it('announces a transfer that is routed at once with the agent who gets it', fun
     expect($seen)->toBe([[$to->id, $new->id, $new->id]]);
     Event::assertDispatchedTimes(ChatTransferred::class, 1);
 });
+
+it('announces a saved transfer even when routing it fails', function () {
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $new = $this->createAgent();
+    AgentProfile::forUser($new->id)->update(['chat_status' => ChatStatus::Online]);
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    ChatSession::updating(function (ChatSession $chat) {
+        if ($chat->status === ChatSessionStatus::Active) {
+            throw new RuntimeException('Routing failed.');
+        }
+    });
+    $seen = [];
+    Event::listen(TicketUpdated::class, function (TicketUpdated $event) use (&$seen) {
+        $seen[] = [$event->ticket->department_id, $event->ticket->assigned_to];
+    });
+
+    expect(fn () => app(ChatSessionService::class)->transferChat($session, null, $to->id))->toThrow(RuntimeException::class, 'Routing failed.')
+        ->and($seen)->toBe([[$to->id, null]])
+        ->and($session->fresh()->status)->toBe(ChatSessionStatus::Waiting)
+        ->and($session->fresh()->ticket->assigned_to)->toBeNull();
+});

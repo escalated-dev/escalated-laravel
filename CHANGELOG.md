@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 - Security: a macro is refused, and changes nothing, when the user lacks permission for one of its actions or its assignee cannot see the ticket. An assignment in a macro runs after its department changes.
 - Security: ticket links show and accept only tickets the user may view. Links to deleted tickets are no longer listed.
 - Security: with roles and permissions on, shared macros need `macro.manage`, and notes sent through the API or chat need `reply.create_internal`.
-- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together or, when one cannot be saved, not at all.
+- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together or, when one cannot be saved, not at all. Secrets in refused settings are not kept in the session.
 - Security: notes, side conversations and ticket links can be changed only through their own ticket.
 - Ticket lists return at most 100 tickets per page.
 - Unsnoozing a ticket keeps a status set while it was snoozed.

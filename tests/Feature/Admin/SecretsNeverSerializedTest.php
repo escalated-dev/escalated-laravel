@@ -463,3 +463,50 @@ it('keeps none of the settings when a model observer refuses one', function (str
     expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
         ->and(EscalatedSettings::get('imap_password'))->toBe($stored ? 'stored-password' : null);
 })->with(['changed' => ['updating', true], 'new' => ['creating', false]]);
+
+it('reports a refused setting even when the observer puts the old value back', function () {
+    EscalatedSettings::set('imap_password', 'stored-password');
+    EscalatedSettings::updating(function ($setting) {
+        $setting->discardChanges();
+
+        return false;
+    });
+
+    expect(EscalatedSettings::set('imap_password', 'new-password'))->toBeFalse()
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});
+
+it('saves a setting another request creates at the same moment', function () {
+    // Theirs is stored right after this save has looked for the key.
+    $looked = false;
+    Escalated::db()->listen(function ($query) use (&$looked) {
+        if (! $looked && str_starts_with($query->sql, 'select') && in_array('imap_mailbox', $query->bindings, true)) {
+            $looked = true;
+            EscalatedSettings::query()->toBase()->insert(['key' => 'imap_mailbox', 'value' => 'Theirs']);
+        }
+    });
+
+    expect(EscalatedSettings::set('imap_mailbox', 'Ours'))->toBeTrue()
+        ->and(EscalatedSettings::get('imap_mailbox'))->toBe('Ours')
+        ->and($looked)->toBeTrue()
+        ->and(EscalatedSettings::query()->where('key', 'imap_mailbox')->count())->toBe(1);
+});
+
+it('keeps submitted secrets out of the session when the settings are refused', function (string $error, array $input) {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    EscalatedSettings::set('imap_password', 'stored-password');
+    EscalatedSettings::updating(fn ($setting) => $setting->key === 'imap_mailbox' ? false : null);
+    EscalatedSettings::creating(fn ($setting) => $setting->key === 'imap_mailbox' ? false : null);
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), [
+            'mailgun_signing_key' => 'new-key', 'postmark_inbound_token' => 'new-token', 'imap_password' => 'new-password', ...$input,
+        ])
+        ->assertSessionHasErrors($error);
+
+    expect(array_keys(session('_old_input')))->toEqualCanonicalizing(array_values(array_diff(array_keys($input), ['imap_password'])));
+})->with([
+    'observer' => ['imap_mailbox', ['imap_mailbox' => 'Support']],
+    'moved server' => ['imap_password', ['imap_host' => 'mail.example.net', 'imap_password' => '********']],
+    'invalid field' => ['imap_port', ['imap_port' => 'x']],
+]);

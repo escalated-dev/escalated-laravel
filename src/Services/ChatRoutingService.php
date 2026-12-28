@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Services;
 
+use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Enums\RoutingStrategy;
 use Escalated\Laravel\Escalated;
@@ -73,36 +74,41 @@ class ChatRoutingService
      */
     public function route(ChatSession $session): bool
     {
-        // Kept here: claiming reloads the session, and the signed-in agent
-        // may not see a ticket they just moved to another department.
-        $ticket = $session->ticket;
-
-        if (! $ticket) {
-            return false;
-        }
-
-        $agent = $this->findAvailableAgent($ticket->department_id, $ticket);
-
-        if (! $agent) {
-            return false;
-        }
-
-        $ticket->fill(['assigned_to' => $agent->getKey()]);
-        $changed = $ticket->isDirty();
+        $changed = false;
 
         try {
-            // The ticket first, as accepting and transferring lock them.
-            Escalated::db()->transaction(function () use ($session, $ticket, $agent) {
-                if (! Ticket::withoutUpdatedEvent(fn () => $ticket->save()) || ! $session->claim($agent->getKey())) {
+            // The agent is picked for the ticket as stored now, and both stay
+            // locked until the chat is theirs.
+            $ticket = Escalated::db()->transaction(function () use ($session, &$changed) {
+                $changed = false;
+                [$ticket, $current] = $session->lockWithTicket();
+                if (! $ticket || $current?->status !== ChatSessionStatus::Waiting) {
+                    return null;
+                }
+
+                $agent = $this->findAvailableAgent($ticket->department_id, $ticket);
+                if (! $agent) {
+                    return null;
+                }
+
+                $ticket->fill(['assigned_to' => $agent->getKey()]);
+                $changed = $ticket->isDirty();
+                if (! Ticket::withoutUpdatedEvent(fn () => $ticket->save()) || ! $current->claim($agent->getKey())) {
                     throw new InvalidAssigneeException('The chat could not be given to this agent.');
                 }
-            });
+
+                return $ticket;
+            }, 3);
         } catch (InvalidAssigneeException) {
-            // Taken by someone else, or refused by a model observer.
-            $ticket->refresh();
-            $changed = false;
+            // Refused by a model observer.
+            return false;
         }
-        $session->setRelation('ticket', $ticket);
+
+        if ($ticket) {
+            $session->refresh();
+            // The signed-in agent may not see a ticket they just moved.
+            $session->setRelation('ticket', $ticket);
+        }
 
         return $changed;
     }

@@ -93,6 +93,28 @@ class ChatSession extends Model
         return $claimed;
     }
 
+    /**
+     * The chat's ticket and the chat as stored now, locked until the
+     * transaction ends, always in this order.
+     *
+     * @return array{0: ?Ticket, 1: ?ChatSession}
+     */
+    public function lockWithTicket(): array
+    {
+        return [
+            $this->storedTicket(lock: true),
+            static::withoutGlobalScope(Scopes\TicketChildVisibilityScope::class)->lockForUpdate()->find($this->getKey()),
+        ];
+    }
+
+    /** The chat's ticket as stored now, whether or not the signed-in user may see it. */
+    public function storedTicket(bool $lock = false): ?Ticket
+    {
+        return Ticket::withoutGlobalScope(Scopes\TicketVisibilityScope::class)
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->find($this->ticket_id);
+    }
+
     protected static function newFactory(): ChatSessionFactory
     {
         return ChatSessionFactory::new();
