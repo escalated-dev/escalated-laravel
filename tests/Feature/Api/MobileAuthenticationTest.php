@@ -1,5 +1,6 @@
 <?php
 
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\MobileLoginLimiter;
@@ -705,4 +706,20 @@ it('deletes mobile tokens with the password reset when another listener fails af
     }))->toThrow(RuntimeException::class, 'Mail server down');
 
     expect(ApiToken::count())->toBe(0);
+});
+
+it('deletes mobile tokens in a transaction of its own, so a failure cannot spoil the reset', function () {
+    $user = mobileRefreshUser();
+    ApiToken::createToken($user, 'Mobile Login', ['customer']);
+    $outside = Escalated::db()->transactionLevel();
+    $levels = [];
+    DB::listen(function ($query) use (&$levels) {
+        if (str_starts_with($query->sql, 'delete')) {
+            $levels[] = Escalated::db()->transactionLevel();
+        }
+    });
+
+    event(new PasswordReset($user));
+
+    expect($levels)->not->toBeEmpty()->and(min($levels))->toBe($outside + 1);
 });

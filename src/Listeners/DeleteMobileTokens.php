@@ -20,10 +20,12 @@ class DeleteMobileTokens
             return;
         }
 
+        // At once, even if the reset may still be rolled back: signing in again
+        // is a smaller harm than a session that outlives the old password.
         $this->deleteTokens($user);
 
         // Until the reset is committed, a sign-in with the old password can
-        // still add one.
+        // still add a token.
         if ($user->getConnection()->transactionLevel() > 0) {
             $user->getConnection()->afterCommit(fn () => $this->deleteTokens($user));
         }
@@ -32,8 +34,9 @@ class DeleteMobileTokens
     private function deleteTokens(Model $user): void
     {
         // The new password is already saved, so a failure here is reported
-        // and does not fail the reset.
-        rescue(function () use ($user) {
+        // and does not fail the reset. In a transaction of its own, as
+        // PostgreSQL would otherwise refuse the rest of the reset's.
+        rescue(fn () => Escalated::db()->transaction(function () use ($user) {
             // db(), not the model: a reset on the host's own page has no
             // current tenant, and it covers the user's tokens in every one.
             $table = fn () => Escalated::db()->table(Escalated::table('api_tokens'));
@@ -47,6 +50,6 @@ class DeleteMobileTokens
                 ->pluck('id');
 
             $table()->whereIn('id', $ids)->delete();
-        });
+        }));
     }
 }
