@@ -27,6 +27,8 @@ class SsoController extends Controller
 
     protected const OAUTH_PKCE = 'escalated.sso.oauth_pkce';
 
+    protected const JWT_STATE_LENGTH = 40;
+
     public function __construct(
         protected SsoService $sso,
         protected SsoUserResolver $users,
@@ -132,8 +134,8 @@ class SsoController extends Controller
 
         try {
             $state = $this->text($request, 'state');
-            if ($state === '') {
-                throw new SsoException('JWT refused: no state. The identity provider must send the user back to return_to as it was given.');
+            if (! preg_match('/\A[A-Za-z0-9]{'.self::JWT_STATE_LENGTH.'}\z/', $state)) {
+                throw new SsoException('JWT refused: no state, or not one of ours. The identity provider must send the user back to return_to as it was given.');
             }
 
             // As in OAuth, the state need not be signed: it is random, and only
@@ -171,7 +173,7 @@ class SsoController extends Controller
 
         $parameters = [];
         if ($this->jwtNeedsState()) {
-            $parameters['state'] = Str::random(40);
+            $parameters['state'] = Str::random(self::JWT_STATE_LENGTH);
             $this->handoff->start($request, 'jwt', $parameters['state']);
         }
         $query = http_build_query(['return_to' => route('escalated.sso.jwt.callback', $parameters)]);
@@ -216,7 +218,13 @@ class SsoController extends Controller
         }
 
         KeepBrowserSession::keep($request);
-        Auth::guard(config('escalated.sso.guard'))->login($user);
+        $guard = Auth::guard(config('escalated.sso.guard'));
+        if ($guard->check() && (string) $guard->id() !== (string) $user->getAuthIdentifier()) {
+            // Nothing of the previous account may carry over, such as its
+            // recent password confirmation.
+            $request->session()->invalidate();
+        }
+        $guard->login($user);
         $request->session()->regenerate();
 
         Log::info('Escalated SSO: signed in', ['user_id' => $user->getKey(), 'provider' => $this->sso->getProvider()]);

@@ -59,7 +59,8 @@ class SsoHandoff
 
         $cookie = $this->cookie($this->purpose($provider), $id);
         if (strlen($destination) > self::MAX_DESTINATION && strlen($destination) <= self::MAX_CACHED) {
-            Cache::put($this->cacheKey($cookie), $destination, $lifetime);
+            // The sign-in works without it.
+            rescue(fn () => Cache::put($this->cacheKey($cookie), $destination, $lifetime));
         }
 
         Cookie::queue(Cookie::make($cookie, json_encode([
@@ -161,7 +162,7 @@ class SsoHandoff
     protected function longDestination(Request $request, string $cookie, string $fingerprint): string
     {
         $noted = $request->hasSession() ? $request->session()->get('url.intended') : null;
-        foreach ([Cache::pull($this->cacheKey($cookie)), $noted] as $destination) {
+        foreach ([rescue(fn () => Cache::pull($this->cacheKey($cookie))), $noted] as $destination) {
             if (is_string($destination) && hash_equals($fingerprint, hash('sha256', $destination))) {
                 return $destination;
             }

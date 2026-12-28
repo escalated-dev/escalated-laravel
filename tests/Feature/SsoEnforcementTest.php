@@ -497,6 +497,31 @@ it('does not take the page of another tab when the cache has lost its own', func
         ->and(session('url.intended'))->toBe($other);
 });
 
+it('carries nothing over from another account signed in to the browser', function (bool $same) {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    $other = TestUser::forceCreate(['name' => 'Other', 'email' => 'other@example.com', 'password' => bcrypt('x')]);
+    $link = samlLink($this, $idp);
+    $this->actingAs($same ? $user : $other)->withSession(['auth.password_confirmed_at' => time()]);
+
+    $this->get($link)->assertRedirect();
+
+    $this->assertAuthenticatedAs($user);
+    expect(session()->has('auth.password_confirmed_at'))->toBe($same);
+})->with(['the same account' => true, 'another account' => false]);
+
+it('signs in without the cache', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    $this->withSession(['url.intended' => $page = 'http://localhost/one?q='.str_repeat('x', 1000)]);
+    Cache::shouldReceive('put', 'pull')->andThrow(new RuntimeException('cache down'));
+
+    $this->get(samlLink($this, $idp))->assertRedirect($page);
+    $this->assertAuthenticatedAs($user);
+});
+
 it('leaves a very long destination to the session', function () {
     $idp = new SamlIdp;
     samlOn($idp);
