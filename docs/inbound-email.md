@@ -143,7 +143,14 @@ Each run takes up to 50 unread messages, oldest first (`--limit=50`); the rest
 stay unread for the next run. A message is marked read once there is a record of
 the outcome in `escalated_inbound_emails`, a failed one included, so one bad
 message is not tried forever. To try it again, mark it unread in the mailbox.
-`--dry-run` lists messages and leaves them unread.
+For a message that could not be read, `error_message` starts with its UID and
+the mailbox's UIDVALIDITY (`IMAP UID 42, UIDVALIDITY 1700000000`), so it can be
+found there. `--dry-run` lists messages and leaves them unread.
+
+One run at a time polls a mailbox; a run that starts while another is still
+going says so and ends. The hold is kept in the default cache store, so when
+several servers poll the same mailbox they must share that store. A run that
+was killed holds the mailbox for at most 15 minutes.
 
 ### Webhook URL
 

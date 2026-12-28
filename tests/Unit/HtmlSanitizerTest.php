@@ -39,6 +39,27 @@ it('drops scripts, styles and comments but keeps the text of other tags', functi
     expect(HtmlSanitizer::sanitize($html))->toBe('Hällo<p>End</p>');
 });
 
+it('keeps the content that follows a self-closed element', function (string $html, string $expected) {
+    expect(HtmlSanitizer::sanitize($html))->toBe($expected);
+})->with([
+    ['<svg/><p>Body</p>', '<p>Body</p>'],
+    ['<SVG width="1" height="1" /><p>Body</p>', '<p>Body</p>'],
+    ['<svg width=1 /><p>Body</p>', '<p>Body</p>'],
+    ['<math/><p>Body</p>', '<p>Body</p>'],
+    ['<svg><path d="M0"/><g/><title/><style/></svg><p>Body</p>', '<p>Body</p>'],
+    ['<embed src="https://example.com/a"><p>Body</p>', '<p>Body</p>'],
+    ['<br/><p>Body</p>', '<br><p>Body</p>'],
+    ['<img src="cid:logo"/><p>Body</p>', '<img src="cid:logo"><p>Body</p>'],
+    // The slash means nothing on ordinary elements or in an unquoted value.
+    ['<b/><i>Body</i>', '<b><i>Body</i></b>'],
+    ['<svg width=1/><p>Body</p></svg><p>End</p>', '<p>End</p>'],
+    ['<svg width= /><p>Body</p></svg><p>End</p>', '<p>End</p>'],
+]);
+
+it('drops the content of a script or style written with a slash', function (string $tag) {
+    expect(HtmlSanitizer::sanitize("<{$tag}/>dropped</{$tag}><p>Body</p>"))->toBe('<p>Body</p>');
+})->with(['script', 'style', 'iframe', 'object', 'title', 'template', 'noscript']);
+
 it('reads attributes however they are quoted', function () {
     expect(HtmlSanitizer::sanitize("<img src='https://example.com/a?b=1&amp;c=2'alt=Logo width = 10><br/><a title='say \"hi\" > <b>' href=https://example.com/>x</a>"))
         ->toBe('<img width="10" src="https://example.com/a?b=1&amp;c=2" alt="Logo"><br><a title="say &quot;hi&quot; &gt; &lt;b&gt;" href="https://example.com/">x</a>');
@@ -84,4 +105,6 @@ it('handles a very long body in linear time', function (string $html) {
     fn () => '<p '.str_repeat('a', 100000),
     fn () => '<p a="'.str_repeat('<p a="', 50000),
     fn () => manyAttributes(),
+    fn () => str_repeat('<svg/>', 50000),
+    fn () => '<svg '.str_repeat('=', 100000).'/>',
 ]);

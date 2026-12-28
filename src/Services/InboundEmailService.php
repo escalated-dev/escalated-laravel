@@ -778,16 +778,16 @@ class InboundEmailService
     /**
      * Record a message that could not be read or logged, so a poller can count
      * it as handled. Holds only what fits in any database; the message itself
-     * stays in the mailbox.
+     * stays in the mailbox, where $mailboxId names it.
      */
-    public function recordUnreadable(string $adapter, \Throwable $error, ?InboundMessage $message = null): InboundEmail
+    public function recordUnreadable(string $adapter, \Throwable $error, ?InboundMessage $message = null, ?string $mailboxId = null): InboundEmail
     {
         return InboundEmail::create([
             'from_email' => Str::limit((string) $message?->fromEmail, 250, ''),
             'to_email' => Str::limit((string) $message?->toEmail, 250, ''),
             'subject' => Str::limit(mb_scrub((string) $message?->subject), 200, ''),
             'status' => 'failed',
-            'error_message' => Str::limit(mb_scrub($error->getMessage()), 1000),
+            'error_message' => Str::limit(($mailboxId !== null ? $mailboxId.': ' : '').mb_scrub($error->getMessage()), 1000),
             'adapter' => $adapter,
             'processed_at' => now(),
         ]);

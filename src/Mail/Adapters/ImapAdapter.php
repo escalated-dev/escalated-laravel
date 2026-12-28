@@ -2,7 +2,9 @@
 
 namespace Escalated\Laravel\Mail\Adapters;
 
+use Escalated\Laravel\Exceptions\MailboxBusyException;
 use Escalated\Laravel\Mail\InboundMessage;
+use Escalated\Laravel\Mail\MailboxLock;
 use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Illuminate\Http\Request;
@@ -38,22 +40,27 @@ class ImapAdapter implements InboundAdapter
     /**
      * Connect to the IMAP server and fetch unread messages, marking each one
      * read. Use poll() to mark a message read only once it was handled.
+     * Returns none while another run is polling the mailbox.
      *
      * @return InboundMessage[]
      */
     public function fetchMessages(): array
     {
         $messages = [];
-        $this->poll(function (?InboundMessage $message, ?\Throwable $error) use (&$messages) {
-            if ($message === null) {
-                Log::error('Escalated: Failed to parse IMAP message.', ['error' => $error?->getMessage()]);
+        try {
+            $this->poll(function (?InboundMessage $message, ?\Throwable $error, ?string $mailboxId) use (&$messages) {
+                if ($message === null) {
+                    Log::error('Escalated: Failed to parse IMAP message.', ['message' => $mailboxId, 'error' => $error?->getMessage()]);
 
-                return false;
-            }
-            $messages[] = $message;
+                    return false;
+                }
+                $messages[] = $message;
 
-            return true;
-        });
+                return true;
+            });
+        } catch (MailboxBusyException) {
+            Log::info('Escalated: The IMAP mailbox is still being polled by another run.');
+        }
 
         return $messages;
     }
@@ -62,13 +69,33 @@ class ImapAdapter implements InboundAdapter
      * Hand unread messages to $handle one at a time, oldest first. A message
      * is downloaded only when its turn comes, and marked read only when
      * $handle returns true. One that cannot be read is passed as null with
-     * the error.
+     * the error. The third argument names the message in the mailbox.
      *
-     * @param  callable(?InboundMessage, ?\Throwable): bool  $handle
+     * One run at a time polls a mailbox. A run that stalls so long that it
+     * loses the mailbox stops before its next message.
+     *
+     * @param  callable(?InboundMessage, ?\Throwable, ?string): bool  $handle
      * @param  int|null  $limit  Most messages to hand over; null for all.
      * @return int How many messages were unread.
+     *
+     * @throws MailboxBusyException When another run is polling the mailbox.
      */
     public function poll(callable $handle, ?int $limit = null): int
+    {
+        ['host' => $host, 'port' => $port, 'username' => $username, 'mailbox' => $mailbox] = $this->settings();
+        $lock = new MailboxLock([strtolower($host), (string) $port, $username, $mailbox]);
+        if (! $lock->acquire()) {
+            throw new MailboxBusyException('The IMAP mailbox is still being polled by another run.');
+        }
+
+        try {
+            return $this->pollLocked($lock, $handle, $limit);
+        } finally {
+            rescue(fn () => $lock->release());
+        }
+    }
+
+    private function pollLocked(MailboxLock $lock, callable $handle, ?int $limit): int
     {
         $connection = $this->connect();
 
@@ -76,6 +103,12 @@ class ImapAdapter implements InboundAdapter
             $unread = $this->unreadMessages($connection);
 
             foreach (array_slice($unread, 0, $limit) as $messageNum) {
+                if (! $lock->renew()) {
+                    Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
+                    break;
+                }
+
+                $mailboxId = rescue(fn () => $this->mailboxId($connection, $messageNum), report: false);
                 $message = $error = null;
                 try {
                     $message = $this->parseImapMessage($connection, $messageNum)
@@ -84,7 +117,13 @@ class ImapAdapter implements InboundAdapter
                     $error = $e;
                 }
 
-                if ($handle($message, $error)) {
+                // The download may have been slow, so check again.
+                if (! $lock->renew()) {
+                    Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
+                    break;
+                }
+
+                if ($handle($message, $error, $mailboxId)) {
                     $this->markSeen($connection, $messageNum);
                 }
             }
@@ -95,16 +134,24 @@ class ImapAdapter implements InboundAdapter
         }
     }
 
-    protected function connect(): mixed
+    /** @return array{host: string, port: int, encryption: string, username: string, password: string, mailbox: string} */
+    private function settings(): array
     {
         $config = config('escalated.inbound_email.imap');
 
-        $host = EscalatedSettings::get('imap_host', $config['host'] ?? '');
-        $port = EscalatedSettings::getInt('imap_port', (int) ($config['port'] ?? 993));
-        $encryption = EscalatedSettings::get('imap_encryption', $config['encryption'] ?? 'ssl');
-        $username = EscalatedSettings::get('imap_username', $config['username'] ?? '');
-        $password = EscalatedSettings::get('imap_password', $config['password'] ?? '');
-        $mailbox = EscalatedSettings::get('imap_mailbox', $config['mailbox'] ?? 'INBOX');
+        return [
+            'host' => (string) EscalatedSettings::get('imap_host', $config['host'] ?? ''),
+            'port' => EscalatedSettings::getInt('imap_port', (int) ($config['port'] ?? 993)),
+            'encryption' => (string) EscalatedSettings::get('imap_encryption', $config['encryption'] ?? 'ssl'),
+            'username' => (string) EscalatedSettings::get('imap_username', $config['username'] ?? ''),
+            'password' => (string) EscalatedSettings::get('imap_password', $config['password'] ?? ''),
+            'mailbox' => (string) EscalatedSettings::get('imap_mailbox', $config['mailbox'] ?? 'INBOX'),
+        ];
+    }
+
+    protected function connect(): mixed
+    {
+        ['host' => $host, 'port' => $port, 'encryption' => $encryption, 'username' => $username, 'password' => $password, 'mailbox' => $mailbox] = $this->settings();
 
         if (empty($host) || empty($username) || empty($password)) {
             throw new \RuntimeException('IMAP configuration is incomplete. Check host, username, and password.');
@@ -134,6 +181,24 @@ class ImapAdapter implements InboundAdapter
     protected function markSeen(mixed $connection, int $messageNum): void
     {
         imap_setflag_full($connection, (string) $messageNum, '\\Seen');
+    }
+
+    /**
+     * The message's UID and the mailbox's UIDVALIDITY, which together name it
+     * for as long as it stays in the mailbox, or null when the server gives
+     * no UID.
+     */
+    protected function mailboxId(mixed $connection, int $messageNum): ?string
+    {
+        $uid = imap_uid($connection, $messageNum);
+        if (! $uid) {
+            return null;
+        }
+
+        $open = imap_check($connection);
+        $status = $open ? imap_status($connection, $open->Mailbox, SA_UIDVALIDITY) : false;
+
+        return "IMAP UID {$uid}".($status ? ", UIDVALIDITY {$status->uidvalidity}" : '');
     }
 
     /**
@@ -174,9 +239,7 @@ class ImapAdapter implements InboundAdapter
         $rawHeaders = imap_fetchheader($connection, $messageNum);
 
         // Extract sender
-        $fromAddress = $header->from[0] ?? null;
-        $fromEmail = $fromAddress ? ($fromAddress->mailbox.'@'.$fromAddress->host) : '';
-        $fromName = $fromAddress->personal ?? null;
+        $sender = $this->sender($header);
 
         // Extract recipient
         $toAddress = $header->to[0] ?? null;
@@ -203,8 +266,8 @@ class ImapAdapter implements InboundAdapter
         }
 
         return new InboundMessage(
-            fromEmail: $fromEmail,
-            fromName: ! empty($fromName) ? $this->decodeMimeString($fromName) : null,
+            fromEmail: $sender['email'],
+            fromName: $sender['name'],
             toEmail: $toEmail,
             subject: $subject,
             bodyText: $bodyText,
@@ -216,6 +279,21 @@ class ImapAdapter implements InboundAdapter
             attachments: $attachments,
             authentication: $this->authentication($rawHeaders),
         );
+    }
+
+    /**
+     * The one mailbox in the From header. With several, or none, the message
+     * has no identified sender and the name holds the header's text.
+     *
+     * @return array{email: string, name: string|null}
+     */
+    protected function sender(object $header): array
+    {
+        $from = $header->from ?? [];
+        $email = count($from) === 1 && isset($from[0]->mailbox, $from[0]->host) ? $from[0]->mailbox.'@'.$from[0]->host : '';
+        $name = $email !== '' ? ($from[0]->personal ?? '') : ($header->fromaddress ?? '');
+
+        return ['email' => $email, 'name' => $name !== '' ? mb_substr($this->decodeMimeString($name), 0, 255) : null];
     }
 
     /**

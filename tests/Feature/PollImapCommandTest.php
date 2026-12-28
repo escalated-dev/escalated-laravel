@@ -32,6 +32,11 @@ class MailboxInMemory extends ImapAdapter
         return array_values(array_diff(array_keys($this->mailbox), $this->seen));
     }
 
+    protected function mailboxId(mixed $connection, int $messageNum): ?string
+    {
+        return 'IMAP UID '.(100 + $messageNum).', UIDVALIDITY 7';
+    }
+
     protected function parseImapMessage($connection, int $messageNum): ?InboundMessage
     {
         $this->fetched[] = $messageNum;
@@ -107,6 +112,90 @@ it('records a message it cannot read as failed and moves on', function () {
     expect($mailbox->seen)->toBe([1, 2])
         ->and(InboundEmail::where('status', 'failed')->count())->toBe(1)
         ->and(Ticket::count())->toBe(1);
+});
+
+it('records which mailbox message could not be read', function () {
+    $mailbox = mailboxOf(2);
+    $mailbox->mailbox = [1 => null, 2 => null];
+
+    $this->artisan('escalated:poll-imap')->assertFailed();
+
+    expect(InboundEmail::orderBy('id')->pluck('error_message')->all())->toBe([
+        'IMAP UID 101, UIDVALIDITY 7: The message has no readable header.',
+        'IMAP UID 102, UIDVALIDITY 7: The message has no readable header.',
+    ]);
+});
+
+it('does not poll a mailbox that another run is still polling', function () {
+    $mailbox = mailboxOf(1);
+    $second = new MailboxInMemory($mailbox->mailbox);
+
+    $mailbox->poll(function () use ($second) {
+        app()->instance(ImapAdapter::class, $second);
+        $this->artisan('escalated:poll-imap')->expectsOutputToContain('still being polled')->assertSuccessful();
+        expect($second->fetchMessages())->toBe([]);
+
+        return true;
+    });
+    expect($second->fetched)->toBe([])->and(Ticket::count())->toBe(0);
+
+    $this->artisan('escalated:poll-imap')->assertSuccessful();
+    expect($second->seen)->toBe([1]);
+});
+
+it('polls two different mailboxes at once', function () {
+    $mailbox = mailboxOf(1);
+    $second = new MailboxInMemory($mailbox->mailbox);
+
+    $mailbox->poll(function () use ($second) {
+        config(['escalated.inbound_email.imap.mailbox' => 'Sales']);
+
+        return $second->poll(fn () => true) === 1;
+    });
+
+    expect($second->seen)->toBe([1]);
+});
+
+it('keeps the mailbox to itself for as long as a slow run takes', function () {
+    $mailbox = mailboxOf(4);
+    $second = new MailboxInMemory($mailbox->mailbox);
+
+    $mailbox->poll(function () use ($second) {
+        $this->travel(10)->minutes();
+        expect($second->fetchMessages())->toBe([]);
+
+        return true;
+    });
+
+    expect($mailbox->seen)->toBe([1, 2, 3, 4])->and($second->fetched)->toBe([]);
+});
+
+it('lets another run take over from one that stopped responding', function () {
+    $mailbox = mailboxOf(2);
+    $second = new MailboxInMemory($mailbox->mailbox);
+
+    $mailbox->poll(function () use ($second) {
+        $this->travel(16)->minutes();
+        expect($second->fetchMessages())->toHaveCount(2);
+
+        return true;
+    });
+
+    // The first run no longer holds the mailbox, so it takes nothing more.
+    expect($mailbox->fetched)->toBe([1]);
+});
+
+it('releases the mailbox when a run fails', function () {
+    $mailbox = mailboxOf(1);
+
+    expect(fn () => $mailbox->poll(fn () => throw new RuntimeException('stopped')))->toThrow(RuntimeException::class, 'stopped')
+        ->and($mailbox->fetchMessages())->toHaveCount(1);
+});
+
+it('polls without a lock when the cache keeps nothing', function () {
+    config(['cache.default' => 'null', 'cache.stores.null' => ['driver' => 'null']]);
+
+    expect(mailboxOf(2)->fetchMessages())->toHaveCount(2);
 });
 
 it('offers a message again when nothing could be recorded or it is still pending', function () {

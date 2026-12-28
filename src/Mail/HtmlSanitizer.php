@@ -49,6 +49,11 @@ final class HtmlSanitizer
      * Rewrites every start tag with its first MAX_ATTRIBUTES attributes. The
      * parser compares each attribute of a tag with all the others, so a tag
      * with many thousands would keep it busy for minutes.
+     *
+     * The parser takes "/>" as the end of any element, but in HTML the slash
+     * only counts on svg and math, and embed never has content. It is kept or
+     * added there, so what follows is not read as part of the element, and
+     * left out everywhere else.
      */
     public static function limitAttributes(string $html): string
     {
@@ -68,10 +73,25 @@ final class HtmlSanitizer
                     }
                 }
 
-                return $out.'>';
+                $name = strtolower($tag[1]);
+                $empty = $name === 'embed' || (in_array($name, ['svg', 'math'], true) && self::selfClosed($tag[2]));
+
+                return $out.($empty ? '/>' : '>');
             },
             $html,
         );
+    }
+
+    /** Whether a tag ends in a slash that is not part of an unquoted attribute value. */
+    private static function selfClosed(string $attributes): bool
+    {
+        if (! str_ends_with($attributes, '/')) {
+            return false;
+        }
+        $last = strcspn(strrev($attributes), " \t\r\n\f\"'");
+
+        return ! str_contains(substr($attributes, -$last), '=')
+            && ! str_ends_with(rtrim(substr($attributes, 0, -$last)), '=');
     }
 
     public static function sanitize(string $html): string

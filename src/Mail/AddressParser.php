@@ -41,7 +41,8 @@ final class AddressParser
 
     /**
      * Every mailbox in the value. A mailbox whose address cannot be told
-     * apart (two bracketed addresses under one name) has an empty email.
+     * apart (two bracketed addresses under one name, or an entry with an @
+     * that is not exactly an address) has an empty email.
      *
      * @return list<array{email: string, name: string}>
      */
@@ -53,6 +54,8 @@ final class AddressParser
         // $name is for display; $bare keeps quotes, for an address without brackets.
         $name = $bare = '';
         $angles = [];
+        // Whether $bare has an @ outside quotes.
+        $at = false;
         $unclosed = [];
 
         for ($i = 0; $i <= $length; $i++) {
@@ -60,10 +63,11 @@ final class AddressParser
 
             if ($i === $length || $char === ',' || $char === ';') {
                 $email = $angles === [] ? self::address($bare) : (count($angles) === 1 && ! str_contains($bare, '@') ? self::address($angles[0]) : '');
-                if ($angles !== [] || $email !== '') {
+                if ($angles !== [] || $email !== '' || $at) {
                     $mailboxes[] = ['email' => $email, 'name' => $angles === [] ? '' : self::clean($name)];
                     $name = $bare = '';
                     $angles = [];
+                    $at = false;
                 } else {
                     // "Doe, Jane <jane@example.com>": still part of the name.
                     $name .= $char;
@@ -86,6 +90,7 @@ final class AddressParser
                         $angles[] = $inner;
                         // From here on, $bare is what follows the brackets.
                         $bare = '';
+                        $at = false;
                     }
                     $i = $end;
 
@@ -95,10 +100,11 @@ final class AddressParser
 
             $name .= $char;
             // "Team: a@example.com, b@example.com;" names a group first.
-            if ($char === ':') {
+            if ($char === ':' && ! $at) {
                 $bare = '';
             } else {
                 $bare .= $char;
+                $at = $at || $char === '@';
             }
         }
 
@@ -114,7 +120,7 @@ final class AddressParser
 
         for ($i = $start + 1; $i < $length; $i++) {
             $char = $value[$i];
-            if ($char === '\\' && $open !== '<') {
+            if ($char === '\\' && ($open !== '<' || $quoted)) {
                 $i++;
             } elseif ($open === '"') {
                 if ($char === '"') {
