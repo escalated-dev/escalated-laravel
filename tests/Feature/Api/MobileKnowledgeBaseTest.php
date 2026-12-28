@@ -146,3 +146,12 @@ it('lets a reader vote again when the vote could not be saved', function () {
 
     expect($article->fresh()->helpful_count)->toBe(1);
 });
+
+it('counts every vote when the cache keeps nothing', function () {
+    config(['cache.stores.nothing' => ['driver' => 'null'], 'cache.default' => 'nothing']);
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+
+    $article->recordVote(true, 'reader');
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});

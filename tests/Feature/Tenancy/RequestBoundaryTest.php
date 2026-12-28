@@ -11,8 +11,11 @@ use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\WorkflowEngine;
+use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -181,4 +184,35 @@ it('needs a current member\'s token for the private mobile knowledge base of the
     $this->resolver->members['a'] = [];
     $this->withToken($this->tokenA)->getJson($url)->assertUnauthorized();
     expect($this->context->current())->toBeNull();
+});
+
+it('does not accept a former member\'s token where the resolver still allows references to them', function () {
+    tenantArticles($this->context, false);
+    $resolver = new class extends TestTenantResolver
+    {
+        public function canReference(Model $model, string $tenantId): bool
+        {
+            return true;
+        }
+
+        public function scope(Builder $query, string $tenantId): void {}
+    };
+    $resolver->members = ['a' => []];
+    $resolver->selected = 'a';
+    app()->instance(TenantResolver::class, $resolver);
+
+    $this->withToken($this->tokenA)->getJson(route('escalated.api.mobile.kb.index'))->assertUnauthorized();
+});
+
+it('takes neither the reader nor the tenant from a token that does not work on the mobile API', function () {
+    tenantArticles($this->context, true);
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'MCP', ['customer'], kind: McpSettings::TOKEN_KIND)['plainTextToken']);
+
+    $this->withToken($token)->getJson(route('escalated.api.mobile.kb.index'))->assertForbidden();
+
+    $this->resolver->selected = 'a';
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $this->withToken($token)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
 });

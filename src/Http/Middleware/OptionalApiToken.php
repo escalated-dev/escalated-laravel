@@ -13,11 +13,14 @@ use Symfony\Component\HttpFoundation\Response;
  */
 class OptionalApiToken
 {
+    /** Request attribute: ResolveTenant refused the token, so it is not tried again. */
+    public const REFUSED = 'escalated_optional_token_refused';
+
     public function __construct(protected AuthenticateApiToken $authenticator) {}
 
     public function handle(Request $request, Closure $next): Response
     {
-        if ($request->bearerToken()) {
+        if ($request->bearerToken() && ! $request->attributes->get(self::REFUSED)) {
             // Sets the user and `api_token` on success. A refusal is not
             // returned: the request goes on without either.
             $this->authenticator->handle($request, fn () => response()->noContent());

@@ -96,8 +96,9 @@ class Article extends Model
     {
         $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.$this->getKey().'.'.hash('sha256', $voter));
 
-        // Cache::add() is atomic: only the first vote gets through.
-        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS))) {
+        // Cache::add() is atomic: only the first vote gets through. It also
+        // answers false when the store could not keep the vote; count it then.
+        if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || ! Cache::has($key)) {
             try {
                 $helpful ? $this->markHelpful() : $this->markNotHelpful();
             } catch (\Throwable $e) {
