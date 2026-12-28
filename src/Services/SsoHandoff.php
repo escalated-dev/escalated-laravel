@@ -66,6 +66,7 @@ class SsoHandoff
             'expires' => time() + $lifetime,
             // Each tab goes back to the page it asked for.
             'destination' => strlen($destination) <= self::MAX_DESTINATION ? $destination : null,
+            'fingerprint' => strlen($destination) <= self::MAX_DESTINATION ? null : hash('sha256', $destination),
         ], JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE), intdiv($lifetime, 60)));
     }
 
@@ -85,10 +86,10 @@ class SsoHandoff
     }
 
     /**
-     * The identity in a sealed link and the page to go to (null: the one noted
-     * in the session), once, in the browser that started the sign-in.
+     * The identity in a sealed link and the page to go to ('' for the
+     * dashboard), once, in the browser that started the sign-in.
      *
-     * @return array{identity: array{email: string, name: string, role: string}, destination: string|null}
+     * @return array{identity: array{email: string, name: string, role: string}, destination: string}
      *
      * @throws SsoException
      */
@@ -117,7 +118,7 @@ class SsoHandoff
             throw new SsoException('SSO refused: the sign-in link was already used.');
         }
 
-        return ['identity' => $data['identity'], 'destination' => $started['destination'] ?? Cache::pull($this->cacheKey($cookie))];
+        return ['identity' => $data['identity'], 'destination' => $started['destination'] ?? $this->longDestination($request, $cookie, $started['fingerprint'])];
     }
 
     /** @return array<string, int> Expiry of each started sign-in, by cookie name. */
@@ -133,7 +134,7 @@ class SsoHandoff
         return $pending;
     }
 
-    /** @return array{expires: int, destination: string|null}|null */
+    /** @return array{expires: int, destination: string|null, fingerprint: string}|null */
     protected function read(Request $request, string $cookie): ?array
     {
         $value = $request->cookies->get($cookie);
@@ -143,13 +144,30 @@ class SsoHandoff
             return null;
         }
 
-        return ['expires' => (int) $started['expires'], 'destination' => isset($started['destination']) ? (string) $started['destination'] : null];
+        return [
+            'expires' => (int) $started['expires'],
+            'destination' => isset($started['destination']) ? (string) $started['destination'] : null,
+            'fingerprint' => (string) ($started['fingerprint'] ?? ''),
+        ];
     }
 
     /** Named after the request, so it only answers for the same provider and tenant. */
     protected function cookie(string $purpose, string $id): string
     {
         return self::COOKIE_PREFIX.substr(hash('sha256', $purpose.'|'.$id), 0, 32);
+    }
+
+    /** From the cache or else the session, which may meanwhile note the page of another tab. */
+    protected function longDestination(Request $request, string $cookie, string $fingerprint): string
+    {
+        $noted = $request->hasSession() ? $request->session()->get('url.intended') : null;
+        foreach ([Cache::pull($this->cacheKey($cookie)), $noted] as $destination) {
+            if (is_string($destination) && hash_equals($fingerprint, hash('sha256', $destination))) {
+                return $destination;
+            }
+        }
+
+        return '';
     }
 
     protected function cacheKey(string $cookie): string

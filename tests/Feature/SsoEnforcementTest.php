@@ -21,6 +21,7 @@ use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Gate;
@@ -481,6 +482,19 @@ it('returns each tab to its page, also with long addresses', function () {
 
     $this->get($links['one'])->assertRedirect($pages['one']);
     $this->get($links['two'])->assertRedirect($pages['two']);
+});
+
+it('does not take the page of another tab when the cache has lost its own', function () {
+    $idp = new SamlIdp;
+    samlOn($idp);
+    ssoUser();
+    $this->withSession(['url.intended' => 'http://localhost/one?q='.str_repeat('x', 1000)]);
+    $link = samlLink($this, $idp);
+    $this->withSession(['url.intended' => $other = 'http://localhost/two']);
+    Cache::flush();
+
+    expect($this->get($link)->assertRedirect()->headers->get('Location'))->not->toContain('/one')->not->toContain('/two')
+        ->and(session('url.intended'))->toBe($other);
 });
 
 it('leaves a very long destination to the session', function () {
