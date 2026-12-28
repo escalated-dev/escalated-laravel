@@ -723,3 +723,29 @@ it('deletes mobile tokens in a transaction of its own, so a failure cannot spoil
 
     expect($levels)->not->toBeEmpty()->and(min($levels))->toBe($outside + 1);
 });
+
+it('tries again when the database is locked while it deletes mobile tokens', function () {
+    // Only an outermost transaction is retried, so step out of the test's own.
+    $db = Escalated::db();
+    $db->rollBack();
+    $user = mobileRefreshUser();
+
+    try {
+        ApiToken::createToken($user, 'Mobile Login', ['customer']);
+        $failed = false;
+        $db->beforeExecuting(function ($sql) use (&$failed) {
+            if (! $failed && str_starts_with($sql, 'delete')) {
+                $failed = true;
+                throw new PDOException('SQLSTATE[HY000]: General error: 5 database is locked');
+            }
+        });
+
+        event(new PasswordReset($user));
+
+        expect($failed)->toBeTrue()->and(ApiToken::count())->toBe(0);
+    } finally {
+        ApiToken::query()->delete();
+        $user->delete();
+        $db->beginTransaction();
+    }
+});

@@ -50,6 +50,6 @@ class DeleteMobileTokens
                 ->pluck('id');
 
             $table()->whereIn('id', $ids)->delete();
-        }));
+        }, 3));
     }
 }
