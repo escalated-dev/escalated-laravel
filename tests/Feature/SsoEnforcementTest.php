@@ -511,6 +511,22 @@ it('carries nothing over from another account signed in to the browser', functio
     expect(session()->has('auth.password_confirmed_at'))->toBe($same);
 })->with(['the same account' => true, 'another account' => false]);
 
+it('keeps no password confirmation from an account of another guard', function () {
+    config(['auth.guards.other' => ['driver' => 'session', 'provider' => config('auth.guards.web.provider')]]);
+    $idp = new SamlIdp;
+    samlOn($idp);
+    $user = ssoUser();
+    $link = samlLink($this, $idp);
+    $other = ssoUser('other@example.com');
+    $this->withSession([auth('other')->getName() => $other->id, 'auth.password_confirmed_at' => time()]);
+
+    $this->get($link)->assertRedirect();
+
+    $this->assertAuthenticatedAs($user, 'web');
+    expect(session()->has('auth.password_confirmed_at'))->toBeFalse()
+        ->and(session(auth('other')->getName()))->toBe($other->id);
+});
+
 it('signs in without the cache', function () {
     $idp = new SamlIdp;
     samlOn($idp);

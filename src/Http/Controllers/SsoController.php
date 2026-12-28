@@ -219,9 +219,12 @@ class SsoController extends Controller
 
         KeepBrowserSession::keep($request);
         $guard = Auth::guard(config('escalated.sso.guard'));
-        if ($guard->check() && (string) $guard->id() !== (string) $user->getAuthIdentifier()) {
-            // Nothing of the previous account may carry over, such as its
-            // recent password confirmation.
+        if (! $guard->check()) {
+            // Laravel keeps this once for all guards, so it may be from an
+            // account signed in through another one.
+            $request->session()->forget('auth.password_confirmed_at');
+        } elseif ((string) $guard->id() !== (string) $user->getAuthIdentifier()) {
+            // Nothing of the previous account may carry over.
             $request->session()->invalidate();
         }
         $guard->login($user);
