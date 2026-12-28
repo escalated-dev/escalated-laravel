@@ -221,7 +221,8 @@ class MobileAuthController extends Controller
             Cache::lock('escalated:mobile-email:'.hash('sha256', Str::lower($email)), 10)->block(3, function () use ($user, $email) {
                 Validator::make(['email' => $email], ['email' => ['bail', ...$this->uniqueEmail($user)]])->validate();
                 $user->getConnection()->transaction(function () use ($user) {
-                    if ($user->exists && array_key_exists('email_verified_at', $user->getAttributes())) {
+                    $verifiable = $user->exists && array_key_exists('email_verified_at', $user->getAttributes());
+                    if ($verifiable) {
                         // As it is now, for observers: the old address may
                         // have been verified since.
                         $current = $user->newQueryWithoutScopes()->lockForUpdate()->find($user->getKey());
@@ -230,7 +231,7 @@ class MobileAuthController extends Controller
                             ->forceFill(['email_verified_at' => null]);
                     }
                     $user->save();
-                    if ($user->wasChanged('email') && array_key_exists('email_verified_at', $user->getAttributes())) {
+                    if ($verifiable && $user->wasChanged('email')) {
                         // save() leaves out a value that was null already,
                         // and an observer may have verified the old address.
                         $user->newQueryWithoutScopes()->whereKey($user->getKey())->toBase()->update(['email_verified_at' => null]);

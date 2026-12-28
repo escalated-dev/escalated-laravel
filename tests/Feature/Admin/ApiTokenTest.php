@@ -227,3 +227,28 @@ it('refuses a token when the permissions of its owner cannot be read', function 
 
     expect(ApiToken::count())->toBe(1)->and($token->fresh()->abilities)->toBe(['agent']);
 });
+
+/** A user model whose rows are never staff, whatever the base model says. */
+class ContractorUser extends TestUser
+{
+    protected $table = 'users';
+
+    public function getIsAdminAttribute(): bool
+    {
+        return false;
+    }
+
+    public function getIsAgentAttribute(): bool
+    {
+        return false;
+    }
+}
+
+it('checks the owner as the class the token names', function () {
+    $contractor = ContractorUser::findOrFail(adminUser()->id);
+    $token = ApiToken::createToken($contractor, 'Contractor', ['customer'])['token'];
+
+    $this->actingAs(adminUser())
+        ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
+});

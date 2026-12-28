@@ -594,3 +594,13 @@ it('marks a changed email unverified when an observer verifies the old one while
     expect($user->fresh()->email)->toBe('changed@example.com')
         ->and($user->fresh()->email_verified_at)->toBeNull();
 });
+
+it('keeps a new account verified when the host verifies it on creation', function () {
+    TestUser::created(fn (TestUser $user) => $user->forceFill(['email_verified_at' => now()])->save());
+
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'New', 'email' => 'new@example.com', 'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertCreated();
+
+    expect(TestUser::where('email', 'new@example.com')->firstOrFail()->email_verified_at)->not->toBeNull();
+});
