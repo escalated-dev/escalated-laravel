@@ -69,10 +69,16 @@ class NewsletterController extends Controller
         if ($isSend && ! $this->mailConfigured()) {
             return back()->withErrors(['from_email' => 'Outbound mail is not configured.']);
         }
-        $n = Newsletter::create($data + ['created_by' => Auth::id()]);
-        if (($data['status'] ?? null) === 'sending') {
-            $planner->plan($n);
-        }
+        // Saved and planned together: a newsletter seen as sending without its
+        // deliveries would be marked as sent.
+        $n = Escalated::db()->transaction(function () use ($data, $planner) {
+            $n = Newsletter::create($data + ['created_by' => Auth::id()]);
+            if (($data['status'] ?? null) === 'sending') {
+                $planner->plan($n);
+            }
+
+            return $n;
+        });
 
         return redirect("/admin/newsletters/{$n->id}");
     }
@@ -109,7 +115,7 @@ class NewsletterController extends Controller
         $data = $this->validateForm($request);
         // Checked again on the locked row: it may have been scheduled or
         // started sending since it was loaded.
-        $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data) {
+        $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data, $planner) {
             $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
             $this->requireEditable($newsletter);
             // A scheduled newsletter goes out as it stands, so changing one is
@@ -118,12 +124,12 @@ class NewsletterController extends Controller
                 $this->requireSendPermission();
             }
             $newsletter->update($data);
+            if (($data['status'] ?? null) === 'sending') {
+                $planner->plan($newsletter);
+            }
 
             return $newsletter;
         });
-        if (($data['status'] ?? null) === 'sending') {
-            $planner->plan($newsletter);
-        }
 
         return redirect("/admin/newsletters/{$newsletter->id}");
     }

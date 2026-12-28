@@ -13,8 +13,11 @@ use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\InboundEmailService;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Encryption\Encrypter;
 use Illuminate\Filesystem\FilesystemAdapter;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
@@ -244,3 +247,39 @@ it('purges one tenant and keeps the files another tenant uses', function () {
         ->and($context->run('b', fn () => [Ticket::withTrashed()->count(), Attachment::count(), InboundEmail::where('body_text', 'private')->count()]))->toBe([1, 2, 2]);
     Storage::disk('local')->assertExists($shared);
 });
+
+it('tells apart files whose names differ only in letter case', function () {
+    // The way MySQL compares text by default.
+    $table = (new Attachment)->getTable();
+    if (DB::getDriverName() === 'sqlite') {
+        Schema::table($table, fn (Blueprint $blueprint) => $blueprint->string('path')->collation('nocase')->change());
+    }
+    $ticket = Ticket::factory()->create();
+    $upper = app(AttachmentService::class)->storeContent($ticket, 'one', 'a.txt', 'text/plain');
+    $lower = $upper->replicate()->forceFill(['path' => strtolower($upper->path)]);
+    $lower->save();
+    $upper->forceFill(['path' => strtoupper($lower->path)])->save();
+    $disk = Mockery::mock(FilesystemAdapter::class);
+    $disk->shouldReceive('delete')->once()->with($upper->path)->andReturn(true);
+    Storage::set('case', $disk);
+    Attachment::query()->update(['disk' => 'case']);
+
+    expect(app(AttachmentService::class)->delete($upper->fresh()))->toBeTrue()
+        ->and(Attachment::whereKey($lower->id)->exists())->toBeTrue();
+});
+
+it('reports files left by an earlier run on a dry run, without deleting them', function () {
+    $ticket = ($this->ticketWithMail)([]);
+    Attachment::query()->update(['attachable_id' => Attachment::DETACHED]);
+
+    $this->artisan('escalated:purge-expired', ['--dry-run' => true])
+        ->expectsOutputToContain('Attachments of removed tickets: 2')->assertSuccessful();
+
+    expect(Attachment::count())->toBe(2)->and(($this->files)())->toBe(2)->and($ticket->exists)->toBeTrue();
+});
+
+it('runs without an attachments table', function () {
+    Schema::drop((new Attachment)->getTable());
+
+    $this->artisan('escalated:purge-expired')->expectsOutputToContain('Purge complete.')->assertSuccessful();
+})->skip(fn () => DB::getDriverName() !== 'sqlite', 'Dropping a table ends the test transaction on MySQL.');

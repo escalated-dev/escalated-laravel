@@ -82,17 +82,26 @@ class AttachmentService
      */
     public function delete(Attachment $attachment): bool
     {
-        // Without model scopes, so an attachment of any tenant counts.
-        $shared = $attachment->getConnection()->table($attachment->getTable())
-            ->where('disk', $attachment->disk)
-            ->where('path', $attachment->path)
-            ->where('id', '!=', $attachment->getKey())
-            ->exists();
+        $connection = $attachment->getConnection();
 
-        if (! $shared && ! Storage::disk($attachment->disk)->delete($attachment->path)) {
-            return false;
-        }
+        return $connection->transaction(function () use ($connection, $attachment) {
+            // Locked, so that two deletes at once cannot each leave the file to
+            // the other. Without model scopes, so an attachment of any tenant
+            // counts. Compared here because a database may ignore letter case.
+            $shared = $connection->table($attachment->getTable())
+                ->where('path', $attachment->path)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get(['id', 'disk', 'path'])
+                ->contains(fn ($row) => (string) $row->id !== (string) $attachment->getKey()
+                    && $row->disk === $attachment->disk
+                    && $row->path === $attachment->path);
 
-        return $attachment->delete();
+            if (! $shared && ! Storage::disk($attachment->disk)->delete($attachment->path)) {
+                return false;
+            }
+
+            return (bool) $attachment->delete();
+        }, 3);
     }
 }

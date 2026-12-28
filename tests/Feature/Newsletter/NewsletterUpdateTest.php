@@ -5,6 +5,8 @@ use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
+use Escalated\Laravel\Services\Newsletter\NewsletterPlannerService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 beforeEach(function () {
@@ -105,3 +107,36 @@ it('previews and test-sends a newsletter without signed tracking links', functio
     $mail = app('mailer')->getSymfonyTransport()->messages()->last()->getOriginalMessage()->getHtmlBody();
     expect($mail)->toContain('href="https://landing.example/"')->not->toContain('/escalated/n/c/');
 });
+
+it('keeps a newsletter scheduled when its deliveries cannot be created, and plans the others', function () {
+    $broken = ($this->newsletter)('scheduled');
+    $other = ($this->newsletter)('scheduled');
+    Newsletter::query()->update(['scheduled_at' => now()->subMinute()]);
+    $planner = Mockery::mock(NewsletterPlannerService::class);
+    $planner->shouldReceive('plan')->twice()->andReturnUsing(function (Newsletter $newsletter) use ($broken) {
+        // No other process may see it as sending before its deliveries exist.
+        expect(DB::transactionLevel())->toBeGreaterThan($this->level);
+        if ($newsletter->is($broken)) {
+            throw new RuntimeException('no recipients');
+        }
+    });
+    app()->instance(NewsletterPlannerService::class, $planner);
+    $this->level = DB::transactionLevel();
+
+    $this->artisan('escalated:newsletters:dispatch')->assertFailed();
+
+    expect($broken->fresh()->status)->toBe('scheduled')->and($other->fresh()->status)->not->toBe('scheduled');
+});
+
+it('saves and plans a newsletter together when it is sent at once', function (string $method) {
+    $planner = Mockery::mock(NewsletterPlannerService::class);
+    $planner->shouldReceive('plan')->once()->andThrow(new RuntimeException('no recipients'));
+    app()->instance(NewsletterPlannerService::class, $planner);
+    config(['mail.default' => 'log']);
+    $newsletter = ($this->newsletter)('draft');
+    $user = ($this->editor)('newsletters.manage', 'newsletters.send');
+
+    $this->actingAs($user)->{$method}('/admin/newsletters'.($method === 'put' ? "/{$newsletter->id}" : ''), ($this->form)('sending'))->assertStatus(500);
+
+    expect(Newsletter::pluck('status')->all())->toBe(['draft']);
+})->with(['post', 'put']);

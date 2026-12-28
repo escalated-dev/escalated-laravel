@@ -3,6 +3,7 @@
 use Escalated\Laravel\Contracts\TenantCatalog;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
+use Escalated\Laravel\Models\Attachment;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
@@ -126,4 +127,15 @@ it('classifies every package table and requires tenant columns on merchant table
     foreach (TenantTables::NAMES as $table) {
         expect($schema->hasColumn(Escalated::table($table), 'tenant_id'))->toBeTrue($table);
     }
+});
+
+it('accepts attachments whose ticket was purged during a legacy upgrade', function () {
+    $attachment = Ticket::factory()->create()->attachments()->create([
+        'filename' => 'a.txt', 'original_filename' => 'a.txt', 'mime_type' => 'text/plain', 'size' => 1, 'disk' => 'local', 'path' => 'a.txt',
+    ]);
+    Escalated::db()->table($attachment->getTable())->update(['attachable_id' => Attachment::DETACHED]);
+
+    app(LegacyTenantAssignment::class)->assign('a', true);
+
+    expect($attachment->fresh()->tenant_id)->toBe('a');
 });

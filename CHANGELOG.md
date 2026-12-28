@@ -59,6 +59,7 @@ All notable changes to this project will be documented in this file.
 - Security: newsletters that are sending or sent can no longer be changed, and changing a scheduled one needs the send permission.
 - Security: CSV exports write formula-like text as text.
 - `escalated:purge-expired` also removes attachment files, and the addresses, subject and text of logged inbound emails and Slack messages. It keeps files another attachment still uses, and tickets reopened or restored while it runs.
+- `escalated:newsletters:dispatch` leaves a newsletter scheduled when its deliveries cannot be created, sends the others, and exits with a failure.
 - One-click unsubscribe is excluded from CSRF checks on Laravel 13.
 
 ### Upgrading
