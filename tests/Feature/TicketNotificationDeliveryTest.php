@@ -1,11 +1,18 @@
 <?php
 
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\MentionNotification;
 use Escalated\Laravel\Notifications\NewTicketNotification;
+use Escalated\Laravel\Notifications\SlaBreachNotification;
+use Escalated\Laravel\Notifications\SlaWarningNotification;
+use Escalated\Laravel\Notifications\TicketAssignedNotification;
+use Escalated\Laravel\Notifications\TicketEscalatedNotification;
 use Escalated\Laravel\Notifications\TicketReplyNotification;
+use Escalated\Laravel\Notifications\TicketResolvedNotification;
 use Escalated\Laravel\Notifications\TicketStatusChangedNotification;
+use Escalated\Laravel\Notifications\WorkflowNotification;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
 
@@ -98,4 +105,80 @@ it('links staff mentions to the agent ticket under the configured prefix', funct
 
     expect((new MentionNotification($reply))->toMail($this->createAgent())->actionUrl)
         ->toBe(url('desk/agent/tickets/'.$ticket->reference));
+});
+
+it('stops notifying a follower and an assignee who are no longer staff', function () {
+    $customer = $this->createTestUser();
+    $assignee = $this->createAgent();
+    $follower = $this->createAgent(['email' => 'follower@example.test']);
+    $other = $this->createAgent(['email' => 'other@example.test']);
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $customer->getMorphClass(),
+        'requester_id' => $customer->getKey(),
+        'assigned_to' => $assignee->getKey(),
+    ]);
+    $ticket->follow($follower->getKey());
+    $ticket->follow($other->getKey());
+
+    $assignee->update(['is_agent' => false]);
+    $follower->update(['is_agent' => false]);
+    Notification::fake();
+
+    $ticket = $ticket->fresh();
+    $ticket->addReply($customer, 'Hello');
+    $ticket->transitionTo(TicketStatus::InProgress);
+
+    Notification::assertNothingSentTo($assignee);
+    Notification::assertNothingSentTo($follower);
+    Notification::assertSentTo($other, TicketReplyNotification::class);
+    Notification::assertSentTo($other, TicketStatusChangedNotification::class);
+    Notification::assertSentTo($customer, TicketStatusChangedNotification::class);
+});
+
+it('notifies followers listed by the host agent scope', function () {
+    Gate::define('escalated-agent', fn ($user) => false);
+    config(['escalated.authorization.agent_scope' => fn ($query) => $query->where('is_agent', true)]);
+    $follower = $this->createAgent();
+    $ticket = Ticket::factory()->create();
+    $ticket->follow($follower->getKey());
+
+    $ticket->addReply($this->createTestUser(), 'Hello');
+
+    Notification::assertSentTo($follower, TicketReplyNotification::class);
+});
+
+it('sends a former agent who requested the ticket only the notifications meant for requesters', function () {
+    $requester = $this->createAgent();
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $requester->getMorphClass(),
+        'requester_id' => $requester->getKey(),
+    ]);
+    $reply = $ticket->addReply($this->createAgent(['email' => 'author@example.test']), 'Hello');
+    $note = Reply::create(['ticket_id' => $ticket->id, 'body' => 'Note', 'is_internal_note' => true]);
+    $staff = [
+        new WorkflowNotification($ticket, 'Rule', 'Call back'),
+        new SlaWarningNotification($ticket, 'resolution', 10),
+        new SlaBreachNotification($ticket, 'resolution'),
+        new TicketAssignedNotification($ticket),
+        new TicketEscalatedNotification($ticket, 'Late'),
+        new MentionNotification($reply),
+        new TicketReplyNotification($note),
+    ];
+    $customer = [
+        new NewTicketNotification($ticket),
+        new TicketReplyNotification($reply),
+        new TicketStatusChangedNotification($ticket, TicketStatus::Open, TicketStatus::InProgress),
+        new TicketResolvedNotification($ticket),
+    ];
+
+    foreach ([...$staff, ...$customer] as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeTrue();
+    }
+    $requester->update(['is_agent' => false]);
+    foreach ($staff as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeFalse($notification::class);
+    }
+    foreach ($customer as $notification) {
+        expect($notification->shouldSend($requester, 'mail'))->toBeTrue($notification::class);
+    }
 });

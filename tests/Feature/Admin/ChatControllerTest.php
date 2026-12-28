@@ -122,3 +122,16 @@ it('updates agent chat status', function () {
     $profile = AgentProfile::where('user_id', $admin->id)->first();
     expect($profile->chat_status)->toBe(ChatStatus::Online);
 });
+
+it('transfers a chat only to staff', function () {
+    $customer = $this->createTestUser();
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat', 'assigned_to' => null]);
+    $session = ChatSession::factory()->create(['ticket_id' => $ticket->id, 'status' => ChatSessionStatus::Waiting, 'started_at' => now()]);
+
+    $this->actingAs($this->createAdmin())
+        ->postJson(route('escalated.admin.chat.transfer', $session), ['agent_id' => $customer->id])
+        ->assertStatus(422)
+        ->assertJsonValidationErrors('agent_id');
+
+    expect($ticket->fresh()->assigned_to)->toBeNull();
+});

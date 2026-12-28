@@ -27,16 +27,22 @@ class MentionService
      */
     public function extractMentions(string $body): array
     {
-        $matches = [];
-
-        // Match @{Full Name} (braces format)
-        preg_match_all('/@\{([^}]+)\}/', $body, $bracedMatches);
+        // Match @{Full Name} (braces format). Nothing after the last closing
+        // brace can match, so it is not searched.
+        preg_match_all('/@\{([^}]+)\}/', substr($body, 0, (int) strrpos($body, '}') + 1), $bracedMatches);
 
         // Match @username (single word, no braces). An @ that follows a word
         // character is part of an email address (jo@example.com), not a
         // mention, and a trailing full stop ends the sentence, not the name.
-        preg_match_all('/(?<![A-Za-z0-9_.+-])@([a-zA-Z0-9_.-]+)(?![^{]*\})/', $body, $simpleMatches);
-        $simple = array_map(fn ($name) => rtrim($name, '.-'), $simpleMatches[1] ?? []);
+        // Text that runs up to a closing brace is inside the braces: skip it.
+        $simple = [];
+        $parts = preg_split('/([{}])/', $body, -1, PREG_SPLIT_DELIM_CAPTURE);
+        for ($i = 0; $i < count($parts); $i += 2) {
+            if (($parts[$i + 1] ?? null) !== '}') {
+                preg_match_all('/(?<![A-Za-z0-9_.+-])@([a-zA-Z0-9_.-]+)/', $parts[$i], $simpleMatches);
+                array_push($simple, ...array_map(fn ($name) => rtrim($name, '.-'), $simpleMatches[1]));
+            }
+        }
 
         $names = array_filter(array_merge($bracedMatches[1] ?? [], $simple), fn ($name) => trim($name) !== '');
 

@@ -73,6 +73,49 @@ class ChatSession extends Model
         return $query->where('agent_id', $agentId);
     }
 
+    /**
+     * Give the chat to an agent if it is still waiting. The row is locked for
+     * the check and the save, so only one of two agents can get it. Also false
+     * when a model observer refuses the save.
+     */
+    public function claim(int|string $agentId): bool
+    {
+        $claimed = $this->getConnection()->transaction(function () use ($agentId) {
+            $current = $this->newQueryWithoutScopes()->waiting()->lockForUpdate()->find($this->getKey());
+
+            return $current !== null && $current->update([
+                'agent_id' => $agentId,
+                'status' => ChatSessionStatus::Active,
+            ]);
+        }, 3);
+        $this->refresh();
+
+        return $claimed;
+    }
+
+    /**
+     * The chat's ticket and the chat as stored now, locked until the
+     * transaction ends, always in this order.
+     *
+     * @return array{0: ?Ticket, 1: ?ChatSession}
+     */
+    public function lockWithTicket(): array
+    {
+        return [
+            $this->storedTicket(lock: true),
+            static::withoutGlobalScope(Scopes\TicketChildVisibilityScope::class)->lockForUpdate()->find($this->getKey()),
+        ];
+    }
+
+    /** The chat's ticket as stored now, whether or not the signed-in user may see it. */
+    public function storedTicket(bool $lock = false): ?Ticket
+    {
+        return Ticket::withoutGlobalScope(Scopes\TicketVisibilityScope::class)
+            ->useWritePdo()
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->find($this->ticket_id);
+    }
+
     protected static function newFactory(): ChatSessionFactory
     {
         return ChatSessionFactory::new();

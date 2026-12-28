@@ -10,6 +10,7 @@
  */
 
 use Escalated\Laravel\Contracts\ImportAdapter;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\ImportJob;
@@ -18,6 +19,9 @@ use Escalated\Laravel\Models\Webhook;
 use Escalated\Laravel\Models\WebhookDelivery;
 use Escalated\Laravel\Support\ExtractResult;
 use Escalated\Laravel\Support\OutboundUrlGuard;
+use Illuminate\Database\Events\TransactionBeginning;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Testing\TestResponse;
 
@@ -354,3 +358,165 @@ class FakeLeakTestAdapter implements ImportAdapter
         return new ExtractResult([], null);
     }
 }
+
+it('asks for the IMAP password again when the server changes', function (array $change) {
+    config(['escalated.inbound_email.imap' => ['host' => 'imap.example.com', 'port' => 993, 'encryption' => 'ssl', 'username' => 'help', 'password' => 'env-password']]);
+    $url = route('escalated.admin.settings.update');
+    $this->actingAs($this->admin);
+
+    foreach ([[], ['imap_password' => '********']] as $password) {
+        $this->post($url, [...$change, ...$password])->assertSessionHasErrors('imap_password');
+    }
+    expect(EscalatedSettings::get(array_key_first($change)))->toBeNull();
+
+    $this->post($url, [...$change, 'imap_password' => 'new-password'])->assertSessionHasNoErrors();
+    expect((string) EscalatedSettings::get(array_key_first($change)))->toBe((string) reset($change))
+        ->and(EscalatedSettings::get('imap_password'))->toBe('new-password');
+})->with([
+    'host' => [['imap_host' => 'mail.example.net']],
+    'port' => [['imap_port' => 143]],
+    'encryption' => [['imap_encryption' => 'none']],
+]);
+
+it('keeps the IMAP password when the server stays the same or none is stored', function () {
+    $url = route('escalated.admin.settings.update');
+    $server = ['imap_host' => 'imap.example.com', 'imap_port' => '993', 'imap_encryption' => 'ssl'];
+    $this->actingAs($this->admin)->post($url, $server)->assertSessionHasNoErrors();
+
+    EscalatedSettings::set('imap_password', 'stored-password');
+    $this->post($url, [...$server, 'imap_mailbox' => 'Support', 'imap_password' => '********'])->assertSessionHasNoErrors();
+
+    expect(EscalatedSettings::get('imap_password'))->toBe('stored-password')
+        ->and(EscalatedSettings::get('imap_mailbox'))->toBe('Support');
+});
+
+it('saves the IMAP server and password together or not at all', function () {
+    $saved = ['imap_host' => 'imap.example.com', 'imap_password' => 'stored-password'];
+    foreach ($saved as $key => $value) {
+        EscalatedSettings::set($key, $value);
+    }
+    EscalatedSettings::saving(function (EscalatedSettings $setting) {
+        throw_if($setting->value === 'new-password', new RuntimeException('Write failed.'));
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'mail.example.net', 'imap_password' => 'new-password'])
+        ->assertServerError();
+
+    expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});
+
+it('compares the IMAP server with what another save has just stored', function () {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    EscalatedSettings::set('imap_password', 'old-password');
+    // Another admin's save lands between this request's start and its own save.
+    Event::listen(TransactionBeginning::class, function () {
+        static $done = false;
+        if (! $done) {
+            $done = true;
+            EscalatedSettings::query()->where('key', 'imap_host')->toBase()->update(['value' => 'mail.example.net']);
+            EscalatedSettings::query()->where('key', 'imap_password')->toBase()->update(['value' => 'new-password']);
+        }
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'imap.example.com', 'imap_password' => '********'])
+        ->assertSessionHasErrors('imap_password');
+});
+
+it('locks the stored settings before it reads them', function () {
+    EscalatedSettings::set('imap_password', 'stored-password');
+    $table = Escalated::table('settings');
+    $queries = [];
+    $saving = false;
+    Event::listen(TransactionBeginning::class, function () use (&$queries, &$saving, $table) {
+        if ($saving) {
+            return;
+        }
+        $saving = true;
+        Escalated::db()->listen(function ($query) use (&$queries, $table) {
+            if (str_contains($query->sql, $table)) {
+                $queries[] = strtolower(strtok($query->sql, ' '));
+            }
+        });
+    });
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_mailbox' => 'Support'])
+        ->assertSessionHasNoErrors();
+
+    expect($queries[0])->toBe('update')->and($queries[1])->toBe('select')
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});
+
+it('keeps none of the settings when a model observer refuses one', function (string $event, bool $stored) {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    if ($stored) {
+        EscalatedSettings::set('imap_password', 'stored-password');
+    }
+    EscalatedSettings::{$event}(fn ($setting) => $setting->key === 'imap_password' ? false : null);
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), ['imap_host' => 'mail.example.net', 'imap_password' => 'new-password'])
+        ->assertSessionHasErrors('imap_password');
+
+    expect(EscalatedSettings::get('imap_host'))->toBe('imap.example.com')
+        ->and(EscalatedSettings::get('imap_password'))->toBe($stored ? 'stored-password' : null);
+})->with(['changed' => ['updating', true], 'new' => ['creating', false]]);
+
+it('reports a refused setting even when the observer puts the old value back', function () {
+    EscalatedSettings::set('imap_password', 'stored-password');
+    EscalatedSettings::updating(function ($setting) {
+        $setting->discardChanges();
+
+        return false;
+    });
+
+    expect(EscalatedSettings::set('imap_password', 'new-password'))->toBeFalse()
+        ->and(EscalatedSettings::get('imap_password'))->toBe('stored-password');
+});
+
+it('saves a setting another request creates at the same moment', function () {
+    // Theirs is stored right after this save has looked for the key.
+    $looked = false;
+    Escalated::db()->listen(function ($query) use (&$looked) {
+        if (! $looked && str_starts_with($query->sql, 'select') && in_array('imap_mailbox', $query->bindings, true)) {
+            $looked = true;
+            EscalatedSettings::query()->toBase()->insert(['key' => 'imap_mailbox', 'value' => 'Theirs']);
+        }
+    });
+
+    expect(EscalatedSettings::set('imap_mailbox', 'Ours'))->toBeTrue()
+        ->and(EscalatedSettings::get('imap_mailbox'))->toBe('Ours')
+        ->and($looked)->toBeTrue()
+        ->and(EscalatedSettings::query()->where('key', 'imap_mailbox')->count())->toBe(1);
+});
+
+it('keeps submitted secrets out of the session when the settings are refused', function (string $error, array $input) {
+    EscalatedSettings::set('imap_host', 'imap.example.com');
+    EscalatedSettings::set('imap_password', 'stored-password');
+    EscalatedSettings::updating(fn ($setting) => $setting->key === 'imap_mailbox' ? false : null);
+    EscalatedSettings::creating(fn ($setting) => $setting->key === 'imap_mailbox' ? false : null);
+
+    $this->actingAs($this->admin)
+        ->post(route('escalated.admin.settings.update'), [
+            'mailgun_signing_key' => 'new-key', 'postmark_inbound_token' => 'new-token', 'imap_password' => 'new-password', ...$input,
+        ])
+        ->assertSessionHasErrors($error);
+
+    expect(array_keys(session('_old_input')))->toEqualCanonicalizing(array_values(array_diff(array_keys($input), ['imap_password'])));
+})->with([
+    'observer' => ['imap_mailbox', ['imap_mailbox' => 'Support']],
+    'moved server' => ['imap_password', ['imap_host' => 'mail.example.net', 'imap_password' => '********']],
+    'invalid field' => ['imap_port', ['imap_port' => 'x']],
+]);
+
+it('does not take a failure while updating a setting for another request creating it', function () {
+    EscalatedSettings::set('imap_mailbox', 'Old');
+    EscalatedSettings::updated(fn () => EscalatedSettings::query()->toBase()->insert(['key' => 'imap_mailbox', 'value' => 'Duplicate']));
+
+    expect(fn () => Escalated::db()->transaction(fn () => EscalatedSettings::set('imap_mailbox', 'New')))
+        ->toThrow(UniqueConstraintViolationException::class)
+        ->and(EscalatedSettings::query()->where('key', 'imap_mailbox')->value('value'))->toBe('Old');
+});

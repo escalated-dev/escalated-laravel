@@ -4,6 +4,7 @@ use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\Contact;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 
@@ -315,4 +316,22 @@ it('prompt_signup mode uses unassigned ticket-creation path (signup invite is se
         'guest_email' => 'dana@example.com',
         'requester_id' => null,
     ]);
+});
+
+it('accepts only the departments the widget offers', function () {
+    EscalatedSettings::set('widget_enabled', '1');
+    [$offered, $other] = Department::factory()->count(2)->create();
+    $inactive = Department::factory()->create(['is_active' => false]);
+    $data = ['name' => 'Guest', 'email' => 'guest@example.com', 'subject' => 'Help', 'description' => 'Details'];
+    $refused = fn (Department $department) => $this->postJson('/support/widget/tickets', $data + ['department_id' => $department->id])
+        ->assertJsonValidationErrors('department_id');
+
+    $refused($inactive);
+    EscalatedSettings::set('widget_departments', "{$offered->id}, {$inactive->id}");
+    $refused($other);
+    $refused($inactive);
+
+    expect($this->getJson('/support/widget/config')->json('departments.*.id'))->toBe([$offered->id]);
+    $this->postJson('/support/widget/tickets', $data + ['department_id' => $offered->id] + $this->guestProof('guest@example.com'))
+        ->assertCreated();
 });

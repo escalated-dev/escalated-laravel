@@ -6,6 +6,7 @@ use Closure;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Support\StaffAccess;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,7 +15,7 @@ class AuthenticateApiToken
 {
     public function handle(Request $request, Closure $next, ?string $ability = null): Response
     {
-        $token = $this->extractToken($request);
+        $token = self::bearer($request);
 
         if (! $token) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
@@ -23,7 +24,7 @@ class AuthenticateApiToken
         $apiToken = ApiToken::findByPlainText($token);
 
         if (! $apiToken) {
-            Log::warning('API authentication failed: invalid token', [
+            $this->logRefusal($request, 'API authentication failed: invalid token', [
                 'ip' => $request->ip(),
                 'path' => $request->path(),
             ]);
@@ -32,7 +33,7 @@ class AuthenticateApiToken
         }
 
         if ($apiToken->isExpired()) {
-            Log::warning('API authentication failed: expired token', [
+            $this->logRefusal($request, 'API authentication failed: expired token', [
                 'token_id' => $apiToken->id,
                 'token_name' => $apiToken->name,
                 'ip' => $request->ip(),
@@ -57,7 +58,7 @@ class AuthenticateApiToken
         $user = $apiToken->tokenable;
 
         if (! $user) {
-            Log::warning('API authentication failed: token owner not found', [
+            $this->logRefusal($request, 'API authentication failed: token owner not found', [
                 'token_id' => $apiToken->id,
                 'ip' => $request->ip(),
             ]);
@@ -67,7 +68,7 @@ class AuthenticateApiToken
 
         if (in_array($ability, ['agent', 'admin'], true)) {
             if (! StaffAccess::isAgent($user)) {
-                Log::warning('API authentication failed: user no longer has agent access', [
+                $this->logRefusal($request, 'API authentication failed: user no longer has agent access', [
                     'token_id' => $apiToken->id,
                     'user_id' => $user->getKey(),
                     'ip' => $request->ip(),
@@ -87,6 +88,14 @@ class AuthenticateApiToken
             StaffAccess::ensureCanAct($request, $user);
         }
 
+        $this->signIn($request, $apiToken, $user);
+
+        return $next($request);
+    }
+
+    /** Sign the request in with a token that has been checked. */
+    public function signIn(Request $request, ApiToken $apiToken, Model $user): void
+    {
         // Throttle last_used_at updates to avoid a DB write on every request
         if (! $apiToken->last_used_at || $apiToken->last_used_at->diffInMinutes(now()) >= 5) {
             $apiToken->update([
@@ -98,18 +107,22 @@ class AuthenticateApiToken
         $request->headers->set('Accept', 'application/json');
         $request->setUserResolver(fn () => $user);
         $request->attributes->set('api_token', $apiToken);
-
-        return $next($request);
     }
 
-    protected function extractToken(Request $request): ?string
+    /** @param  array<string, mixed>  $context */
+    protected function logRefusal(Request $request, string $message, array $context): void
     {
-        $header = $request->header('Authorization', '');
-
-        if (str_starts_with($header, 'Bearer ')) {
-            return substr($header, 7);
+        if (! $request->attributes->get(LimitRefusedTokens::OVER_LIMIT)) {
+            Log::warning($message, $context);
         }
+    }
 
-        return null;
+    /** The request's token, for every check that reads one. */
+    public static function bearer(Request $request): ?string
+    {
+        // The scheme comes first, in any letter case.
+        $header = (string) $request->header('Authorization', '');
+
+        return stripos($header, 'Bearer ') === 0 ? (substr($header, 7) ?: null) : null;
     }
 }

@@ -166,22 +166,17 @@ class TicketService
         return $ticket->fresh();
     }
 
+    /**
+     * Snoozing leaves the status alone, so waking does too: a status set
+     * while the ticket was snoozed stays.
+     */
     public function unsnoozeTicket(Ticket $ticket, ?Ticketable $causer = null): Ticket
     {
-        $previousStatus = $ticket->status_before_snooze;
-
         $ticket->update([
             'snoozed_until' => null,
             'snoozed_by' => null,
             'status_before_snooze' => null,
         ]);
-
-        if ($previousStatus) {
-            $status = TicketStatus::tryFrom($previousStatus);
-            if ($status) {
-                $ticket->update(['status' => $status->value]);
-            }
-        }
 
         $ticket->logActivity(ActivityType::Unsnoozed, $causer);
 

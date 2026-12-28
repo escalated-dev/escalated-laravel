@@ -176,3 +176,16 @@ it('carries auto-reply headers from message-headers', function () {
 
     expect((new MailgunAdapter)->parseRequest($request)->headers)->toHaveKey('Auto-Submitted', 'auto-replied');
 });
+
+it('reads the address outside a quoted display name', function () {
+    $request = Request::create('/inbound/mailgun', 'POST', [
+        'from' => '"<staff@example.com>" <jane@example.org>',
+        'recipient' => 'support@test.com, other@test.com',
+    ]);
+
+    $message = (new MailgunAdapter)->parseRequest($request);
+
+    expect($message->fromEmail)->toBe('jane@example.org')
+        ->and($message->fromName)->toBe('<staff@example.com>')
+        ->and($message->toEmail)->toBe('support@test.com');
+});

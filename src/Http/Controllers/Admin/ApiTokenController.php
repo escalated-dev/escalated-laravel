@@ -4,12 +4,15 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Validation\ValidationException;
 
 class ApiTokenController extends Controller
 {
@@ -70,6 +73,7 @@ class ApiTokenController extends Controller
 
         $userModel = Escalated::newUserModel();
         $user = Escalated::userQuery()->findOrFail($validated['user_id']);
+        $this->ensureMayActAs($request, $user, 'user_id');
 
         $expiresAt = ! empty($validated['expires_in_days'])
             ? now()->addDays($validated['expires_in_days'])
@@ -85,15 +89,25 @@ class ApiTokenController extends Controller
 
     public function update(Request $request, int $id): RedirectResponse
     {
-        $token = ApiToken::findOrFail($id);
-
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',
             'abilities' => 'sometimes|array',
             'abilities.*' => 'string|in:agent,admin,*',
         ]);
 
-        $token->update($validated);
+        // Locked, so the abilities compared are the ones replaced.
+        Escalated::db()->transaction(function () use ($request, $id, $validated) {
+            $token = ApiToken::query()->lockForUpdate()->findOrFail($id);
+
+            // Adding abilities is as good as a new token; a rename or fewer
+            // abilities needs no check.
+            $current = $token->abilities ?? [];
+            if (! in_array('*', $current, true) && array_diff($validated['abilities'] ?? [], $current) !== []) {
+                $this->ensureMayActAs($request, $token->tokenable, 'abilities');
+            }
+
+            $token->update($validated);
+        });
 
         return back()->with('success', 'Token updated.');
     }
@@ -103,5 +117,45 @@ class ApiTokenController extends Controller
         ApiToken::findOrFail($id)->delete();
 
         return back()->with('success', 'Token revoked.');
+    }
+
+    /**
+     * A token acts as its owner, so the owner must be staff and, while roles
+     * & permissions is on, hold no permission the signed-in admin lacks. All
+     * of it is read from the write connection, the admin's own right to manage
+     * tokens too, so the answers belong together.
+     *
+     * @throws ValidationException
+     */
+    protected function ensureMayActAs(Request $request, mixed $owner, string $field): void
+    {
+        // Of the owner's own class, among the users this tenant may see.
+        $owner = is_a($owner, Escalated::userModel())
+            ? $owner->newQuery()->useWritePdo()
+                ->withGlobalScope('escalated_host_visibility', fn ($query) => app(TenantContext::class)->scopeHost($query))
+                ->find($owner->getKey())
+            : null;
+        if (! StaffAccess::isStaff($owner)) {
+            throw ValidationException::withMessages([$field => 'API tokens can only be given to staff.']);
+        }
+
+        if (! AccessFeatures::rolesPermissions()) {
+            return;
+        }
+
+        try {
+            $missing = array_diff(
+                ['api_token.manage', ...CheckPermission::userPermissionsOrFail($owner->getKey())],
+                CheckPermission::userPermissionsOrFail($request->user()->getKey()),
+            );
+        } catch (\Throwable $e) {
+            report($e);
+
+            throw ValidationException::withMessages([$field => 'The permissions of this user could not be checked.']);
+        }
+
+        if ($missing !== []) {
+            throw ValidationException::withMessages([$field => 'This user has permissions you do not have.']);
+        }
     }
 }

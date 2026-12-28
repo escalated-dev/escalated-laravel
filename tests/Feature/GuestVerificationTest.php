@@ -78,6 +78,16 @@ it('does not let one client lock the mailbox owner out of new codes', function (
     Mail::assertSentCount(4);
 });
 
+it('does not let one IPv6 network lock the mailbox owner out of new codes', function () {
+    $service = app(GuestEmailVerification::class);
+    for ($i = 1; $i <= 3; $i++) {
+        $service->challenge('guest@example.com', 'ticket', '2001:db8:1:2::'.$i);
+    }
+    expect(fn () => $service->challenge('guest@example.com', 'ticket', '2001:db8:1:2::4'))->toThrow(HttpException::class);
+
+    expect($service->challenge('guest@example.com', 'ticket', '2001:db8:1:3::1'))->toBeString();
+});
+
 it('caps email challenges per mailbox across client IPs', function () {
     $service = app(GuestEmailVerification::class);
     for ($i = 0; $i < 10; $i++) {

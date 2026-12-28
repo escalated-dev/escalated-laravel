@@ -2,6 +2,8 @@
 
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
+use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketMergeService;
 use Illuminate\Http\JsonResponse;
@@ -11,6 +13,8 @@ use Illuminate\Routing\Controller;
 
 class TicketMergeController extends Controller
 {
+    use AuthorizesTickets;
+
     public function __construct(
         protected TicketMergeService $mergeService,
     ) {}
@@ -51,6 +55,10 @@ class TicketMergeController extends Controller
         if ($target->id === $ticket->id) {
             return back()->with('error', 'Cannot merge a ticket into itself.');
         }
+
+        // Merging closes this ticket and writes to the target.
+        $this->authorizeStatus($ticket, TicketStatus::Closed);
+        $this->authorizeTicket('update', $target);
 
         $this->mergeService->merge($ticket, $target, $request->user()?->getKey());
 

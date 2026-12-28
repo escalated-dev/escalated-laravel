@@ -96,7 +96,8 @@ counted. A failed operation rolls back consumption so it can be retried.
 Route-level IP budgets cover reads and writes across all three surfaces. In
 addition, code delivery for a normalized email is limited to three requests per
 hour from one client IP, and to ten per hour across all IPs, shared across
-tenants and purposes. One client exhausting its budget therefore does not lock
+tenants and purposes. An IPv6 client is counted by its /64 network, here and in
+the route budgets. One client exhausting its budget therefore does not lock
 the mailbox owner out. A 429 response includes `Retry-After`. Changing a token
 or route does not reset either budget. Tune the limits with
 `escalated.guest_access.challenges_per_client_per_hour` and
@@ -111,6 +112,11 @@ returns `data.guest_access_token` and `data.guest_access_expires_at`; widget
 creation returns `guest_access_token` and `expires_at`.
 The token is an opaque authenticated, encrypted, expiring grant. Do not parse it
 or assume the old 64-character format.
+
+`department_id` must name an active department, on guest and customer forms
+alike; the widget routes accept only those in the `widget_departments` setting
+when it is set. Guest uploads accept the same file types as customer uploads:
+jpg, jpeg, png, gif, webp, pdf, doc, docx, xls, xlsx, csv, txt, zip, mp4 and mp3.
 
 Browser and mobile reads/replies use the grant in their existing token route.
 Widget GET `tickets/{reference}` requires `Authorization: Bearer <grant>` and a
@@ -159,6 +165,7 @@ implicitly exposed by matching a host user's email address.
 POST `chat/start` accepts chat-purpose proof. Its `id` and `session_id` are the
 same opaque chat grant; `expires_at` describes its lifetime. The existing
 `chat/{sessionId}/message`, `/typing`, `/end` and `/rate` operations require it.
+A chat can be rated once; a second rating answers 422.
 GET `/messages` returns the latest 100 public messages, agent and typing state;
 POST `/messages` is an alias for the existing singular message route. Chat grants
 cannot authorize ticket routes, and ticket grants cannot authorize chat routes.

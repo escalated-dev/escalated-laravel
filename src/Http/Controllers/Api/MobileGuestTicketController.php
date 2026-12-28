@@ -4,7 +4,6 @@ namespace Escalated\Laravel\Http\Controllers\Api;
 
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Http\Resources\MobileTicketResource;
-use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Services\AttachmentAccess;
@@ -13,6 +12,8 @@ use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestEmailVerification;
 use Escalated\Laravel\Services\GuestTicketService;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\RequesterDepartments;
+use Escalated\Laravel\Support\UploadRules;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -27,8 +28,6 @@ class MobileGuestTicketController extends Controller
             return response()->json(['message' => 'Guest tickets are not enabled.'], 403);
         }
 
-        $maxSize = EscalatedSettings::maxAttachmentSizeKb();
-
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'email', 'max:255'],
@@ -37,9 +36,8 @@ class MobileGuestTicketController extends Controller
             'verification_code' => ['required', 'string', 'max:16'],
             'description' => ['required', 'string', 'max:65535'],
             'priority' => ['nullable', 'in:low,medium,high,urgent,critical'],
-            'department_id' => ['nullable', 'exists:'.Department::class.',id'],
-            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
-            'attachments.*' => ['file', 'max:'.$maxSize],
+            'department_id' => RequesterDepartments::rules(),
+            ...UploadRules::attachments(),
         ]);
 
         $result = app(GuestTicketService::class)->create(
@@ -87,8 +85,7 @@ class MobileGuestTicketController extends Controller
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:65535'],
             'email' => ['required', 'email'],
-            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
-            'attachments.*' => ['file', 'max:'.EscalatedSettings::maxAttachmentSizeKb()],
+            ...UploadRules::attachments(),
         ]);
 
         if (! hash_equals((string) $ticket->guest_email, GuestEmailVerification::email($validated['email']))) {

@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\InboundEmailService;
+use Escalated\Laravel\Tests\Fixtures\VerifiableTestUser;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 
@@ -823,6 +824,29 @@ it('does not open a second ticket when retrying a message whose ticket was alrea
         ->and(InboundEmail::count())->toBe(1);
 });
 
+it('opens a guest ticket without an address when the sender is not identified', function () {
+    $this->createTestUser(['email' => 'staff@example.com']);
+
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: '', fromName: 'staff@example.com, jane@example.org', toEmail: 'support@example.com',
+        subject: 'Hi', bodyText: 'Hello', bodyHtml: null,
+    ));
+
+    expect($inbound->status)->toBe('processed')
+        ->and($inbound->ticket->requester_type)->toBeNull()
+        ->and($inbound->ticket->guest_name)->toBe('staff@example.com, jane@example.org')
+        ->and($inbound->ticket->guestNotificationEmail())->toBeNull();
+});
+
+it('stores an HTML body with formatting only', function () {
+    $inbound = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'jane@example.org', fromName: null, toEmail: 'support@example.com', subject: 'Hi', bodyText: null,
+        bodyHtml: '<p>Grüße</p><img src="x"onerror="a()"><a href="java&#115;cript:a()">x</a>',
+    ));
+
+    expect($inbound->body_html)->toBe('<p>Grüße</p><img><a>x</a>');
+});
+
 it('takes over a message left pending for more than ten minutes', function () {
     $pending = InboundEmail::create([
         'message_id' => '<retry-5@mail.example.net>',
@@ -850,3 +874,40 @@ it('takes over a message left pending for more than ten minutes', function () {
         ->and($retry->ticket_id)->not->toBeNull()
         ->and(Ticket::count())->toBe(1);
 });
+
+it('opens a guest ticket when the matching account has not verified its address', function () {
+    config(['escalated.user_model' => VerifiableTestUser::class]);
+    $user = VerifiableTestUser::create(['name' => 'Unverified', 'email' => 'customer@example.com', 'password' => 'x']);
+    $send = fn (string $subject) => Ticket::find(app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com', fromName: 'Customer', toEmail: 'support@example.com',
+        subject: $subject, bodyText: 'Body', bodyHtml: null,
+    ), 'mailgun')->ticket_id);
+
+    $guest = $send('Before verification');
+    expect($guest->requester_id)->toBeNull()->and($guest->guest_email)->toBe('customer@example.com');
+
+    $user->forceFill(['email_verified_at' => now()])->save();
+    expect($send('After verification')->requester_id)->toBe($user->id);
+});
+
+it('opens a guest ticket for a threaded reply when the requester has not verified their address', function (?string $guestEmail) {
+    config(['escalated.user_model' => VerifiableTestUser::class]);
+    $user = VerifiableTestUser::create(['name' => 'Unverified', 'email' => 'customer@example.com', 'password' => 'x']);
+    $ticket = Ticket::factory()->create([
+        'reference' => null, 'requester_type' => $user->getMorphClass(), 'requester_id' => $user->id, 'guest_email' => $guestEmail,
+    ]);
+    $send = fn () => app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: 'customer@example.com', fromName: 'Customer', toEmail: 'support@example.com',
+        subject: "RE: [{$ticket->reference}] Update", bodyText: 'Body', bodyHtml: null,
+    ), 'mailgun');
+
+    $inbound = $send();
+    expect($inbound->ticket_id)->not->toBe($ticket->id)
+        ->and(Ticket::find($inbound->ticket_id)->guest_email)->toBe('customer@example.com')
+        ->and(Reply::count())->toBe(0);
+
+    $user->forceFill(['email_verified_at' => now()])->save();
+    $inbound = $send();
+    expect($inbound->ticket_id)->toBe($ticket->id)
+        ->and((int) Reply::find($inbound->reply_id)->author_id)->toBe($guestEmail ? 0 : $user->id);
+})->with(['from an account' => null, 'from a signed-in widget visitor' => 'customer@example.com']);

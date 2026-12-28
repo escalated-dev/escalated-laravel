@@ -42,17 +42,23 @@ class ReplyCreated implements ShouldBroadcastNow
         $author = $this->reply->author;
         $authorName = $author?->ticketable_name ?? $author?->name;
 
+        // The requester can join the ticket's channel, so only their own id is
+        // sent. Staff are named without theirs.
+        $authorId = $this->reply->ticket?->isRequesterIdentity($this->reply->author_type, $this->reply->author_id)
+            ? $author?->getKey()
+            : null;
+
         return [
             'reply_id' => $this->reply->id,
             'ticket_id' => $this->reply->ticket_id,
             'body' => $this->reply->body,
             'is_internal_note' => (bool) $this->reply->is_internal_note,
-            'author_id' => $author?->getKey(),
+            'author_id' => $authorId,
             'author_name' => $authorName,
             // Nested shape mirrors ReplyResource so a real-time consumer can
             // render reply.author.name without a server round-trip.
             'author' => $author ? [
-                'id' => $author->getKey(),
+                'id' => $authorId,
                 'name' => $authorName,
             ] : null,
             'created_at' => $this->reply->created_at?->toISOString(),

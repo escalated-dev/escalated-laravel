@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
+use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TicketLink;
 use Illuminate\Http\JsonResponse;
@@ -11,18 +12,20 @@ use Illuminate\Routing\Controller;
 
 class TicketLinkController extends Controller
 {
+    use AuthorizesTickets;
+
     /**
      * Get all links for a ticket.
      */
     public function index(Ticket $ticket): JsonResponse
     {
-        $asParent = TicketLink::where('parent_ticket_id', $ticket->id)
-            ->with('childTicket:id,reference,subject,status,type')
-            ->get();
+        $this->authorizeTicket('view', $ticket);
+        // The policy sees whole tickets; the answer carries only these columns.
+        $asParent = $this->viewableLinks(TicketLink::where('parent_ticket_id', $ticket->id)->with('childTicket')->get(), 'childTicket')
+            ->load('childTicket:id,reference,subject,status,type');
 
-        $asChild = TicketLink::where('child_ticket_id', $ticket->id)
-            ->with('parentTicket:id,reference,subject,status,type')
-            ->get();
+        $asChild = $this->viewableLinks(TicketLink::where('child_ticket_id', $ticket->id)->with('parentTicket')->get(), 'parentTicket')
+            ->load('parentTicket:id,reference,subject,status,type');
 
         $links = [];
 
@@ -52,12 +55,14 @@ class TicketLinkController extends Controller
      */
     public function store(Request $request, Ticket $ticket): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
         $request->validate([
             'target_reference' => 'required|string',
             'link_type' => 'required|string|in:problem_incident,parent_child,related',
         ]);
 
         $target = Ticket::where('reference', $request->input('target_reference'))->firstOrFail();
+        abort_unless($this->canViewTicket($target), 404);
 
         if ($target->id === $ticket->id) {
             return back()->with('error', 'Cannot link a ticket to itself.');
@@ -88,6 +93,8 @@ class TicketLinkController extends Controller
      */
     public function destroy(Ticket $ticket, TicketLink $link): RedirectResponse
     {
+        $this->authorizeTicket('update', $ticket);
+        abort_unless(in_array((string) $ticket->getKey(), [(string) $link->parent_ticket_id, (string) $link->child_ticket_id], true), 404);
         $link->delete();
 
         return back()->with('success', 'Ticket link removed.');

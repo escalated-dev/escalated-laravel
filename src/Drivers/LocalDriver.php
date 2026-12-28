@@ -21,6 +21,9 @@ use Illuminate\Database\Eloquent\Model;
 
 class LocalDriver implements CreatesAgentTickets, TicketDriver
 {
+    /** The most tickets listTickets() returns on a page. */
+    protected const MAX_PER_PAGE = 100;
+
     protected const ALLOWED_SORT_COLUMNS = [
         'created_at', 'updated_at', 'status', 'priority',
         'subject', 'reference', 'assigned_to', 'department_id',
@@ -107,9 +110,11 @@ class LocalDriver implements CreatesAgentTickets, TicketDriver
             $this->attachmentService->storeMany($reply, $attachments);
         }
 
-        // Process @mentions in the reply body
-        $mentionedUserIds = $this->mentionService->extractMentions($body);
-        $this->mentionService->processMentions($reply, $mentionedUserIds);
+        // Process @mentions in the reply body; only staff can mention anyone.
+        if ($this->mentionService->authoredByStaff($reply)) {
+            $mentionedUserIds = $this->mentionService->extractMentions($body);
+            $this->mentionService->processMentions($reply, $mentionedUserIds);
+        }
 
         return $reply->fresh();
     }
@@ -147,7 +152,9 @@ class LocalDriver implements CreatesAgentTickets, TicketDriver
             $query->orderBy('id', $sortDir);
         }
 
-        return $query->paginate($filters['per_page'] ?? 15);
+        $perPage = (int) ($filters['per_page'] ?? 0);
+
+        return $query->paginate($perPage > 0 ? min($perPage, self::MAX_PER_PAGE) : 15);
     }
 
     public function addTags(Ticket $ticket, array $tagIds, ?Ticketable $causer = null): Ticket

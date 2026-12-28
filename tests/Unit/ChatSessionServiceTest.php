@@ -13,6 +13,7 @@ use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\ChatSessionService;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Gate;
 
 beforeEach(function () {
     Event::fake([
@@ -76,6 +77,7 @@ it('ends a chat session and closes the ticket', function () {
 });
 
 it('transfers a chat to another agent', function () {
+    Gate::define('escalated-agent', fn ($user) => (bool) $user->is_agent);
     $agent1 = $this->createAgent(['email' => 'agent1@example.com']);
     $agent2 = $this->createAgent(['email' => 'agent2@example.com']);
 

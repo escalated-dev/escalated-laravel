@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\CustomerPresenceTracker;
 use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestTicketService;
+use Escalated\Laravel\Support\RequesterDepartments;
 use Escalated\Laravel\Support\WidgetMetadata;
 use Escalated\Laravel\Support\WidgetVisitor;
 use Illuminate\Http\JsonResponse;
@@ -27,13 +28,7 @@ class WidgetController extends Controller
             return response()->json(['enabled' => false], 404);
         }
 
-        $departmentIds = array_filter(
-            explode(',', EscalatedSettings::get('widget_departments', ''))
-        );
-
-        $departments = Department::active()
-            ->when(! empty($departmentIds), fn ($q) => $q->whereIn('id', $departmentIds))
-            ->get(['id', 'name']);
+        $departments = RequesterDepartments::constrain(Department::query(), widget: true)->get(['id', 'name']);
 
         return response()->json([
             'enabled' => true,
@@ -146,7 +141,7 @@ class WidgetController extends Controller
             ] : []),
             'subject' => ['required', 'string', 'max:255'],
             'description' => ['required', 'string', 'max:5000'],
-            'department_id' => ['nullable', 'integer', 'exists:'.Department::class.',id'],
+            'department_id' => RequesterDepartments::rules(widget: true),
             ...WidgetMetadata::rules(),
         ]);
         $validated['metadata'] = WidgetMetadata::fromRequest($request);

@@ -309,6 +309,25 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Workflow Conditions
+    |--------------------------------------------------------------------------
+    |
+    | The fields a workflow condition may read from the ticket's requester
+    | (your user model) as `requester.<field>`, and from its department as
+    | `department.<field>`. Anything else reads as empty, and so does an
+    | attribute in the model's $hidden even when it is listed here. Values are
+    | shown to admins who test a workflow, so list only what they may see.
+    |
+    */
+    'workflows' => [
+        'condition_fields' => [
+            'requester' => ['id', 'name', 'email'],
+            'department' => ['id', 'name', 'slug', 'description', 'is_active'],
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
     | SLA
     |--------------------------------------------------------------------------
     */
@@ -390,9 +409,9 @@ return [
     // cover guest replies, ratings, chat messages and lookups. Counters use
     // the app's rate-limiter cache store (`cache.limiter`); multi-server
     // deployments should point it at a shared store such as Redis. The key
-    // is the client IP, so hosts behind a proxy MUST configure trusted
-    // proxies or every guest shares one budget. Disable only when the host
-    // already throttles these routes upstream.
+    // is the client IP (an IPv6 client's /64), so hosts behind a proxy MUST
+    // configure trusted proxies or every guest shares one budget. Disable
+    // only when the host already throttles these routes upstream.
     'guest_rate_limits' => [
         'enabled' => (bool) env('ESCALATED_GUEST_RATE_LIMITS_ENABLED', true),
         'requests_per_minute' => 60,

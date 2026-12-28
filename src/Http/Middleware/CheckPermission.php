@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Http\Middleware;
 use Closure;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Support\AccessFeatures;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -47,23 +48,42 @@ class CheckPermission
 
     /**
      * All permission slugs granted to the user (via their roles).
-     * Returns [] if the permission tables are not present yet.
+     * Returns [] if the permission tables are not present yet, so use it only
+     * where fewer permissions allow less.
      *
      * @return list<string>
      */
     public static function userPermissions(int|string $userId): array
     {
         try {
-            return Escalated::query(Escalated::table('role_user'))
-                ->join(Escalated::table('role_permission'), Escalated::table('role_user').'.role_id', '=', Escalated::table('role_permission').'.role_id')
-                ->join(Escalated::table('permissions'), Escalated::table('role_permission').'.permission_id', '=', Escalated::table('permissions').'.id')
-                ->where(Escalated::table('role_user').'.user_id', $userId)
-                ->pluck(Escalated::table('permissions').'.slug')
-                ->unique()
-                ->values()
-                ->all();
+            return self::permissionSlugs(self::permissionQuery($userId));
         } catch (\Throwable) {
             return [];
         }
+    }
+
+    /**
+     * The same from the write connection, and a failed lookup throws. For checks that limit what a user
+     * may hold, where [] would allow more.
+     *
+     * @return list<string>
+     */
+    public static function userPermissionsOrFail(int|string $userId): array
+    {
+        return self::permissionSlugs(self::permissionQuery($userId)->useWritePdo());
+    }
+
+    private static function permissionQuery(int|string $userId): Builder
+    {
+        return Escalated::query(Escalated::table('role_user'))
+            ->join(Escalated::table('role_permission'), Escalated::table('role_user').'.role_id', '=', Escalated::table('role_permission').'.role_id')
+            ->join(Escalated::table('permissions'), Escalated::table('role_permission').'.permission_id', '=', Escalated::table('permissions').'.id')
+            ->where(Escalated::table('role_user').'.user_id', $userId);
+    }
+
+    /** @return list<string> */
+    private static function permissionSlugs(Builder $query): array
+    {
+        return $query->pluck(Escalated::table('permissions').'.slug')->unique()->values()->all();
     }
 }

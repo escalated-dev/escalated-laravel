@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Mail\Adapters;
 
+use Escalated\Laravel\Mail\AddressParser;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -25,8 +26,19 @@ class PostmarkAdapter implements InboundAdapter
         $data = $request->json()->all();
 
         $fromFull = $data['FromFull'] ?? [];
-        $fromEmail = $fromFull['Email'] ?? ($data['From'] ?? '');
+        $fromEmail = $fromFull['Email'] ?? null;
         $fromName = $fromFull['Name'] ?? ($data['FromName'] ?? null);
+
+        // From is the whole header and FromFull one mailbox of it, so when
+        // both are given they must name the same one.
+        $listed = (string) ($data['From'] ?? $fromEmail);
+        $sender = AddressParser::sender($listed);
+        if ($fromEmail !== null) {
+            $email = AddressParser::sender((string) $fromEmail)['email'];
+            $sender = strcasecmp($email, $sender['email']) === 0
+                ? ['email' => $email, 'name' => $sender['name']]
+                : ['email' => '', 'name' => mb_substr($listed, 0, 255)];
+        }
 
         $toFull = $data['ToFull'] ?? [];
         $toEmail = ! empty($toFull) ? ($toFull[0]['Email'] ?? '') : ($data['To'] ?? '');
@@ -38,9 +50,9 @@ class PostmarkAdapter implements InboundAdapter
         $attachments = $this->parseAttachments($data['Attachments'] ?? []);
 
         return new InboundMessage(
-            fromEmail: $this->extractEmail($fromEmail),
-            fromName: ! empty($fromName) ? $fromName : null,
-            toEmail: $this->extractEmail($toEmail),
+            fromEmail: $sender['email'],
+            fromName: $sender['email'] !== '' && ! empty($fromName) ? $fromName : ($sender['name'] ?: null),
+            toEmail: AddressParser::firstEmail((string) $toEmail),
             subject: $data['Subject'] ?? '',
             bodyText: $data['TextBody'] ?? null,
             bodyHtml: $data['HtmlBody'] ?? null,
@@ -98,18 +110,6 @@ class PostmarkAdapter implements InboundAdapter
         $queryToken = $request->query('token');
 
         return is_string($queryToken) && hash_equals($configuredToken, $queryToken);
-    }
-
-    /**
-     * Extract email address from a string that might contain "Name <email>" format.
-     */
-    protected function extractEmail(string $email): string
-    {
-        if (preg_match('/<([^>]+)>/', $email, $matches)) {
-            return $matches[1];
-        }
-
-        return trim($email);
     }
 
     /**

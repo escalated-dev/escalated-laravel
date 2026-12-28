@@ -4,13 +4,19 @@ use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Article;
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Services\AttachmentService;
 use Escalated\Laravel\Services\WorkflowEngine;
+use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
+use Illuminate\Cache\Events\KeyWritten;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
@@ -120,4 +126,197 @@ it('assigns workflow candidates on separate host and tenant connections', functi
         ]);
         expect($this->ticketA->fresh()->assigned_to)->toBe($this->agentA->id);
     });
+});
+
+function tenantArticles(TenantContext $context, bool $public): void
+{
+    foreach (['a', 'b'] as $tenant) {
+        $context->run($tenant, function () use ($tenant, $public) {
+            EscalatedSettings::set('knowledge_base_enabled', '1');
+            EscalatedSettings::set('knowledge_base_public', $public ? '1' : '0');
+            EscalatedSettings::set('knowledge_base_feedback_enabled', '1');
+            Article::create(['title' => 'Article '.$tenant, 'slug' => 'article-'.$tenant, 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+        });
+    }
+}
+
+it('selects the tenant of a mobile knowledge base request from its token', function (bool $public) {
+    tenantArticles($this->context, $public);
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-a');
+    $this->withToken($this->tokenB)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-b');
+    expect($this->context->current())->toBeNull();
+
+    // Without a usable token or a host account there is no tenant to read.
+    $this->withToken('wrong')->getJson($url)->assertForbidden();
+    $this->flushHeaders()->getJson($url)->assertForbidden();
+})->with(['public' => true, 'private' => false]);
+
+it('reads the public mobile knowledge base of the host account without a valid token', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    foreach (['wrong', $this->tokenB] as $token) {
+        $this->withToken($token)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-a');
+    }
+
+    // A token of another account does not identify the voter here.
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $this->withToken($this->tokenB)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->withToken($this->tokenA)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(2));
+    expect($this->context->current())->toBeNull();
+});
+
+it('needs a current member\'s token for the private mobile knowledge base of the host account', function () {
+    tenantArticles($this->context, false);
+    $this->resolver->selected = 'a';
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    $this->withToken($this->tokenB)->getJson($url)->assertUnauthorized();
+    $this->withToken('wrong')->getJson($url)->assertUnauthorized();
+    $this->flushHeaders()->getJson($url)->assertUnauthorized();
+
+    $this->resolver->members['a'] = [];
+    $this->withToken($this->tokenA)->getJson($url)->assertUnauthorized();
+    expect($this->context->current())->toBeNull();
+});
+
+it('does not accept a former member\'s token where the resolver still allows references to them', function () {
+    tenantArticles($this->context, false);
+    $resolver = new class extends TestTenantResolver
+    {
+        public function canReference(Model $model, string $tenantId): bool
+        {
+            return true;
+        }
+
+        public function scope(Builder $query, string $tenantId): void {}
+    };
+    $resolver->members = ['a' => []];
+    $resolver->selected = 'a';
+    app()->instance(TenantResolver::class, $resolver);
+
+    $this->withToken($this->tokenA)->getJson(route('escalated.api.mobile.kb.index'))->assertUnauthorized();
+});
+
+it('takes neither the reader nor the tenant from a token that does not work on the mobile API', function () {
+    tenantArticles($this->context, true);
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'MCP', ['customer'], kind: McpSettings::TOKEN_KIND)['plainTextToken']);
+
+    $this->withToken($token)->getJson(route('escalated.api.mobile.kb.index'))->assertForbidden();
+
+    $this->resolver->selected = 'a';
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $this->withToken($token)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
+});
+
+it('counts a member whose token has no usable ability as an anonymous reader', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'Empty', [])['plainTextToken']);
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+
+    $this->withToken($token)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(1));
+});
+
+it('takes no tenant from an optional token without a usable ability', function (array $abilities) {
+    tenantArticles($this->context, true);
+    $token = $this->context->run('a', fn () => ApiToken::createToken($this->agentA, 'Token', $abilities)['plainTextToken']);
+    $this->resolver->agents = ['a' => []];
+    $this->resolver->admins = ['a' => []];
+
+    $this->withToken($token)->getJson(route('escalated.api.mobile.kb.index'))->assertForbidden();
+})->with(['no abilities' => [[]], 'staff who left' => [['agent', 'admin']]]);
+
+it('accepts the bearer scheme in any letter case', function () {
+    tenantArticles($this->context, false);
+
+    foreach (['Bearer', 'bearer'] as $scheme) {
+        $this->getJson(route('escalated.api.mobile.kb.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
+        $this->getJson(route('escalated.api.tickets.index'), ['Authorization' => $scheme.' '.$this->tokenA])->assertOk();
+    }
+
+    $misplaced = ['Authorization' => 'Basic Bearer '.$this->tokenA];
+    $this->getJson(route('escalated.api.mobile.kb.index'), $misplaced)->assertForbidden();
+    $this->resolver->selected = 'a';
+    $this->getJson(route('escalated.api.mobile.kb.index'), $misplaced)->assertUnauthorized();
+    $this->getJson(route('escalated.api.tickets.index'), $misplaced)->assertUnauthorized();
+});
+
+it('goes by the token when the host signed in someone from outside the account', function () {
+    tenantArticles($this->context, false);
+    $url = route('escalated.api.mobile.kb.index');
+    $this->actingAs($this->agentB);
+
+    foreach ([null, 'a'] as $selected) {
+        $this->resolver->selected = $selected;
+        $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    }
+    $this->withToken('wrong')->getJson($url)->assertForbidden();
+});
+
+it('signs in the token checked while resolving the tenant, not the host\'s user', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $this->actingAs($this->agentB);
+    // Revoked once the tenant is resolved.
+    ApiToken::retrieved(fn (ApiToken $token) => Escalated::db()->table($token->getTable())->where('id', $token->getKey())->delete());
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $voters = [];
+    Event::listen(KeyWritten::class, function ($event) use (&$voters) {
+        str_contains($event->key, 'article-vote') && $voters[] = $event->key;
+    });
+
+    $this->withToken($this->tokenA)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => Article::where('slug', 'article-a')->firstOrFail()->recordVote(true, $this->agentA->getMorphClass().'|'.$this->agentA->id));
+
+    expect($voters)->toHaveCount(1);
+});
+
+it('never falls back to the session when a download names a bearer token', function () {
+    Storage::fake('local');
+    $url = $this->context->run('a', fn () => app(AttachmentService::class)->store(
+        $this->ticketA, UploadedFile::fake()->create('parcel.txt', 1),
+    )->url);
+    $this->resolver->selected = 'a';
+    $this->actingAs($this->agentA)->get($url)->assertOk();
+
+    foreach ([true, false] as $tenancy) {
+        config(['escalated.tenancy.enabled' => $tenancy]);
+        foreach (['Bearer wrong', 'Basic abc, Bearer wrong', 'Basic abc, Bearer '.$this->tokenA, 'Bearer wrong, Bearer 0'] as $header) {
+            $this->actingAs($this->agentA)->get($url, ['Authorization' => $header])->assertUnauthorized();
+        }
+    }
+});
+
+it('limits tokens refused while resolving the tenant per address without stopping valid ones', function () {
+    config(['escalated.api.rate_limit' => 4]);
+    [$valid, $expired] = $this->context->run('a', fn () => [
+        ApiToken::createToken($this->agentA, 'Mobile Login', ['customer'])['plainTextToken'],
+        ApiToken::createToken($this->agentA, 'Expired', ['customer'], now()->subMinute())['plainTextToken'],
+    ]);
+    $former = $this->context->run('b', fn () => ApiToken::createToken($this->agentB, 'Former', ['customer'])['plainTextToken']);
+    $this->resolver->members['b'] = [];
+    $url = route('escalated.api.mobile.auth.me');
+    $with = fn (string $token) => ['Authorization' => 'Bearer '.$token];
+
+    $this->getJson($url)->assertUnauthorized();
+    $this->getJson($url, $with($expired))->assertUnauthorized();
+    $this->getJson($url, $with($former))->assertForbidden();
+    $this->postJson(route('escalated.api.mobile.auth.refresh'), [], $with('unknown'))->assertUnauthorized();
+
+    $this->getJson($url, $with('unknown'))->assertTooManyRequests()->assertHeader('Retry-After');
+    $this->postJson(route('escalated.api.mobile.auth.refresh'), [], $with('unknown'))->assertTooManyRequests();
+    $this->getJson($url, $with($valid))->assertOk();
+    expect($this->context->current())->toBeNull();
 });

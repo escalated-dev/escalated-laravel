@@ -13,6 +13,8 @@ use Escalated\Laravel\Services\GuestAccess;
 use Escalated\Laravel\Services\GuestTicketService;
 use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\CustomerTicketPayload;
+use Escalated\Laravel\Support\RequesterDepartments;
+use Escalated\Laravel\Support\UploadRules;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -44,8 +46,6 @@ class TicketController extends Controller
             abort(404);
         }
 
-        $maxSize = EscalatedSettings::maxAttachmentSizeKb();
-
         $validated = $request->validate([
             'guest_name' => ['required', 'string', 'max:255'],
             'guest_email' => ['required', 'email', 'max:255'],
@@ -54,9 +54,8 @@ class TicketController extends Controller
             'verification_code' => ['required', 'string', 'max:16'],
             'description' => ['required', 'string', 'max:65535'],
             'priority' => ['nullable', 'in:low,medium,high,urgent,critical'],
-            'department_id' => ['nullable', 'exists:'.Department::class.',id'],
-            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
-            'attachments.*' => ['file', 'max:'.$maxSize],
+            'department_id' => RequesterDepartments::rules(),
+            ...UploadRules::attachments(),
         ]);
 
         $result = app(GuestTicketService::class)->create(
@@ -96,8 +95,7 @@ class TicketController extends Controller
 
         $validated = $request->validate([
             'body' => ['required', 'string', 'max:65535'],
-            'attachments' => ['nullable', 'array', 'max:'.EscalatedSettings::maxAttachmentsPerReply()],
-            'attachments.*' => ['file', 'max:'.EscalatedSettings::maxAttachmentSizeKb()],
+            ...UploadRules::attachments(),
         ]);
 
         $reply = new Reply;

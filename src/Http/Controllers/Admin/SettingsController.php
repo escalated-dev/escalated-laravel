@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\InboundEmailSettings;
 use Escalated\Laravel\Support\RecurringCommands;
@@ -11,9 +12,13 @@ use Escalated\Laravel\Support\WidgetOrigins;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Validation\ValidationException;
 
 class SettingsController extends Controller
 {
+    /** Settings shown masked, never sent back or kept in the session. */
+    private const SENSITIVE_KEYS = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
+
     /** The inbound email settings, which need escalated.inbound_email.enabled. */
     protected const INBOUND_KEYS = [
         'inbound_email_enabled', 'inbound_email_adapter', 'inbound_email_address',
@@ -139,24 +144,87 @@ class SettingsController extends Controller
 
     public function update(Request $request)
     {
+        try {
+            return $this->save($request);
+        } catch (ValidationException $e) {
+            // Refused input is kept in the session to fill the form in again.
+            // Secrets must not be.
+            foreach (self::SENSITIVE_KEYS as $key) {
+                $request->query->remove($key);
+                $request->offsetUnset($key);
+            }
+
+            throw $e;
+        }
+    }
+
+    protected function save(Request $request)
+    {
         $validated = $request->validate($this->rules());
 
-        $sensitiveKeys = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
+        // All or nothing: mail polling must never read a new IMAP server with
+        // the password of the old one.
+        Escalated::db()->transaction(function () use ($validated) {
+            $this->lockSettings();
 
-        foreach ($validated as $key => $value) {
-            // Skip sensitive fields that still contain the masked placeholder
-            if (in_array($key, $sensitiveKeys, true) && $this->isMaskedValue($value)) {
-                continue;
+            if ($this->movesImapPassword($validated)) {
+                throw ValidationException::withMessages(['imap_password' => 'Enter the IMAP password again to change its server.']);
             }
 
-            if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
-                $value = implode(', ', InboundEmailSettings::parseDomains($value));
-            }
+            foreach ($validated as $key => $value) {
+                // Skip sensitive fields that still contain the masked placeholder
+                if (in_array($key, self::SENSITIVE_KEYS, true) && $this->isMaskedValue($value)) {
+                    continue;
+                }
 
-            EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value);
-        }
+                if ($key === 'agent_replies_allowed_domains' || $key === 'agent_replies_trusted_authserv_ids') {
+                    $value = implode(', ', InboundEmailSettings::parseDomains($value));
+                }
+
+                if (! EscalatedSettings::set($key, is_bool($value) ? ($value ? '1' : '0') : (string) $value)) {
+                    throw ValidationException::withMessages([$key => 'This setting could not be saved.']);
+                }
+            }
+        });
 
         return redirect()->back()->with('success', __('escalated::messages.settings.updated'));
+    }
+
+    /**
+     * Make other saves wait for this one, and read the settings as the last
+     * one left them. Writing each row its own value locks the rows on MySQL
+     * and PostgreSQL, and the database on SQLite, which ignores FOR UPDATE.
+     */
+    protected function lockSettings(): void
+    {
+        $query = EscalatedSettings::query()->toBase();
+        $query->update(['value' => $query->raw($query->getGrammar()->wrap('value'))]);
+        EscalatedSettings::flushCache();
+    }
+
+    /**
+     * Whether the saved IMAP password would be sent to a different server, or
+     * with different encryption, than it was saved for. An admin has to type
+     * it again, since the page never shows it to them.
+     */
+    protected function movesImapPassword(array $validated): bool
+    {
+        $config = config('escalated.inbound_email.imap');
+        $password = EscalatedSettings::get('imap_password', $config['password'] ?? '');
+        $keepsPassword = ! array_key_exists('imap_password', $validated) || $this->isMaskedValue($validated['imap_password']);
+
+        if (! $keepsPassword || (string) $password === '') {
+            return false;
+        }
+
+        foreach (['host' => '', 'port' => 993, 'encryption' => 'ssl'] as $key => $default) {
+            if (array_key_exists("imap_{$key}", $validated)
+                && (string) $validated["imap_{$key}"] !== (string) EscalatedSettings::get("imap_{$key}", $config[$key] ?? $default)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     protected function getSettings(): array

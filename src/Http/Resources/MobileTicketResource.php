@@ -67,7 +67,7 @@ class MobileTicketResource extends JsonResource
                     'attachments' => $reply->relationLoaded('attachments')
                         ? $reply->attachments->map(fn ($attachment) => [
                             'id' => $attachment->id,
-                            'filename' => $attachment->filename,
+                            'filename' => $attachment->original_filename,
                             'mime_type' => $attachment->mime_type,
                             'size' => $attachment->size,
                             'url' => $attachment->url,

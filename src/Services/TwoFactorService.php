@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Services;
 
+use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\TwoFactor;
 use Escalated\Laravel\Support\AccessFeatures;
@@ -55,39 +56,59 @@ class TwoFactorService
             return false;
         }
 
-        $step = $this->google2fa->verifyKeyNewer(
-            $twoFactor->secret,
-            $code,
-            // 0, not null: with null the library returns true instead of the step.
-            $twoFactor->last_used_step !== null ? (int) $twoFactor->last_used_step : 0,
-            self::WINDOW,
-        );
+        return $this->locked($twoFactor, function (TwoFactor $current) use ($code) {
+            $step = $this->google2fa->verifyKeyNewer(
+                $current->secret,
+                $code,
+                // 0, not null: with null the library returns true instead of the step.
+                $current->last_used_step !== null ? (int) $current->last_used_step : 0,
+                self::WINDOW,
+            );
 
-        if (! is_int($step)) {
-            return false;
-        }
+            if (! is_int($step)) {
+                return false;
+            }
 
-        $twoFactor->forceFill(['last_used_step' => (int) $step])->save();
+            $current->forceFill(['last_used_step' => (int) $step])->save();
 
-        return true;
+            return true;
+        });
     }
 
     /** Use a recovery code: true and removed when it matches one. */
     public function useRecoveryCode(TwoFactor $twoFactor, string $code): bool
     {
         $code = strtoupper(trim($code));
-        $codes = $twoFactor->recovery_codes ?? [];
 
-        foreach ($codes as $index => $candidate) {
-            if ($code !== '' && hash_equals(strtoupper((string) $candidate), $code)) {
-                unset($codes[$index]);
-                $twoFactor->forceFill(['recovery_codes' => array_values($codes)])->save();
+        return $this->locked($twoFactor, function (TwoFactor $current) use ($code) {
+            $codes = $current->recovery_codes ?? [];
 
-                return true;
+            foreach ($codes as $index => $candidate) {
+                if ($code !== '' && hash_equals(strtoupper((string) $candidate), $code)) {
+                    unset($codes[$index]);
+                    $current->forceFill(['recovery_codes' => array_values($codes)])->save();
+
+                    return true;
+                }
             }
-        }
 
-        return false;
+            return false;
+        });
+    }
+
+    /**
+     * Run a check on the enrolment as it is now, with its row locked, so two
+     * requests at once cannot both use one code.
+     *
+     * @param  callable(TwoFactor): bool  $check
+     */
+    protected function locked(TwoFactor $twoFactor, callable $check): bool
+    {
+        return Escalated::db()->transaction(function () use ($twoFactor, $check) {
+            $current = TwoFactor::whereKey($twoFactor->getKey())->lockForUpdate()->first();
+
+            return $current !== null && $check($current);
+        });
     }
 
     /** Eight random single-use recovery codes. */

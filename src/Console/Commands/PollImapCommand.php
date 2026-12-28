@@ -2,10 +2,15 @@
 
 namespace Escalated\Laravel\Console\Commands;
 
+use Escalated\Laravel\Exceptions\MailboxBusyException;
+use Escalated\Laravel\Exceptions\MailboxLostException;
 use Escalated\Laravel\Mail\Adapters\ImapAdapter;
+use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Services\InboundEmailService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class PollImapCommand extends Command
@@ -16,7 +21,7 @@ class PollImapCommand extends Command
 
     protected $description = 'Poll the configured IMAP mailbox for new inbound emails';
 
-    public function handle(InboundEmailService $service): int
+    public function handle(InboundEmailService $service, ImapAdapter $imap): int
     {
         if (! EscalatedSettings::getBool('inbound_email_enabled', (bool) config('escalated.inbound_email.enabled', false))) {
             $this->error('Inbound email is disabled. Enable it in admin settings or set ESCALATED_INBOUND_EMAIL=true in .env.');
@@ -36,63 +41,66 @@ class PollImapCommand extends Command
             return self::FAILURE;
         }
 
-        if (! function_exists('imap_open')) {
+        if (! $imap->available()) {
             $this->error('The IMAP PHP extension is not installed. Install php-imap to use this command.');
 
             return self::FAILURE;
         }
 
-        $limit = (int) $this->option('limit');
+        $limit = filter_var($this->option('limit'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($limit === false) {
+            $this->error('--limit must be a whole number of 1 or more.');
+
+            return self::FAILURE;
+        }
         $dryRun = (bool) $this->option('dry-run');
 
         $this->info("Connecting to IMAP server: {$host}...");
 
+        $processed = 0;
+        $failed = 0;
+
         try {
-            $adapter = new ImapAdapter;
-            $messages = $adapter->fetchMessages();
+            $count = $imap->poll(function (?InboundMessage $message, ?\Throwable $error, ?string $mailboxId) use ($service, $dryRun, &$processed, &$failed) {
+                if ($dryRun) {
+                    $this->line($message
+                        ? "  [DRY RUN] From: {$message->fromEmail} | Subject: ".Str::limit($message->subject, 50)
+                        : "  [DRY RUN] Unreadable message ({$mailboxId}): {$error?->getMessage()}");
+                    $message ? $processed++ : $failed++;
+
+                    return false;
+                }
+
+                $record = $this->processMessage($service, $message, $error, $mailboxId);
+                $record && ($record->isProcessed() || $record->isIgnored()) ? $processed++ : $failed++;
+
+                // Read once there is a record of the outcome, a failed one
+                // included. One still pending is offered again later.
+                return $record !== null && (! $record->isPending() || $record->ticket_id !== null);
+            }, $limit);
+        } catch (MailboxBusyException) {
+            $this->info('The mailbox is still being polled by another run. Nothing to do.');
+
+            return self::SUCCESS;
+        } catch (MailboxLostException $e) {
+            $this->warn($e->getMessage());
+            if ($cause = $e->getPrevious()) {
+                report($cause);
+                $this->warn("Cause: {$cause->getMessage()}");
+            }
+            $this->warn("Stopped early: {$processed} processed, {$failed} failed. The other messages stay unread for the next run.");
+
+            return self::FAILURE;
         } catch (\Throwable $e) {
             $this->error("Failed to fetch IMAP messages: {$e->getMessage()}");
 
             return self::FAILURE;
         }
 
-        $count = count($messages);
         $this->info("Found {$count} unread message(s).");
 
         if ($count === 0) {
             return self::SUCCESS;
-        }
-
-        $processed = 0;
-        $failed = 0;
-
-        foreach (array_slice($messages, 0, $limit) as $message) {
-            $label = Str::limit($message->subject, 50);
-
-            if ($dryRun) {
-                $this->line("  [DRY RUN] From: {$message->fromEmail} | Subject: {$label}");
-                $processed++;
-
-                continue;
-            }
-
-            try {
-                $inboundEmail = $service->process($message, 'imap');
-
-                $status = $inboundEmail->status;
-                $ticketId = $inboundEmail->ticket_id;
-
-                $this->line("  [{$status}] From: {$message->fromEmail} | Subject: {$label} | Ticket: {$ticketId}");
-
-                if ($inboundEmail->isProcessed() || $inboundEmail->isIgnored()) {
-                    $processed++;
-                } else {
-                    $failed++;
-                }
-            } catch (\Throwable $e) {
-                $this->error("  [ERROR] From: {$message->fromEmail} | {$e->getMessage()}");
-                $failed++;
-            }
         }
 
         $this->newLine();
@@ -100,9 +108,31 @@ class PollImapCommand extends Command
 
         if ($count > $limit) {
             $remaining = $count - $limit;
-            $this->warn("{$remaining} message(s) skipped due to --limit={$limit}. Run again to process more.");
+            $this->warn("{$remaining} message(s) left unread due to --limit={$limit}. Run again to process more.");
         }
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Process one message and return its record, or null when nothing could
+     * be recorded (the database is unavailable, say).
+     */
+    private function processMessage(InboundEmailService $service, ?InboundMessage $message, ?\Throwable $error, ?string $mailboxId): ?InboundEmail
+    {
+        try {
+            if ($message === null) {
+                throw $error ?? new \RuntimeException('Unreadable message.');
+            }
+            $record = $service->process($message, 'imap');
+            $this->line("  [{$record->status}] From: {$message->fromEmail} | Subject: ".Str::limit($message->subject, 50)." | Ticket: {$record->ticket_id}");
+
+            return $record;
+        } catch (\Throwable $e) {
+            Log::error('Escalated: Failed to process IMAP message.', ['message' => $mailboxId, 'error' => $e->getMessage()]);
+            $this->error("  [ERROR] {$mailboxId} | From: {$message?->fromEmail} | {$e->getMessage()}");
+
+            return rescue(fn () => $service->recordUnreadable('imap', $e, $message, $mailboxId));
+        }
     }
 }

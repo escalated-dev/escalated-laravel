@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Notifications;
 
+use Escalated\Laravel\Mail\MarkdownText;
 use Escalated\Laravel\Mail\NotificationThreading;
 use Escalated\Laravel\Mail\QuotedReply;
 use Escalated\Laravel\Models\Ticket;
@@ -45,10 +46,10 @@ class WorkflowNotification extends Notification implements ShouldQueue
             $mail->line(__('escalated::emails.agent_reply_hint'));
         }
 
-        $mail->line("Workflow \"{$this->workflowName}\" sent this about ticket {$ticket->reference}: {$ticket->subject}");
+        $mail->line(MarkdownText::inline("Workflow \"{$this->workflowName}\" sent this about ticket {$ticket->reference}: {$ticket->subject}"));
 
         if ($this->body !== '') {
-            $mail->line($this->body);
+            $mail->line(MarkdownText::block($this->body));
         }
 
         return $mail->action('View Ticket', $url)

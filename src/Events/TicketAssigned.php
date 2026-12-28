@@ -38,14 +38,13 @@ class TicketAssigned implements ShouldBroadcastNow
         return 'ticket.assigned';
     }
 
+    /** The requester can join the ticket's channel: no staff ids or internal reasons. */
     public function broadcastWith(): array
     {
         return [
             'ticket_id' => $this->ticket->id,
             'reference' => $this->ticket->reference,
             'subject' => $this->ticket->subject,
-            'agent_id' => $this->agentId,
-            'causer_id' => $this->causer?->id ?? $this->causer,
         ];
     }
 }

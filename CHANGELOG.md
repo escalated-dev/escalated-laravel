@@ -7,12 +7,50 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - `escalated:install` no longer runs migrations unless asked. The prompt now defaults to No, and in production a second confirmation is needed before it runs `migrate --force`. Non-interactive runs still skip migrations; pass the new `--migrate` option to run them. See [Run Migrations](docs/installation.md#run-migrations).
+- Security: workflow conditions read only the requester and department fields listed in `escalated.workflows.condition_fields`, never hidden attributes.
+- Security: tickets and chats, whether assigned, transferred or routed automatically, go only to staff who can see the ticket, and only they can accept a waiting chat. A chat nobody can take stays waiting. Assignees and followers who are no longer staff are not notified.
+- Security: the agent and admin panels and bulk actions honor host ticket policies, as the staff API and MCP server do.
+- Security: a macro is refused, and changes nothing, when the user lacks permission for one of its actions or its assignee cannot see the ticket. An assignment in a macro runs after its department changes.
+- Security: ticket links show and accept only tickets the user may view. Links to deleted tickets are no longer listed.
+- Security: with roles and permissions on, shared macros need `macro.manage`, and notes sent through the API or chat need `reply.create_internal`.
+- Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together or, when one cannot be saved, not at all. Secrets in refused settings are not kept in the session.
+- Security: notes, side conversations and ticket links can be changed only through their own ticket.
+- Ticket lists return at most 100 tickets per page.
+- Unsnoozing a ticket keeps a status set while it was snoozed.
+- A waiting chat goes to one agent when two accept it at once.
+- A workflow that applies a macro runs the macro's assignments after its department changes, as agents' macros do.
+- Accepting or transferring a chat saves the chat and its ticket together and sends one ticket update, or answers 422 and changes nothing when either cannot be saved.
+- Automatic assignment and chat routing count all of an agent's tickets and chats, including ones the signed-in user cannot see. Chats of deleted tickets no longer count.
+- Snoozing a ticket from the admin panel works again.
 
 ### Fixed
 
 - An unanswered live chat that becomes an ordinary ticket now sends the requester or guest the new-ticket email that was muted while the chat was live. It is sent once, by email only, whenever a chat ticket leaves Live for any status other than resolved or closed, including `escalated:cleanup-abandoned-chats`.
+- Security: changing the email through the mobile API needs the current password and marks the new address unverified.
+- Security: mail from the address of an unverified account opens a guest ticket when the user model requires verification, also when it replies to one of that account's tickets.
+- Security: API tokens can only be created for staff and, with roles on, not for someone with permissions the creator lacks.
+- Security: two-factor also covers SDK plugin pages and endpoints, and the private broadcast channels.
+- Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
+- Security: two-factor and recovery codes work once, also for simultaneous requests.
+- Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
+- Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
+- Signed-in mobile requests are rate limited per token instead of per IP. Mobile registration fires Laravel's `Registered` event.
 - Chats waiting in a queue (offline behaviour `queue`) no longer wait forever after the visitor leaves. Once the visitor has not been seen for `escalated.chat.abandoned_timeout_minutes` (default 10), `escalated:cleanup-abandoned-chats` turns the chat into an open ticket, so later replies are emailed. The command now reads that setting instead of a fixed 10 minutes.
+- Security: the customer ticket list sends only the fields its page shows.
+- Security: ticket channel broadcasts no longer include staff ids or escalation reasons.
+- Security: the mobile knowledge base requires a valid API token while the knowledge base is not public.
+- Security: mentions are read only in staff replies and parsed in linear time. Ticket descriptions and replies are limited to 65,535 characters.
+- Security: per-client limits count an IPv6 client by its /64 network.
+- Security: guest uploads accept the same file types as customer uploads.
+- Customer and guest forms accept only active departments, and the widget only those it offers.
+- Mobile knowledge base pages are limited to 100 articles. Mobile attachments show their original file name.
+- Article feedback counts once per reader, and a chat can be rated once.
+- Customer and guest ticket pages no longer show automated replies under the requester's name. They show "Support", and no name when the author of a signed-in customer's reply was not recorded.
 - Require `onelogin/php-saml` again. In 1.9.25 and 1.9.26 it was only suggested, so `composer update` could remove it and stop SAML sign-in on sites that had not required it themselves. Updating installs it again; no configuration change is needed.
+- Security: inbound HTML email is reduced to an allowlist of tags, attributes, styles and URL schemes.
+- Security: the sender address is read outside quoted names and comments. A message with several senders is treated as unidentified, on IMAP and Postmark too, and its ticket is not assigned to the shared guest account, so that account is not sent its mail.
+- Security: ticket text appears literally in notification emails instead of being read as Markdown.
+- `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY. It fails when it loses its hold on the mailbox or the cache store does not accept it, rejects a `--limit` below 1, and records a message it could not download completely as failed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
 - Security: newsletter provider webhooks are verified, and refused until their key is configured.
 - Security: newsletter click links are signed and redirect only to links in the newsletter. Previews, test mails and the "view in browser" page have direct links.
@@ -25,7 +63,18 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrading
 
+- Published copies of the notification email views keep their old behaviour. Wrap ticket text in `Escalated\Laravel\Mail\MarkdownText` as the package views do, or publish them again.
 - The SAML toolkit needs phpseclib 3. Applications that require phpseclib 4 stay on 1.9.26 until a compatible toolkit is released. See [the SAML toolkit](docs/access-control.md#the-saml-toolkit).
+- Workflows that test other requester or department fields, such as `requester.plan`, must list them in `escalated.workflows.condition_fields`. Until then the condition reads them as empty.
+- With department visibility on, a workflow that assigns a ticket and then moves it must move it first, or an agent who cannot see it yet is not assigned.
+- With roles and permissions on, give API tokens and chat agents that write notes `reply.create_internal`.
+- Custom ticket policies now also apply in the agent and admin panels, and an agent whose `view` they deny is not assigned the ticket.
+- With roles and permissions on, applying a macro needs the permission of each of its actions, such as `ticket.close` for one that closes the ticket.
+- Custom Echo listeners on ticket channels no longer receive `agent_id`, `causer_id`, `assigned_to` or `reason`, and get a null `author_id` for staff replies. Reload the ticket instead. Custom customer list pages receive only the fields of the shared page.
+- Mobile apps must send `current_password` when they change the email, and handle a 429 on login and profile. See [mobile API accounts and limits](docs/configuration.md#mobile-api-accounts-and-limits).
+- User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail. Until a user has verified, their emailed replies open guest tickets.
+- Accounts whose emails differ only in letter case must be merged before those users can use SSO.
+- Mobile clients must send their token to read a private knowledge base.
 - Newsletter provider webhooks answer 403 until you set the provider's key, so bounces and complaints are not recorded before that. Add the `newsletters.webhooks` block to a published config. For SES, turn off raw message delivery on the SNS topic. See [newsletters](docs/newsletters.md).
 - Webhooks to a host name need the PHP curl extension.
 

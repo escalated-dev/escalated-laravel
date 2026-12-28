@@ -2,6 +2,7 @@
 
 namespace Escalated\Laravel\Mail\Adapters;
 
+use Escalated\Laravel\Mail\AddressParser;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\SenderAuthentication;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -26,17 +27,16 @@ class MailgunAdapter implements InboundAdapter
         // which mailing lists and forwarders rewrite (SRS, BATV, bounce
         // addresses), so it is only a fallback.
         $from = (string) $request->input('from', '');
-        $fromEmail = $this->extractEmail($from !== '' ? $from : (string) $request->input('sender', ''));
-        $fromName = $this->extractName($from);
+        $sender = AddressParser::sender($from !== '' ? $from : (string) $request->input('sender', ''));
 
         $headers = $this->parseHeaders($request->input('message-headers', '[]'));
 
         $attachments = $this->parseAttachments($request);
 
         return new InboundMessage(
-            fromEmail: $fromEmail,
-            fromName: $fromName ?: null,
-            toEmail: $this->extractEmail($request->input('recipient', '')),
+            fromEmail: $sender['email'],
+            fromName: $from !== '' && $sender['name'] !== '' ? $sender['name'] : null,
+            toEmail: AddressParser::firstEmail((string) $request->input('recipient', '')),
             subject: (string) $request->input('subject', ''),
             bodyText: $request->input('body-plain') ?: $request->input('stripped-text'),
             bodyHtml: $request->input('body-html') ?: $request->input('stripped-html'),
@@ -100,30 +100,6 @@ class MailgunAdapter implements InboundAdapter
         $expectedSignature = hash_hmac('sha256', $timestamp.$token, $signingKey);
 
         return hash_equals($expectedSignature, $signature);
-    }
-
-    /**
-     * Extract the email address from a "Name <email>" formatted string.
-     */
-    protected function extractEmail(string $from): string
-    {
-        if (preg_match('/<([^>]+)>/', $from, $matches)) {
-            return $matches[1];
-        }
-
-        return trim($from);
-    }
-
-    /**
-     * Extract the display name from a "Name <email>" formatted string.
-     */
-    protected function extractName(string $from): string
-    {
-        if (preg_match('/^(.+?)\s*</', $from, $matches)) {
-            return trim($matches[1], '" ');
-        }
-
-        return '';
     }
 
     /**

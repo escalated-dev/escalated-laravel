@@ -79,6 +79,41 @@ true). Its routes under `api.mobile_prefix` (register, login, customer
 tickets, knowledge base, guest tickets) do not run `customer_middleware`;
 switched off, none of them are registered. The staff REST API is unaffected.
 
+The mobile knowledge base follows the admin settings: 404 while the knowledge
+base is off, and 401 without a valid API token while it is not public. While it
+is public a token is optional: a valid one identifies the reader for article
+feedback, and one that is not valid is ignored.
+
+## Mobile API accounts and limits
+
+- `PUT {mobile_prefix}/auth/profile` needs `current_password` when `email`
+  changes (422 on that field without it, 429 after 5 wrong ones in a minute).
+  `email_verified_at` is cleared, and a user model implementing
+  `MustVerifyEmail` is sent its verification mail. A user model on which
+  `email` is not fillable refuses the change (422).
+- Registration fires Laravel's `Registered` event. If a listener replaces the
+  new user's password, the account is created but the answer is 422 without a
+  token.
+- Email addresses are unique whatever their letter case (on SQLite, for ASCII
+  letters only). Mobile requests for one address wait for each other through a
+  cache lock, so servers must share a cache store. Accounts created elsewhere
+  (your own pages, SSO) do not take that lock.
+- With `MustVerifyEmail`, mail to the help desk from an unverified account's
+  address opens a guest ticket, not one of that account's. That includes
+  replies to the account's existing tickets.
+- Failed sign-ins are limited to 5 a minute per email and IP, and to 500 an
+  hour per email. The second limit does not apply to an IP that signed in to
+  the account in the last 30 days. Sign-ins in progress count until they
+  succeed. Here and below, an IPv6 client counts by its /64 network, because
+  devices change their address within it.
+- Signed-in requests count towards `escalated.api.rate_limit` per token;
+  public ones, token refreshes and refused tokens (401 or 403) count per IP.
+  Over that limit, refused tokens are no longer logged. In tenant mode,
+  tokens refused while the tenant is resolved count too.
+- Laravel's `PasswordReset` event deletes the user's mobile tokens. If your
+  app changes passwords another way, fire that event or delete them yourself.
+  Browser extension, MCP and staff tokens are kept.
+
 ## Scheduling
 
 ```php
@@ -176,6 +211,35 @@ first 500 users (for @mention suggestions, the first 50 that match the search).
 Set `agent_scope` if you have more users than that. Without a scope, the skill
 form still lists users by their `is_agent` / `is_admin` columns when the table
 has them.
+
+Tickets can be assigned only to those staff, and only if they can see the
+ticket, under the visibility settings and your ticket policy's `view`. Any other
+assignee is refused with a validation error on `agent_id`; automatic assignment,
+rules and bulk actions skip it. Assignee and follower notifications go only to
+users who are still staff when they are sent.
+
+The panels, bulk actions, staff API and MCP server all ask the ticket policy
+(`view`, `update`, `reply`, `addNote`, `assign`, `close`, `delete`), so a rule
+you add with `Gate::before` or your own policy applies to each of them. A macro
+is applied only if the user may take every one of its actions.
+
+## Workflow conditions
+
+A workflow condition can read the ticket's requester (`requester.<field>`) and
+department (`department.<field>`). Only the listed fields can be read:
+
+```php
+'workflows' => [
+    'condition_fields' => [
+        'requester' => ['id', 'name', 'email'],
+        'department' => ['id', 'name', 'slug', 'description', 'is_active'],
+    ],
+],
+```
+
+Add your own user columns to `requester` to use them. Any other field reads as
+empty, and so does an attribute in your model's `$hidden`, listed or not. The
+list covers a guest's `name` and `email` too.
 
 ### Host user schema
 

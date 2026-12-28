@@ -70,7 +70,9 @@ or integration identity. A posted `tenant_id` does not select the account.
 
 Package API tokens retain their issuing tenant. The opaque token lookup establishes
 that tenant before loading its owner, then rechecks membership, expiry and abilities.
-A conflicting account selected by the host is rejected. Mobile registration and
+A conflicting account selected by the host is rejected. On the mobile knowledge
+base, where the token is optional, a conflicting or unusable token is ignored
+instead and the account must come from the host. Mobile registration and
 automatic creation of new host identities are unavailable in tenant mode; provision
 host accounts and users through the host application.
 

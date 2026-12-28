@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
 /**
- * Maps an SSO identity to a host user: match by email (case-insensitive),
+ * Maps an SSO identity to a host user: match by email (case-insensitive,
+ * refused when it matches more than one),
  * create one only when escalated.sso.create_users is on, and replace the
  * user's Escalated roles with the asserted role when roles & permissions and
  * escalated.sso.sync_roles are both on. SSO never touches the host's admin
@@ -28,8 +29,15 @@ class SsoUserResolver
     {
         $email = $identity['email'];
 
+        // From the write connection, so an account or email changed a moment
+        // ago is seen.
+        $matches = Escalated::userQuery()->useWritePdo()->whereRaw('LOWER(email) = ?', [Str::lower($email)])->limit(2)->get();
+        if ($matches->count() > 1) {
+            throw new SsoException("SSO refused: more than one user has the email [{$email}] in different letter case.");
+        }
+
         /** @var Model|null $user */
-        $user = Escalated::userQuery()->whereRaw('LOWER(email) = ?', [Str::lower($email)])->first();
+        $user = $matches->first();
 
         if (! $user) {
             if (! config('escalated.sso.create_users', false)) {

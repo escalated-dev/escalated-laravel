@@ -1,12 +1,14 @@
 <?php
 
 use Escalated\Laravel\Enums\TicketStatus;
+use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Notifications\NewTicketNotification;
 use Escalated\Laravel\Notifications\TicketReplyNotification;
 use Escalated\Laravel\Notifications\TicketStatusChangedNotification;
+use Escalated\Laravel\Services\InboundEmailService;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
@@ -103,6 +105,27 @@ it('mails the guest, never the shared guest account, in guest_user mode', functi
     Notification::assertSentOnDemandTimes(TicketReplyNotification::class, 1);
     Notification::assertSentOnDemand(TicketReplyNotification::class, mailedTo('gina@example.com'));
     Notification::assertSentOnDemand(TicketStatusChangedNotification::class, mailedTo('gina@example.com'));
+});
+
+it('never notifies the shared guest account about mail from an unidentified sender', function () {
+    $shared = $this->createTestUser(['name' => 'Guest Submissions', 'email' => 'guests@example.com']);
+    EscalatedSettings::set('guest_policy_mode', 'guest_user');
+    EscalatedSettings::set('guest_policy_user_id', (string) $shared->id);
+    $agent = $this->createAgent();
+
+    $ticket = app(InboundEmailService::class)->process(new InboundMessage(
+        fromEmail: '', fromName: 'jane@example.org, bob@example.com', toEmail: 'support@example.com',
+        subject: 'Hi', bodyText: 'Hello', bodyHtml: null,
+    ))->ticket;
+    guestReply($ticket);
+    $ticket->addReply($agent, 'We are on it.');
+    $ticket->markResolved($agent);
+
+    Notification::assertNothingSentTo($shared);
+    Notification::assertSentOnDemandTimes(NewTicketNotification::class, 0);
+    expect($ticket->requester_id)->toBeNull()
+        ->and($ticket->isGuest())->toBeTrue()
+        ->and($ticket->requester_name)->toBe('jane@example.org, bob@example.com');
 });
 
 it('notifies a signed-in requester once, not again at their guest address', function () {

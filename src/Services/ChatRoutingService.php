@@ -6,82 +6,111 @@ use Escalated\Laravel\Enums\ChatSessionStatus;
 use Escalated\Laravel\Enums\ChatStatus;
 use Escalated\Laravel\Enums\RoutingStrategy;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Events\TicketUpdated;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Scopes\TicketChildVisibilityScope;
+use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
+use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\StaffDirectory;
 use Illuminate\Database\Eloquent\Model;
 
 class ChatRoutingService
 {
     /**
-     * Find an available agent, optionally scoped to a department.
+     * Find an online staff member under the chat limit, optionally by a
+     * department's routing rule. With a ticket, only one who can see it.
      */
-    public function findAvailableAgent(?int $departmentId = null): ?Model
+    public function findAvailableAgent(?int $departmentId = null, ?Ticket $ticket = null): ?Model
     {
         $rule = $this->getRoutingRule($departmentId);
         $maxConcurrent = $rule?->max_concurrent_per_agent ?? 5;
         $strategy = $rule?->routing_strategy ?? RoutingStrategy::RoundRobin;
 
-        $onlineProfiles = AgentProfile::where('chat_status', ChatStatus::Online->value)->get();
-
-        if ($onlineProfiles->isEmpty()) {
+        if ($strategy === RoutingStrategy::ManualQueue) {
             return null;
         }
 
-        $userModel = Escalated::userModel();
-
-        // Filter by department if needed
-        $agentIds = $onlineProfiles->pluck('user_id')->toArray();
-
-        if ($departmentId) {
-            // Only include agents that belong to the department (via ticket assignments)
-            // In practice this could use a department_agents pivot; for now we keep it simple
-        }
-
-        // Filter out agents at capacity
-        $availableAgentIds = [];
-        foreach ($agentIds as $agentId) {
-            if ($this->getAgentChatCount($agentId) < $maxConcurrent) {
-                $availableAgentIds[] = $agentId;
+        $chats = [];
+        foreach (AgentProfile::where('chat_status', ChatStatus::Online->value)->pluck('user_id') as $agentId) {
+            $count = $this->getAgentChatCount($agentId);
+            if ($count < $maxConcurrent) {
+                $chats[$agentId] = $count;
             }
         }
 
-        if (empty($availableAgentIds)) {
+        if ($chats === []) {
             return null;
         }
 
-        return match ($strategy) {
-            RoutingStrategy::LeastBusy => $this->findLeastBusyAgent($availableAgentIds, $userModel),
-            RoutingStrategy::RoundRobin => $this->findRoundRobinAgent($availableAgentIds, $userModel),
-            RoutingStrategy::SkillBased => $this->findRoundRobinAgent($availableAgentIds, $userModel),
-            RoutingStrategy::AutoAssign => Escalated::userQuery()->whereIn('id', $availableAgentIds)->first(),
-            RoutingStrategy::ManualQueue => null,
-        };
+        // In the strategy's order, take the first who may have the chat.
+        foreach ($this->rankAgents($strategy, $chats) as $agentId) {
+            $agent = Escalated::findUser($agentId);
+
+            if ($agent && ($ticket ? app(AssignmentService::class)->canTake($agent, $ticket) : StaffDirectory::includes($agent))) {
+                return $agent;
+            }
+        }
+
+        return null;
     }
 
     /**
-     * Evaluate routing rules and assign an agent if possible.
+     * Evaluate routing rules and assign an agent if possible. The chat stays
+     * waiting when nobody may take it.
      */
     public function evaluateRouting(ChatSession $session): void
     {
-        $rule = $this->getRoutingRule($session->ticket->department_id ?? null);
+        if ($this->route($session)) {
+            TicketUpdated::dispatch($session->ticket);
+        }
+    }
 
-        $strategy = $rule?->routing_strategy ?? RoutingStrategy::RoundRobin;
+    /**
+     * evaluateRouting() without announcing the ticket, for a caller that does.
+     * Returns whether the ticket got another agent.
+     */
+    public function route(ChatSession $session): bool
+    {
+        $changed = false;
 
-        if ($strategy === RoutingStrategy::ManualQueue) {
-            return;
+        try {
+            // The agent is picked for the ticket as stored now, and both stay
+            // locked until the chat is theirs.
+            $ticket = Escalated::db()->transaction(function () use ($session, &$changed) {
+                $changed = false;
+                [$ticket, $current] = $session->lockWithTicket();
+                if (! $ticket || $current?->status !== ChatSessionStatus::Waiting) {
+                    return null;
+                }
+
+                $agent = $this->findAvailableAgent($ticket->department_id, $ticket);
+                if (! $agent) {
+                    return null;
+                }
+
+                $ticket->fill(['assigned_to' => $agent->getKey()]);
+                $changed = $ticket->isDirty();
+                if (! Ticket::withoutUpdatedEvent(fn () => $ticket->save()) || ! $current->claim($agent->getKey())) {
+                    throw new InvalidAssigneeException('The chat could not be given to this agent.');
+                }
+
+                return $ticket;
+            }, 3);
+        } catch (InvalidAssigneeException) {
+            // Refused by a model observer.
+            return false;
         }
 
-        $agent = $this->findAvailableAgent($session->ticket->department_id ?? null);
-
-        if ($agent) {
-            $session->update([
-                'agent_id' => $agent->id,
-                'status' => ChatSessionStatus::Active,
-            ]);
-
-            $session->ticket->update(['assigned_to' => $agent->id]);
+        if ($ticket) {
+            $session->refresh();
+            // The signed-in agent may not see a ticket they just moved.
+            $session->setRelation('ticket', $ticket);
         }
+
+        return $changed;
     }
 
     /**
@@ -117,49 +146,48 @@ class ChatRoutingService
     }
 
     /**
-     * Get the number of active chat sessions for a specific agent.
+     * Get the number of active chat sessions for a specific agent, including
+     * chats the signed-in user may not see but not those of deleted tickets.
      */
     public function getAgentChatCount(int|string $agentId): int
     {
-        return ChatSession::active()->forAgent($agentId)->count();
+        return ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)
+            ->whereHas('ticket', fn ($query) => $query->withoutGlobalScope(TicketVisibilityScope::class))
+            ->active()->forAgent($agentId)->count();
     }
 
-    protected function findLeastBusyAgent(array $agentIds, string $userModel): ?Model
+    /**
+     * The agents in the order the strategy offers them the chat.
+     *
+     * @param  array<int|string, int>  $chats  agent id => active chats
+     * @return list<int|string>
+     */
+    protected function rankAgents(RoutingStrategy $strategy, array $chats): array
     {
-        $leastBusyId = null;
-        $minCount = PHP_INT_MAX;
+        if ($strategy === RoutingStrategy::LeastBusy) {
+            asort($chats);
 
-        foreach ($agentIds as $agentId) {
-            $count = $this->getAgentChatCount($agentId);
-            if ($count < $minCount) {
-                $minCount = $count;
-                $leastBusyId = $agentId;
-            }
+            return array_keys($chats);
         }
 
-        return $leastBusyId ? Escalated::findUser($leastBusyId) : null;
-    }
+        $agentIds = array_keys($chats);
 
-    protected function findRoundRobinAgent(array $agentIds, string $userModel): ?Model
-    {
-        // Find agent who was last assigned a chat the longest ago
-        $lastAssigned = ChatSession::whereIn('agent_id', $agentIds)
+        if ($strategy === RoutingStrategy::AutoAssign) {
+            sort($agentIds);
+
+            return $agentIds;
+        }
+
+        // Round robin: agents who never had a chat, then the one whose last
+        // chat is the longest ago.
+        $lastAssigned = ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)
+            ->whereIn('agent_id', $agentIds)
             ->orderByDesc('created_at')
             ->pluck('agent_id')
             ->unique()
             ->values()
-            ->toArray();
+            ->all();
 
-        // Find agents who have never been assigned (prefer them first)
-        $neverAssigned = array_diff($agentIds, $lastAssigned);
-
-        if (! empty($neverAssigned)) {
-            return Escalated::findUser(reset($neverAssigned));
-        }
-
-        // Pick the agent who was assigned longest ago (last in the recent list)
-        $leastRecent = collect($lastAssigned)->intersect($agentIds)->last();
-
-        return $leastRecent ? Escalated::findUser($leastRecent) : Escalated::findUser(reset($agentIds));
+        return [...array_diff($agentIds, $lastAssigned), ...array_reverse($lastAssigned)];
     }
 }

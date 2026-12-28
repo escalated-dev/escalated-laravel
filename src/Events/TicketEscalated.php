@@ -31,12 +31,12 @@ class TicketEscalated implements ShouldBroadcastNow
         return 'ticket.escalated';
     }
 
+    /** The requester can join the ticket's channel: no staff ids or internal reasons. */
     public function broadcastWith(): array
     {
         return [
             'ticket_id' => $this->ticket->id,
             'reference' => $this->ticket->reference,
-            'reason' => $this->reason,
             'status' => $this->ticket->status?->value ?? $this->ticket->status,
         ];
     }
