@@ -32,7 +32,7 @@ All notable changes to this project will be documented in this file.
 - Security: two-factor also covers SDK plugin pages and endpoints, and the private broadcast channels.
 - Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
 - Security: two-factor and recovery codes work once, also for simultaneous requests.
-- Security: turning two-factor off needs an authenticator or recovery code.
+- Security: turning two-factor off needs an authenticator or recovery code. Refused codes are no longer kept in the session.
 - Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
 - Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
 - Signed-in mobile requests are rate limited per token instead of per IP. Mobile registration fires Laravel's `Registered` event.

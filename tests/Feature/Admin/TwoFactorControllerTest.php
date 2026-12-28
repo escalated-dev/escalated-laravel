@@ -110,6 +110,26 @@ describe('disabling two-factor', function () {
         expect($this->twoFactor->fresh())->not->toBeNull();
     });
 
+    it('does not use up the code when the removal fails', function () {
+        TwoFactor::deleting(fn () => throw new RuntimeException('stopped'));
+
+        ($this->disable)(['recovery_code' => 'CODE-1'])->assertStatus(500);
+
+        expect($this->twoFactor->fresh()->recovery_codes)->toBe(['CODE-1', 'CODE-2']);
+    });
+
+    it('keeps refused codes out of the session', function (string $route, array $data) {
+        $this->actingAs($this->admin)
+            ->withSession($route === 'escalated.admin.two-factor.disable' ? [TwoFactorSession::KEY => (string) $this->admin->getKey()] : [])
+            ->post(route($route), $data + ['other' => 'kept'])
+            ->assertSessionHasErrors(array_key_first($data));
+
+        expect(session('_old_input'))->toBe(['other' => 'kept']);
+    })->with(['escalated.admin.two-factor.disable', 'escalated.two-factor.verify'])->with([
+        'recovery code in the wrong field' => [['code' => 'AAAA1111-BBBB2222']],
+        'wrong recovery code' => [['recovery_code' => 'AAAA1111-BBBB2222']],
+    ]);
+
     it('limits the attempts', function () {
         foreach (range(1, 5) as $i) {
             ($this->disable)(['recovery_code' => 'WRONG'])->assertRedirect();
