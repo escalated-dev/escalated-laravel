@@ -5,6 +5,7 @@ use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
+use Illuminate\Foundation\Auth\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
@@ -247,6 +248,21 @@ class ContractorUser extends TestUser
 it('checks the owner as the class the token names', function () {
     $contractor = ContractorUser::findOrFail(adminUser()->id);
     $token = ApiToken::createToken($contractor, 'Contractor', ['customer'])['token'];
+
+    $this->actingAs(adminUser())
+        ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
+});
+
+/** Signs in to the host too, but is not the configured user model. */
+class PartnerUser extends User
+{
+    protected $table = 'users';
+}
+
+it('adds no abilities to a token of another kind of user', function () {
+    $partner = PartnerUser::findOrFail(adminUser()->id);
+    $token = ApiToken::createToken($partner, 'Partner', ['customer'])['token'];
 
     $this->actingAs(adminUser())
         ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])

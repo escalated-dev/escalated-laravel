@@ -604,3 +604,23 @@ it('keeps a new account verified when the host verifies it on creation', functio
 
     expect(TestUser::where('email', 'new@example.com')->firstOrFail()->email_verified_at)->not->toBeNull();
 });
+
+it('marks a changed email unverified when the verification date was not loaded', function () {
+    $user = mobileRefreshUser();
+    $user->forceFill(['email_verified_at' => now()])->save();
+    $headers = mobileProfileHeaders($user);
+    TestUser::addGlobalScope('partial', fn ($query) => $query->select(['id', 'name', 'email', 'password']));
+    TestUser::updated(fn (TestUser $user) => $user->setRawAttributes((array) DB::table('users')->find($user->getKey())));
+
+    try {
+        $this->putJson('/support/api/v1/mobile/auth/profile', [
+            'email' => 'changed@example.com', 'current_password' => 'password123',
+        ], $headers)->assertOk();
+    } finally {
+        TestUser::clearBootedModels();
+        TestUser::setAllGlobalScopes(array_diff_key(TestUser::getAllGlobalScopes(), [TestUser::class => true]));
+    }
+
+    $row = DB::table('users')->find($user->id);
+    expect($row->email)->toBe('changed@example.com')->and($row->email_verified_at)->toBeNull();
+});

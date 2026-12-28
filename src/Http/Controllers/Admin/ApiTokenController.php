@@ -9,7 +9,6 @@ use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\StaffAccess;
 use Escalated\Laravel\Tenancy\TenantContext;
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -129,12 +128,12 @@ class ApiTokenController extends Controller
      */
     protected function ensureMayActAs(Request $request, mixed $owner, string $field): void
     {
-        if ($owner instanceof Model) {
-            // Of the owner's own class, among the users this tenant may see.
-            $owner = $owner->newQuery()->useWritePdo()
+        // Of the owner's own class, among the users this tenant may see.
+        $owner = is_a($owner, Escalated::userModel())
+            ? $owner->newQuery()->useWritePdo()
                 ->withGlobalScope('escalated_host_visibility', fn ($query) => app(TenantContext::class)->scopeHost($query))
-                ->find($owner->getKey());
-        }
+                ->find($owner->getKey())
+            : null;
         if (! StaffAccess::isStaff($owner)) {
             throw ValidationException::withMessages([$field => 'API tokens can only be given to staff.']);
         }
