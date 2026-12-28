@@ -64,15 +64,13 @@ class MacroService
      * The user is checked against the ticket as it is now. A macro is one
      * operation on a ticket they may change, so moving it to a department they
      * cannot see does not refuse the actions after the move. An assignee is
-     * checked against the department the macro leaves the ticket in.
+     * checked against the ticket as the actions before the assignment leave it.
      */
     protected function authorize(Macro $macro, Ticket $ticket, Ticketable $causer): void
     {
         $gate = Gate::forUser($causer);
         $granted = AccessFeatures::rolesPermissions() ? CheckPermission::userPermissions($causer->getKey()) : null;
         $status = $ticket->status;
-        $assignees = [];
-        $departmentId = null;
 
         foreach ($macro->actions as $action) {
             $type = (string) ($action['type'] ?? '');
@@ -98,15 +96,20 @@ class MacroService
                     $gate->authorize('close', $ticket);
                 }
                 $status = $next;
-            } elseif ($type === 'assign') {
-                $assignees[] = $value;
-            } elseif ($type === 'department') {
-                $departmentId = (int) $value;
             }
         }
 
-        foreach ($assignees as $agentId) {
-            $this->assignmentService->ensureAssignableByDriver($ticket, $agentId, $departmentId);
+        $projected = clone $ticket;
+        foreach ($this->ordered($macro->actions) as $action) {
+            $value = $action['value'] ?? null;
+
+            match ($action['type'] ?? null) {
+                'status' => $projected->status = TicketStatus::from($value),
+                'priority' => $projected->priority = TicketPriority::from($value),
+                'department' => $projected->unsetRelation('department')->department_id = (int) $value,
+                'assign' => $this->assignmentService->ensureAssignableByDriver($projected, $value),
+                default => null,
+            };
         }
     }
 

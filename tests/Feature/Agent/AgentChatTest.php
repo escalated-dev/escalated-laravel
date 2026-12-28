@@ -16,6 +16,7 @@ use Escalated\Laravel\Events\ChatStarted;
 use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
 use Escalated\Laravel\Events\TicketUpdated;
+use Escalated\Laravel\Exceptions\InvalidAssigneeException;
 use Escalated\Laravel\Http\Controllers\Agent\ChatController;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
@@ -24,6 +25,8 @@ use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\ChatRoutingService;
+use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Support\RoutePermissions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
@@ -455,3 +458,98 @@ it('counts every chat of the agents a transferred chat may go to', function (str
     'least busy' => ['least_busy', 5],
     'last chat' => ['round_robin', 5],
 ]);
+
+it('routes a chat transferred twice only in the department it ends up in', function () {
+    config(['escalated.visibility' => 'department']);
+    [$from, $first, $last] = Department::factory()->count(3)->create();
+    $owner = $this->createAgent();
+    $from->agents()->attach($owner);
+    foreach ([$first, $last] as $n => $department) {
+        $agents[$n] = $this->createAgent(['email' => "agent{$n}@example.com"]);
+        $department->agents()->attach($agents[$n]);
+        AgentProfile::forUser($agents[$n]->id)->update(['chat_status' => ChatStatus::Online]);
+    }
+    $session = liveChat(['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active], ['department_id' => $from->id, 'assigned_to' => $owner->id]);
+    $this->actingAs($owner);
+    // Each request loads the chat for itself.
+    $copies = [ChatSession::with('ticket')->find($session->id), ChatSession::with('ticket')->find($session->id)];
+
+    Escalated::db()->transaction(function () use ($copies, $first, $last) {
+        app(ChatSessionService::class)->transferChat($copies[0], null, $first->id);
+        app(ChatSessionService::class)->transferChat($copies[1], null, $last->id);
+    });
+
+    $ticket = Ticket::withoutGlobalScopes()->find($session->ticket_id);
+    expect(ChatSession::withoutGlobalScopes()->find($session->id)->agent_id)->toBe($agents[1]->id)
+        ->and($ticket->only(['department_id', 'assigned_to']))->toBe(['department_id' => $last->id, 'assigned_to' => $agents[1]->id]);
+});
+
+it('checks who accepts a chat against the ticket as it is stored now', function () {
+    config(['escalated.visibility' => 'department']);
+    [$mine, $other] = Department::factory()->count(2)->create();
+    $agent = $this->createAgent();
+    $mine->agents()->attach($agent);
+    $session = liveChat([], ['department_id' => $mine->id, 'assigned_to' => null]);
+    $this->actingAs($agent);
+    $stale = ChatSession::with('ticket')->find($session->id);
+    Ticket::withoutGlobalScopes()->whereKey($session->ticket_id)->toBase()->update(['department_id' => $other->id]);
+
+    expect(fn () => app(ChatSessionService::class)->acceptChat($stale, $agent->id))->toThrow(InvalidAssigneeException::class);
+
+    $stored = ChatSession::withoutGlobalScopes()->find($session->id);
+    expect($stored->status)->toBe(ChatSessionStatus::Waiting)->and($stored->agent_id)->toBeNull();
+    Event::assertNotDispatched(ChatAssigned::class);
+});
+
+it('announces an accepted chat after the chat and the ticket are both saved', function () {
+    $agent = $this->createAgent();
+    $session = liveChat([], ['assigned_to' => null]);
+    $level = Escalated::db()->transactionLevel();
+    $seen = [];
+    Event::listen(TicketUpdated::class, function (TicketUpdated $event) use (&$seen, $session) {
+        $seen[] = [$event->ticket->assigned_to, $session->fresh()->agent_id, Escalated::db()->transactionLevel()];
+    });
+
+    $this->actingAs($agent)->postJson(route('escalated.agent.chat.accept', $session))->assertOk();
+
+    expect($seen)->toBe([[$agent->id, $agent->id, $level]]);
+    Event::assertDispatchedTimes(ChatAssigned::class, 1);
+});
+
+it('keeps nothing of an accept or a transfer when a model refuses to be saved', function (string $action, string $model) {
+    [$from, $to] = Department::factory()->count(2)->create();
+    $owner = $this->createAdmin();
+    $new = $this->createAgent();
+    $before = $action === 'accept'
+        ? ['agent_id' => null, 'status' => ChatSessionStatus::Waiting]
+        : ['agent_id' => $owner->id, 'status' => ChatSessionStatus::Active];
+    $session = liveChat($before, ['department_id' => $from->id, 'assigned_to' => $before['agent_id']]);
+    $model::updating(fn () => false);
+    $updated = 0;
+    Event::listen(TicketUpdated::class, function () use (&$updated) {
+        $updated++;
+    });
+
+    $this->actingAs($owner)
+        ->postJson(route("escalated.agent.chat.{$action}", $session), $action === 'accept' ? [] : ['agent_id' => $new->id, 'department_id' => $to->id])
+        ->assertStatus(422)->assertJsonValidationErrors('session');
+
+    expect($session->fresh()->only(['agent_id', 'status']))->toBe($before)
+        ->and($session->fresh()->ticket->only(['department_id', 'assigned_to']))->toBe(['department_id' => $from->id, 'assigned_to' => $before['agent_id']])
+        ->and($updated)->toBe(0);
+    Event::assertNotDispatched(ChatAssigned::class);
+    Event::assertNotDispatched(ChatTransferred::class);
+})->with([
+    'accept, ticket' => ['accept', Ticket::class],
+    'transfer, ticket' => ['transfer', Ticket::class],
+    'transfer, chat' => ['transfer', ChatSession::class],
+]);
+
+it('does not count the chat of a deleted ticket against an agent', function () {
+    $agent = $this->createAgent();
+    $deleted = liveChat(['agent_id' => $agent->id, 'status' => ChatSessionStatus::Active]);
+    liveChat(['agent_id' => $agent->id, 'status' => ChatSessionStatus::Active]);
+    $deleted->ticket->delete();
+
+    expect(app(ChatRoutingService::class)->getAgentChatCount($agent->id))->toBe(1);
+});

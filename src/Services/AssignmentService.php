@@ -37,10 +37,10 @@ class AssignmentService
      *
      * @throws InvalidAssigneeException
      */
-    public function ensureAssignableByDriver(Ticket $ticket, int|string $agentId, int|string|null $departmentId = null): void
+    public function ensureAssignableByDriver(Ticket $ticket, int|string $agentId): void
     {
         if (! $this->manager->driver() instanceof CloudDriver) {
-            $this->ensureAssignable($ticket, $agentId, $departmentId);
+            $this->ensureAssignable($ticket, $agentId);
         }
     }
 

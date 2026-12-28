@@ -18,8 +18,8 @@ All notable changes to this project will be documented in this file.
 - Ticket lists return at most 100 tickets per page.
 - Unsnoozing a ticket keeps a status set while it was snoozed.
 - A waiting chat goes to one agent when two accept it at once.
-- Transferring a chat saves the department, the agent and the chat together, and sends one ticket update for them.
-- Automatic assignment and chat routing count all of an agent's tickets and chats, including ones the signed-in user cannot see.
+- Accepting or transferring a chat saves the chat and its ticket together and sends one ticket update, or answers 422 and changes nothing when either cannot be saved.
+- Automatic assignment and chat routing count all of an agent's tickets and chats, including ones the signed-in user cannot see. Chats of deleted tickets no longer count.
 - Snoozing a ticket from the admin panel works again.
 
 ### Fixed

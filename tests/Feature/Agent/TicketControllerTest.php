@@ -733,3 +733,28 @@ it('leaves out links to tickets that are deleted or outside the agent\'s departm
         ->assertJsonCount(2, 'links')
         ->assertJsonMissing(['ticket' => null]);
 });
+
+it('checks a macro assignee against the ticket as the actions before the assignment leave it', function (string $type, string $value) {
+    [$from, $to] = Department::factory()->count(2)->create();
+    $admin = $this->createAdmin();
+    $agent = $this->createAgent();
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && $user->is($agent)
+        && ($arguments[0] ?? null) instanceof Ticket && $arguments[0]->{$type}->value === $value ? false : null);
+    $ticket = Ticket::factory()->create(['department_id' => null, 'priority' => 'low', 'status' => 'open', 'assigned_to' => null]);
+    $ticket->updateQuietly(['department_id' => $from->id]);
+    $apply = fn (array $actions) => $this->actingAs($admin)->post(route('escalated.agent.tickets.macro', $ticket->reference), [
+        'macro_id' => Macro::create(['name' => 'Hand over', 'actions' => $actions, 'is_shared' => true, 'created_by' => $admin->id])->id,
+    ]);
+    $assign = ['type' => 'assign', 'value' => $agent->id];
+    $change = ['type' => $type, 'value' => $value];
+    $move = ['type' => 'department', 'value' => $to->id];
+
+    $apply([$assign, $change, $move])->assertSessionHasErrors('agent_id');
+    expect($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $from->id, 'assigned_to' => null])
+        ->and($ticket->fresh()->{$type}->value)->not->toBe($value);
+
+    // A change after the assignment is the macro author's choice.
+    $apply([$assign, $move, $change])->assertSessionHasNoErrors();
+    expect($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $to->id, 'assigned_to' => $agent->id])
+        ->and($ticket->fresh()->{$type}->value)->toBe($value);
+})->with(['priority' => ['priority', 'high'], 'status' => ['status', 'in_progress']]);

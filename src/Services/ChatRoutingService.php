@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatRoutingRule;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Scopes\TicketChildVisibilityScope;
+use Escalated\Laravel\Models\Scopes\TicketVisibilityScope;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Support\StaffDirectory;
 use Illuminate\Database\Eloquent\Model;
@@ -108,11 +109,13 @@ class ChatRoutingService
 
     /**
      * Get the number of active chat sessions for a specific agent, including
-     * chats the signed-in user may not see.
+     * chats the signed-in user may not see but not those of deleted tickets.
      */
     public function getAgentChatCount(int|string $agentId): int
     {
-        return ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)->active()->forAgent($agentId)->count();
+        return ChatSession::withoutGlobalScope(TicketChildVisibilityScope::class)
+            ->whereHas('ticket', fn ($query) => $query->withoutGlobalScope(TicketVisibilityScope::class))
+            ->active()->forAgent($agentId)->count();
     }
 
     /**

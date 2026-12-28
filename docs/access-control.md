@@ -38,7 +38,8 @@ role.
   each of its actions: `ticket.assign` to assign, `ticket.close` to resolve,
   close or reopen, `reply.create` to reply and `reply.create_internal` to add a
   note. If one is missing, the macro changes nothing. The same goes for an
-  assignee who cannot see the ticket in the department the macro moves it to.
+  assignee who cannot see the ticket as the actions before the assignment leave
+  it. An assignment runs after the macro's last department change.
 - Creating a macro needs `macro.create`, plus `macro.manage` when it is shared.
   A request that leaves `is_shared` out creates a shared macro.
 - A reply needs `reply.create` and an internal note `reply.create_internal`,
