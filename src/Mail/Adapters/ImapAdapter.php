@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Mail\Adapters;
 
 use Escalated\Laravel\Exceptions\MailboxBusyException;
+use Escalated\Laravel\Exceptions\MailboxLostException;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MailboxLock;
 use Escalated\Laravel\Mail\SenderAuthentication;
@@ -60,6 +61,9 @@ class ImapAdapter implements InboundAdapter
             });
         } catch (MailboxBusyException) {
             Log::info('Escalated: The IMAP mailbox is still being polled by another run.');
+        } catch (MailboxLostException) {
+            // Those taken so far are marked read, so they must be returned.
+            Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
         }
 
         return $messages;
@@ -79,6 +83,7 @@ class ImapAdapter implements InboundAdapter
      * @return int How many messages were unread.
      *
      * @throws MailboxBusyException When another run is polling the mailbox.
+     * @throws MailboxLostException When the run stopped early because it lost the mailbox.
      */
     public function poll(callable $handle, ?int $limit = null): int
     {
@@ -104,11 +109,10 @@ class ImapAdapter implements InboundAdapter
 
             foreach (array_slice($unread, 0, $limit) as $uid) {
                 if (! $lock->renew()) {
-                    Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
-                    break;
+                    throw new MailboxLostException('The poll lost its hold on the mailbox and stopped early.');
                 }
 
-                $mailboxId = rescue(fn () => $this->mailboxId($connection, $uid), report: false);
+                $mailboxId = $this->mailboxId($connection, $uid);
                 $message = $error = null;
                 try {
                     $message = $this->parseImapMessage($connection, $uid)
@@ -119,8 +123,7 @@ class ImapAdapter implements InboundAdapter
 
                 // The download may have been slow, so check again.
                 if (! $lock->renew()) {
-                    Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
-                    break;
+                    throw new MailboxLostException('The poll lost its hold on the mailbox and stopped early.');
                 }
 
                 if ($handle($message, $error, $mailboxId)) {
@@ -190,12 +193,16 @@ class ImapAdapter implements InboundAdapter
 
     /**
      * The message's UID and the mailbox's UIDVALIDITY, which together name it
-     * for as long as it stays in the mailbox.
+     * for as long as it stays in the mailbox. The UID alone when the server
+     * does not give the UIDVALIDITY.
      */
     protected function mailboxId(mixed $connection, int $uid): string
     {
-        $open = imap_check($connection);
-        $status = $open ? imap_status($connection, $open->Mailbox, SA_UIDVALIDITY) : false;
+        $status = rescue(function () use ($connection) {
+            $open = imap_check($connection);
+
+            return $open ? imap_status($connection, $open->Mailbox, SA_UIDVALIDITY) : false;
+        }, false, report: false);
 
         return "IMAP UID {$uid}".($status ? ", UIDVALIDITY {$status->uidvalidity}" : '');
     }
@@ -238,7 +245,7 @@ class ImapAdapter implements InboundAdapter
             return null;
         }
 
-        $rawHeaders = imap_fetchheader($connection, $uid, FT_UID);
+        $rawHeaders = $this->downloaded(imap_fetchheader($connection, $uid, FT_UID));
 
         // Extract sender
         $sender = $this->sender($header);
@@ -258,14 +265,12 @@ class ImapAdapter implements InboundAdapter
         $headers = $this->parseRawHeaders($rawHeaders);
 
         // Extract body
-        $structure = imap_fetchstructure($connection, $uid, FT_UID);
+        $structure = $this->downloaded(imap_fetchstructure($connection, $uid, FT_UID));
         $bodyText = null;
         $bodyHtml = null;
         $attachments = [];
 
-        if ($structure) {
-            $this->parseStructure($connection, $uid, $structure, '', $bodyText, $bodyHtml, $attachments);
-        }
+        $this->parseStructure($connection, $uid, $structure, '', $bodyText, $bodyHtml, $attachments);
 
         return new InboundMessage(
             fromEmail: $sender['email'],
@@ -281,6 +286,12 @@ class ImapAdapter implements InboundAdapter
             attachments: $attachments,
             authentication: $this->authentication($rawHeaders),
         );
+    }
+
+    /** The result of a download, which the IMAP functions give as false when it failed. */
+    private function downloaded(mixed $result): mixed
+    {
+        return $result !== false ? $result : throw new \RuntimeException('The message could not be downloaded completely.');
     }
 
     /**
@@ -410,9 +421,9 @@ class ImapAdapter implements InboundAdapter
         }
 
         // Fetch the part content. FT_PEEK leaves the message unread.
-        $content = $partNumber
+        $content = $this->downloaded($partNumber
             ? imap_fetchbody($connection, $uid, $partNumber, FT_UID | FT_PEEK)
-            : imap_body($connection, $uid, FT_UID | FT_PEEK);
+            : imap_body($connection, $uid, FT_UID | FT_PEEK));
 
         // Decode based on encoding
         $content = $this->decodePartContent($content, $structure->encoding ?? 0);

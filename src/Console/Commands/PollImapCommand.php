@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Console\Commands;
 
 use Escalated\Laravel\Exceptions\MailboxBusyException;
+use Escalated\Laravel\Exceptions\MailboxLostException;
 use Escalated\Laravel\Mail\Adapters\ImapAdapter;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -46,7 +47,12 @@ class PollImapCommand extends Command
             return self::FAILURE;
         }
 
-        $limit = max(1, (int) $this->option('limit'));
+        $limit = filter_var($this->option('limit'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($limit === false) {
+            $this->error('--limit must be a whole number of 1 or more.');
+
+            return self::FAILURE;
+        }
         $dryRun = (bool) $this->option('dry-run');
 
         $this->info("Connecting to IMAP server: {$host}...");
@@ -76,6 +82,11 @@ class PollImapCommand extends Command
             $this->info('The mailbox is still being polled by another run. Nothing to do.');
 
             return self::SUCCESS;
+        } catch (MailboxLostException $e) {
+            $this->warn($e->getMessage());
+            $this->warn("Stopped early: {$processed} processed, {$failed} failed. The other messages stay unread for the next run.");
+
+            return self::FAILURE;
         } catch (\Throwable $e) {
             $this->error("Failed to fetch IMAP messages: {$e->getMessage()}");
 

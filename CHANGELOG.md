@@ -16,7 +16,7 @@ All notable changes to this project will be documented in this file.
 - Security: inbound HTML email is reduced to an allowlist of tags, attributes, styles and URL schemes.
 - Security: the sender address is read outside quoted names and comments. A message with several senders is treated as unidentified, on IMAP too.
 - Security: ticket text appears literally in notification emails instead of being read as Markdown.
-- `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY.
+- `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY. It fails with a warning when it loses its hold on the mailbox, rejects a `--limit` below 1, and records a message it could not download completely as failed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
 
 ### Upgrading

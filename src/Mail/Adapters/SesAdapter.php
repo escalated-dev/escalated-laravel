@@ -101,8 +101,9 @@ class SesAdapter implements InboundAdapter
      */
     protected function sender(array $mail): array
     {
-        $listed = $mail['commonHeaders']['from'] ?? null;
-        $listed = implode(', ', array_filter((array) ($listed ?: ($mail['source'] ?? '')), 'is_string'));
+        // An empty list means no known sender; the envelope address is not one.
+        $listed = $mail['commonHeaders']['from'] ?? $mail['source'] ?? '';
+        $listed = implode(', ', array_filter((array) $listed, 'is_string'));
         $sender = AddressParser::sender($listed);
 
         $received = [];

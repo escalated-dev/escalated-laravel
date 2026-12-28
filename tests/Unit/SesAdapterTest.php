@@ -256,7 +256,7 @@ it('parses notification without raw content', function () {
     expect($message->bodyHtml)->toBeNull();
 });
 
-it('takes the sender only when the From header names one mailbox', function (array $from, ?array $received, string $email) {
+it('takes the sender only when the From header names one mailbox', function (?array $from, ?array $received, string $email) {
     $headers = array_map(fn ($value) => ['name' => 'From', 'value' => $value], $received ?? []);
     $payload = ['Type' => 'Notification', 'Message' => json_encode([
         'mail' => ['source' => 'bounce@example.org', 'headers' => $headers, 'commonHeaders' => ['from' => $from, 'to' => ['Support <support@test.com>'], 'subject' => 'Hi']],
@@ -274,6 +274,8 @@ it('takes the sender only when the From header names one mailbox', function (arr
     'address in the display name' => [['"<staff@example.com>" <jane@example.org>'], null, 'jane@example.org'],
     'same address in both' => [['Jürgen <jane@example.org>'], ["=?UTF-8?Q?J=C3=BCrgen?=\r\n <Jane@example.org>"], 'jane@example.org'],
     'several listed' => [['staff@example.com', 'jane@example.org'], null, ''],
+    'empty list' => [[], null, ''],
+    'no list' => [null, null, 'bounce@example.org'],
     'two From headers' => [['staff@example.com'], ['staff@example.com', 'jane@example.org'], ''],
     'headers disagree' => [['staff@example.com'], ['jane@example.org'], ''],
 ]);

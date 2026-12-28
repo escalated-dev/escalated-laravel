@@ -53,17 +53,22 @@ function imap_fetch_overview(mixed $connection, string $sequence, int $flags = 0
 
 function imap_fetchheader(mixed $connection, int $number, int $flags = 0): string|false
 {
-    return 'X-Uid: '.meantUid($number, $flags)."\r\n";
+    return $GLOBALS['imapAnswers']['header'] ?? 'X-Uid: '.meantUid($number, $flags)."\r\n";
 }
 
 function imap_fetchstructure(mixed $connection, int $number, int $flags = 0): object|false
 {
-    return (object) ['type' => 0, 'subtype' => 'PLAIN'];
+    return $GLOBALS['imapAnswers']['structure'] ?? (object) ['type' => 0, 'subtype' => 'PLAIN'];
+}
+
+function imap_fetchbody(mixed $connection, int $number, string $section, int $flags = 0): string|false
+{
+    return $GLOBALS['imapAnswers']['parts'][$section];
 }
 
 function imap_body(mixed $connection, int $number, int $flags = 0): string|false
 {
-    return 'Body '.meantUid($number, $flags);
+    return $GLOBALS['imapAnswers']['body'] ?? 'Body '.meantUid($number, $flags);
 }
 
 function imap_setflag_full(mixed $connection, string $sequence, string $flag, int $options = 0): bool
@@ -83,7 +88,7 @@ function imap_check(mixed $connection): object|false
 
 function imap_status(mixed $connection, string $mailbox, int $flags): object|false
 {
-    return $GLOBALS['imapAnswers']['status'];
+    return is_callable($GLOBALS['imapAnswers']['status']) ? $GLOBALS['imapAnswers']['status']() : $GLOBALS['imapAnswers']['status'];
 }
 
 function imap_mime_header_decode(string $string): array
@@ -95,7 +100,7 @@ afterEach(function () {
     unset($GLOBALS['imapAnswers']);
 });
 
-it('names a mailbox message by its UID and UIDVALIDITY', function (object|false $status, string $expected) {
+it('names a mailbox message by its UID and UIDVALIDITY', function (mixed $status, string $expected) {
     $GLOBALS['imapAnswers'] = ['status' => $status];
 
     $id = (fn () => $this->mailboxId(true, 42))->call(new ImapAdapter);
@@ -104,6 +109,7 @@ it('names a mailbox message by its UID and UIDVALIDITY', function (object|false 
 })->with([
     'both' => [(object) ['uidvalidity' => 1700000000], 'IMAP UID 42, UIDVALIDITY 1700000000'],
     'no UIDVALIDITY' => [false, 'IMAP UID 42'],
+    'status lookup fails' => [fn () => throw new \ErrorException('imap_status(): connection lost'), 'IMAP UID 42'],
 ]);
 
 it('reads and marks the same messages when another client removes one meanwhile', function () {
@@ -128,6 +134,37 @@ it('reads and marks the same messages when another client removes one meanwhile'
         ['IMAP UID 12, UIDVALIDITY 7', 'Second', 'Body 12', '12', '<12@example.org>', null],
         ['IMAP UID 13, UIDVALIDITY 7', 'Third', 'Body 13', '13', '<13@example.org>', null],
     ])->and($GLOBALS['imapAnswers']['seen'])->toBe([10, 11, 12, 13]);
+});
+
+it('hands over a message it could not download completely as unreadable', function (array $answers) {
+    config(['escalated.inbound_email.imap' => ['host' => 'imap.example.com', 'username' => 'support', 'password' => 'secret']]);
+    $GLOBALS['imapAnswers'] = ['messages' => [11 => 'First'], 'status' => false, ...$answers];
+
+    $read = [];
+    (new ImapAdapter)->poll(function ($message, $error, $id) use (&$read) {
+        $read[] = [$id, $message, $error?->getMessage()];
+
+        return false;
+    });
+
+    expect($read)->toBe([['IMAP UID 11', null, 'The message could not be downloaded completely.']]);
+})->with([
+    'header' => [['header' => false]],
+    'structure' => [['structure' => false]],
+    'body' => [['body' => false]],
+    'attachment' => [['parts' => ['1' => 'Hello', '2' => false], 'structure' => (object) ['parts' => [
+        (object) ['type' => 0, 'subtype' => 'PLAIN'],
+        (object) ['type' => 3, 'subtype' => 'PDF', 'disposition' => 'attachment', 'dparameters' => [(object) ['attribute' => 'filename', 'value' => 'a.pdf']]],
+    ]]]],
+]);
+
+it('reads a message with an empty body', function () {
+    config(['escalated.inbound_email.imap' => ['host' => 'imap.example.com', 'username' => 'support', 'password' => 'secret']]);
+    $GLOBALS['imapAnswers'] = ['messages' => [11 => 'First'], 'status' => false, 'body' => '', 'seen' => []];
+
+    $messages = (new ImapAdapter)->fetchMessages();
+
+    expect($messages)->toHaveCount(1)->and($messages[0]->bodyText)->toBe('');
 });
 
 it('takes the sender only from a From header with one mailbox', function (array $header, array $expected) {

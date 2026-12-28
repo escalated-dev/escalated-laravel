@@ -145,12 +145,17 @@ the outcome in `escalated_inbound_emails`, a failed one included, so one bad
 message is not tried forever. To try it again, mark it unread in the mailbox.
 For a message that could not be read, `error_message` starts with its UID and
 the mailbox's UIDVALIDITY (`IMAP UID 42, UIDVALIDITY 1700000000`), so it can be
-found there. `--dry-run` lists messages and leaves them unread.
+found there. A message whose header, body or attachment could not be downloaded
+counts as one that could not be read. `--dry-run` lists messages and leaves them
+unread. A `--limit` that is not a whole number of 1 or more is an error.
 
 One run at a time polls a mailbox; a run that starts while another is still
-going says so and ends. The hold is kept in the default cache store, so when
-several servers poll the same mailbox they must share that store. A run that
-was killed holds the mailbox for at most 15 minutes.
+going says so and ends successfully. A run that cannot keep its hold on the
+mailbox stops before its next message, prints a warning and exits with a
+failure code; the messages it did not get to stay unread. The hold is kept in
+the default cache store, so when several servers poll the same mailbox they
+must share that store. A run that was killed holds the mailbox for at most 15
+minutes.
 
 Use a store with atomic locks: `redis`, `memcached`, `dynamodb`, `database`
 or `file`. The `storage` store has none, so two runs that start at the same

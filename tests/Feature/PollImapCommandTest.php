@@ -1,5 +1,6 @@
 <?php
 
+use Escalated\Laravel\Exceptions\MailboxLostException;
 use Escalated\Laravel\Mail\Adapters\ImapAdapter;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Models\InboundEmail;
@@ -190,16 +191,56 @@ it('lets another run take over from one that stopped responding', function () {
     $mailbox = mailboxOf(2);
     $second = new MailboxInMemory($mailbox->mailbox);
 
-    $mailbox->poll(function () use ($second) {
+    expect(fn () => $mailbox->poll(function () use ($second) {
         $this->travel(16)->minutes();
         expect($second->fetchMessages())->toHaveCount(2);
 
         return true;
-    });
+    }))->toThrow(MailboxLostException::class);
 
     // The first run no longer holds the mailbox, so it takes nothing more.
     expect($mailbox->fetched)->toBe([1]);
 });
+
+it('fails with a warning when it loses the mailbox before it is done', function () {
+    $mailbox = mailboxOf(2);
+    $this->partialMock(InboundEmailService::class)->shouldReceive('process')->once()->andReturnUsing(function () {
+        $this->travel(16)->minutes();
+
+        return InboundEmail::create(['from_email' => 'a@example.net', 'to_email' => 'b@example.com', 'subject' => 's', 'adapter' => 'imap', 'status' => 'processed']);
+    });
+
+    $this->artisan('escalated:poll-imap')
+        ->expectsOutputToContain('Stopped early: 1 processed, 0 failed')
+        ->assertFailed();
+
+    expect($mailbox->seen)->toBe([1]);
+});
+
+it('returns the messages it already marked read when it loses the mailbox', function () {
+    $mailbox = mailboxOf(2);
+    $slow = new class($mailbox->mailbox) extends MailboxInMemory
+    {
+        protected function markSeen(mixed $connection, int $uid): void
+        {
+            parent::markSeen($connection, $uid);
+            test()->travel(16)->minutes();
+        }
+    };
+
+    expect($slow->fetchMessages())->toHaveCount(1)->and($slow->seen)->toBe([1]);
+});
+
+it('refuses a limit that is not a positive number', function (string $limit) {
+    $mailbox = mailboxOf(2);
+
+    $this->artisan('escalated:poll-imap', ['--limit' => $limit])
+        ->expectsOutputToContain('--limit must be a whole number of 1 or more')
+        ->doesntExpectOutputToContain('Connecting')
+        ->assertFailed();
+
+    expect($mailbox->fetched)->toBe([]);
+})->with(['0', '-1', 'ten', '1.5', '5x', '']);
 
 it('releases the mailbox when a run fails', function () {
     $mailbox = mailboxOf(1);
