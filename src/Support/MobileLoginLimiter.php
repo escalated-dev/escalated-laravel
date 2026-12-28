@@ -67,6 +67,6 @@ class MobileLoginLimiter
 
     private function key(string $kind, string $email, ?string $ip = null): string
     {
-        return "escalated_mobile_login:{$kind}:".hash('sha256', Str::lower($email).'|'.$ip);
+        return "escalated_mobile_login:{$kind}:".hash('sha256', Str::lower($email).'|'.ClientAddress::key($ip));
     }
 }

@@ -749,3 +749,20 @@ it('tries again when the database is locked while it deletes mobile tokens', fun
         $db->beginTransaction();
     }
 });
+
+it('counts an IPv6 client by its network for failed sign-ins and refused tokens', function () {
+    config(['escalated.api.rate_limit' => 2]);
+    $limiter = app(MobileLoginLimiter::class);
+    foreach (range(1, MobileLoginLimiter::FAILURES_PER_MINUTE) as $host) {
+        expect($limiter->attempt('customer@example.com', "2001:db8:1:1::{$host}"))->toBeNull();
+    }
+    expect($limiter->attempt('customer@example.com', '2001:db8:1:1::99'))->not->toBeNull()
+        ->and($limiter->attempt('customer@example.com', '2001:db8:1:2::1'))->toBeNull();
+
+    $refused = fn (string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+        ->getJson('/support/api/v1/mobile/auth/me', ['Authorization' => 'Bearer unknown']);
+    $refused('2001:db8:1:1::1')->assertUnauthorized();
+    $refused('2001:db8:1:1::2')->assertUnauthorized();
+    $refused('2001:db8:1:1::3')->assertTooManyRequests();
+    $refused('2001:db8:1:2::1')->assertUnauthorized();
+});

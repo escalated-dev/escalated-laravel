@@ -56,6 +56,7 @@ use Escalated\Laravel\Support\AccessFeatures;
 use Escalated\Laravel\Support\AdminNavigation;
 use Escalated\Laravel\Support\AgentChats;
 use Escalated\Laravel\Support\AgentStatus;
+use Escalated\Laravel\Support\ClientAddress;
 use Escalated\Laravel\Support\EmbedConfig;
 use Escalated\Laravel\Support\GuestRateLimits;
 use Escalated\Laravel\Support\HookManager;
@@ -196,7 +197,7 @@ class EscalatedServiceProvider extends ServiceProvider
     {
         GuestRateLimits::register();
         RateLimiter::for('escalated-two-factor', fn ($request) => Limit::perMinute(5)
-            ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? $request->ip())));
+            ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? ClientAddress::key($request->ip()))));
         $this->flushSettingsBetweenOperations();
         Queue::createPayloadUsing(static fn () => app(TenantQueueContext::class)->payload());
         $this->callAfterResolving(Kernel::class, function ($kernel) {

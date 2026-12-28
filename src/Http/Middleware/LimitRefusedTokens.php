@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Middleware;
 
 use Closure;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Cache\RateLimiter;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -24,7 +25,7 @@ class LimitRefusedTokens
 
     public function handle(Request $request, Closure $next): Response
     {
-        $key = 'escalated_api_refused:'.$request->ip();
+        $key = 'escalated_api_refused:'.ClientAddress::key($request->ip());
         $limit = (int) config('escalated.api.rate_limit', 60);
         if ($this->limiter->tooManyAttempts($key, $limit)) {
             $request->attributes->set(self::OVER_LIMIT, true);
