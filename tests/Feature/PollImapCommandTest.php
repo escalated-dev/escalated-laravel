@@ -6,6 +6,8 @@ use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\InboundEmailService;
+use Illuminate\Cache\ArrayStore;
+use Illuminate\Support\Facades\Cache;
 
 /** An IMAP mailbox held in memory: UID => message, or null for one that cannot be read. */
 class MailboxInMemory extends ImapAdapter
@@ -33,9 +35,9 @@ class MailboxInMemory extends ImapAdapter
         return array_values(array_diff(array_keys($this->mailbox), $this->seen));
     }
 
-    protected function mailboxId(mixed $connection, int $uid): string
+    protected function uidValidity(mixed $connection): ?int
     {
-        return "IMAP UID {$uid}, UIDVALIDITY 7";
+        return 7;
     }
 
     protected function parseImapMessage($connection, int $uid): ?InboundMessage
@@ -229,6 +231,56 @@ it('returns the messages it already marked read when it loses the mailbox', func
     };
 
     expect($slow->fetchMessages())->toHaveCount(1)->and($slow->seen)->toBe([1]);
+});
+
+/** The default cache, able to fail on writes. */
+class FailingCache extends ArrayStore
+{
+    public bool $drops = false;
+
+    public bool $throws = false;
+
+    public function put($key, $value, $seconds)
+    {
+        throw_if($this->throws, RuntimeException::class, 'cache is gone');
+
+        return ! $this->drops && parent::put($key, $value, $seconds);
+    }
+
+    public static function use(): self
+    {
+        $store = new self;
+        Cache::extend('failing', fn () => Cache::repository($store));
+        config(['cache.default' => 'failing', 'cache.stores.failing' => ['driver' => 'failing']]);
+
+        return $store;
+    }
+}
+
+it('returns the messages it already marked read when the cache fails', function () {
+    $cache = FailingCache::use();
+    $mailbox = new class(mailboxOf(2)->mailbox) extends MailboxInMemory
+    {
+        public FailingCache $cache;
+
+        protected function markSeen(mixed $connection, int $uid): void
+        {
+            parent::markSeen($connection, $uid);
+            $this->cache->throws = true;
+        }
+    };
+    $mailbox->cache = $cache;
+
+    expect($mailbox->fetchMessages())->toHaveCount(1)->and($mailbox->seen)->toBe([1]);
+});
+
+it('fails, and does not say the mailbox is busy, when the cache keeps no hold', function () {
+    FailingCache::use()->drops = true;
+    $mailbox = mailboxOf(1);
+
+    $this->artisan('escalated:poll-imap')->expectsOutputToContain('cache store')->assertFailed();
+
+    expect($mailbox->fetched)->toBe([]);
 });
 
 it('refuses a limit that is not a positive number', function (string $limit) {

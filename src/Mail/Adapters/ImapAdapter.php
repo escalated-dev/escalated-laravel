@@ -61,9 +61,9 @@ class ImapAdapter implements InboundAdapter
             });
         } catch (MailboxBusyException) {
             Log::info('Escalated: The IMAP mailbox is still being polled by another run.');
-        } catch (MailboxLostException) {
+        } catch (MailboxLostException $e) {
             // Those taken so far are marked read, so they must be returned.
-            Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
+            Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.', ['error' => $e->getPrevious()?->getMessage()]);
         }
 
         return $messages;
@@ -106,13 +106,13 @@ class ImapAdapter implements InboundAdapter
 
         try {
             $unread = $this->unreadMessages($connection);
+            $validity = $unread === [] ? null : $this->uidValidity($connection);
 
             foreach (array_slice($unread, 0, $limit) as $uid) {
-                if (! $lock->renew()) {
-                    throw new MailboxLostException('The poll lost its hold on the mailbox and stopped early.');
-                }
+                $this->keepHold($lock);
 
-                $mailboxId = $this->mailboxId($connection, $uid);
+                // Together these name the message for as long as it stays in the mailbox.
+                $mailboxId = "IMAP UID {$uid}".($validity !== null ? ", UIDVALIDITY {$validity}" : '');
                 $message = $error = null;
                 try {
                     $message = $this->parseImapMessage($connection, $uid)
@@ -122,9 +122,7 @@ class ImapAdapter implements InboundAdapter
                 }
 
                 // The download may have been slow, so check again.
-                if (! $lock->renew()) {
-                    throw new MailboxLostException('The poll lost its hold on the mailbox and stopped early.');
-                }
+                $this->keepHold($lock);
 
                 if ($handle($message, $error, $mailboxId)) {
                     $this->markSeen($connection, $uid);
@@ -135,6 +133,21 @@ class ImapAdapter implements InboundAdapter
         } finally {
             $this->disconnect($connection);
         }
+    }
+
+    /** Extend the hold on the mailbox, or stop the poll. */
+    private function keepHold(MailboxLock $lock): void
+    {
+        $cause = null;
+        try {
+            if ($lock->renew()) {
+                return;
+            }
+        } catch (\Throwable $e) {
+            $cause = $e;
+        }
+
+        throw new MailboxLostException('The poll lost its hold on the mailbox and stopped early.', 0, $cause);
     }
 
     /** @return array{host: string, port: int, encryption: string, username: string, password: string, mailbox: string} */
@@ -191,12 +204,8 @@ class ImapAdapter implements InboundAdapter
         imap_setflag_full($connection, (string) $uid, '\\Seen', ST_UID);
     }
 
-    /**
-     * The message's UID and the mailbox's UIDVALIDITY, which together name it
-     * for as long as it stays in the mailbox. The UID alone when the server
-     * does not give the UIDVALIDITY.
-     */
-    protected function mailboxId(mixed $connection, int $uid): string
+    /** The mailbox's UIDVALIDITY, or null when the server does not give it. */
+    protected function uidValidity(mixed $connection): ?int
     {
         $status = rescue(function () use ($connection) {
             $open = imap_check($connection);
@@ -204,7 +213,7 @@ class ImapAdapter implements InboundAdapter
             return $open ? imap_status($connection, $open->Mailbox, SA_UIDVALIDITY) : false;
         }, false, report: false);
 
-        return "IMAP UID {$uid}".($status ? ", UIDVALIDITY {$status->uidvalidity}" : '');
+        return $status ? $status->uidvalidity : null;
     }
 
     /**
@@ -236,7 +245,7 @@ class ImapAdapter implements InboundAdapter
      */
     protected function parseImapMessage($connection, int $uid): ?InboundMessage
     {
-        $overview = imap_fetch_overview($connection, (string) $uid, FT_UID);
+        $overview = $this->downloaded(imap_fetch_overview($connection, (string) $uid, FT_UID));
 
         // The one call that takes only a message number, so look it up just before.
         $number = imap_msgno($connection, $uid);

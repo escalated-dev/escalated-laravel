@@ -194,7 +194,7 @@ it('loses the mailbox when the renewal is not stored', function () {
     expect($lock->renew())->toBeFalse();
 });
 
-it('does not take or renew a mailbox while the guarding lock is not free', function () {
+it('does not renew a mailbox while the guarding lock is not free', function () {
     Sleep::fake(syncWithCarbon: true);
     Log::spy();
     $store = lockStore(new FaultyStore);
@@ -203,8 +203,15 @@ it('does not take or renew a mailbox while the guarding lock is not free', funct
 
     $store->lockTaken = true;
 
-    expect($holder->renew())->toBeFalse()->and((new MailboxLock(['b']))->acquire())->toBeFalse();
+    expect($holder->renew())->toBeFalse()->and((new MailboxLock(['a']))->acquire())->toBeFalse();
     Log::shouldHaveReceived('warning')->twice();
+    expect(fn () => (new MailboxLock(['b']))->acquire())->toThrow(RuntimeException::class, 'cache store');
+});
+
+it('fails to take a mailbox that nobody holds when the store does not keep the hold', function () {
+    lockStore(new FaultyStore)->dropsWrites = true;
+
+    expect(fn () => (new MailboxLock(['a']))->acquire())->toThrow(RuntimeException::class, 'cache store');
 });
 
 it('renews when the store answers with an earlier value of the same run', function () {

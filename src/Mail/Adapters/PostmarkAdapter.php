@@ -26,10 +26,19 @@ class PostmarkAdapter implements InboundAdapter
         $data = $request->json()->all();
 
         $fromFull = $data['FromFull'] ?? [];
-        $fromEmail = $fromFull['Email'] ?? ($data['From'] ?? '');
+        $fromEmail = $fromFull['Email'] ?? null;
         $fromName = $fromFull['Name'] ?? ($data['FromName'] ?? null);
 
-        $sender = AddressParser::sender((string) $fromEmail);
+        // From is the whole header and FromFull one mailbox of it, so when
+        // both are given they must name the same one.
+        $listed = (string) ($data['From'] ?? $fromEmail);
+        $sender = AddressParser::sender($listed);
+        if ($fromEmail !== null) {
+            $email = AddressParser::sender((string) $fromEmail)['email'];
+            $sender = strcasecmp($email, $sender['email']) === 0
+                ? ['email' => $email, 'name' => $sender['name']]
+                : ['email' => '', 'name' => mb_substr($listed, 0, 255)];
+        }
 
         $toFull = $data['ToFull'] ?? [];
         $toEmail = ! empty($toFull) ? ($toFull[0]['Email'] ?? '') : ($data['To'] ?? '');
@@ -42,7 +51,7 @@ class PostmarkAdapter implements InboundAdapter
 
         return new InboundMessage(
             fromEmail: $sender['email'],
-            fromName: ! empty($fromName) ? $fromName : ($sender['name'] ?: null),
+            fromName: $sender['email'] !== '' && ! empty($fromName) ? $fromName : ($sender['name'] ?: null),
             toEmail: AddressParser::firstEmail((string) $toEmail),
             subject: $data['Subject'] ?? '',
             bodyText: $data['TextBody'] ?? null,

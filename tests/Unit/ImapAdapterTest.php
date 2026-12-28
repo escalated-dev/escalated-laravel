@@ -48,7 +48,7 @@ function imap_headerinfo(mixed $connection, int $number): object|false
 
 function imap_fetch_overview(mixed $connection, string $sequence, int $flags = 0): array|false
 {
-    return [(object) ['subject' => $GLOBALS['imapAnswers']['messages'][meantUid($sequence, $flags)] ?? null]];
+    return $GLOBALS['imapAnswers']['overview'] ?? [(object) ['subject' => $GLOBALS['imapAnswers']['messages'][meantUid($sequence, $flags)] ?? null]];
 }
 
 function imap_fetchheader(mixed $connection, int $number, int $flags = 0): string|false
@@ -88,6 +88,8 @@ function imap_check(mixed $connection): object|false
 
 function imap_status(mixed $connection, string $mailbox, int $flags): object|false
 {
+    $GLOBALS['imapAnswers']['statusCalls'] = ($GLOBALS['imapAnswers']['statusCalls'] ?? 0) + 1;
+
     return is_callable($GLOBALS['imapAnswers']['status']) ? $GLOBALS['imapAnswers']['status']() : $GLOBALS['imapAnswers']['status'];
 }
 
@@ -100,16 +102,16 @@ afterEach(function () {
     unset($GLOBALS['imapAnswers']);
 });
 
-it('names a mailbox message by its UID and UIDVALIDITY', function (mixed $status, string $expected) {
+it('reads the UIDVALIDITY of the mailbox', function (mixed $status, ?int $expected) {
     $GLOBALS['imapAnswers'] = ['status' => $status];
 
-    $id = (fn () => $this->mailboxId(true, 42))->call(new ImapAdapter);
+    $validity = (fn () => $this->uidValidity(true))->call(new ImapAdapter);
 
-    expect($id)->toBe($expected);
+    expect($validity)->toBe($expected);
 })->with([
-    'both' => [(object) ['uidvalidity' => 1700000000], 'IMAP UID 42, UIDVALIDITY 1700000000'],
-    'no UIDVALIDITY' => [false, 'IMAP UID 42'],
-    'status lookup fails' => [fn () => throw new \ErrorException('imap_status(): connection lost'), 'IMAP UID 42'],
+    'given' => [(object) ['uidvalidity' => 1700000000], 1700000000],
+    'not given' => [false, null],
+    'status lookup fails' => [fn () => throw new \ErrorException('imap_status(): connection lost'), null],
 ]);
 
 it('reads and marks the same messages when another client removes one meanwhile', function () {
@@ -133,7 +135,8 @@ it('reads and marks the same messages when another client removes one meanwhile'
         ['IMAP UID 11, UIDVALIDITY 7', 'First', 'Body 11', '11', '<11@example.org>', null],
         ['IMAP UID 12, UIDVALIDITY 7', 'Second', 'Body 12', '12', '<12@example.org>', null],
         ['IMAP UID 13, UIDVALIDITY 7', 'Third', 'Body 13', '13', '<13@example.org>', null],
-    ])->and($GLOBALS['imapAnswers']['seen'])->toBe([10, 11, 12, 13]);
+    ])->and($GLOBALS['imapAnswers']['seen'])->toBe([10, 11, 12, 13])
+        ->and($GLOBALS['imapAnswers']['statusCalls'])->toBe(1);
 });
 
 it('hands over a message it could not download completely as unreadable', function (array $answers) {
@@ -149,6 +152,7 @@ it('hands over a message it could not download completely as unreadable', functi
 
     expect($read)->toBe([['IMAP UID 11', null, 'The message could not be downloaded completely.']]);
 })->with([
+    'overview' => [['overview' => false]],
     'header' => [['header' => false]],
     'structure' => [['structure' => false]],
     'body' => [['body' => false]],

@@ -30,11 +30,21 @@ final class MailboxLock
         $this->owner = Str::random(40);
     }
 
-    /** Take the mailbox; false when another run holds it. */
+    /**
+     * Take the mailbox; false when another run holds it.
+     *
+     * @throws \RuntimeException When it is not taken and nobody holds it: the cache store failed.
+     */
     public function acquire(): bool
     {
-        return $this->keepsNothing()
-            || $this->guarded(fn () => Cache::add($this->key, $this->value(), $this->expiry()));
+        if ($this->keepsNothing()
+            || $this->guarded(fn () => Cache::add($this->key, $this->value(), $this->expiry()))) {
+            return true;
+        }
+
+        return Cache::get($this->key) !== null
+            ? false
+            : throw new \RuntimeException('The cache store did not keep the hold on the mailbox. Check the default cache store.');
     }
 
     /** Extend the hold; false when it ran out, as another run may have read the mailbox since. */

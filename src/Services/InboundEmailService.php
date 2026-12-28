@@ -673,7 +673,9 @@ class InboundEmailService
         ];
 
         $mode = EscalatedSettings::get('guest_policy_mode', 'unassigned');
-        if ($mode === 'guest_user') {
+        // The shared account must not stand in for a sender nobody identified:
+        // without a guest address, customer mail would go to that account.
+        if ($mode === 'guest_user' && trim($message->fromEmail) !== '') {
             $guestUserId = EscalatedSettings::get('guest_policy_user_id');
             if (! empty($guestUserId)) {
                 $attrs['requester_type'] = config('escalated.user_model', 'App\\Models\\User');
