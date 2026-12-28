@@ -8,6 +8,7 @@ use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Cache\NullStore;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 
 class Article extends Model
@@ -98,8 +99,10 @@ class Article extends Model
         // Article ids repeat between databases. One hash keeps the key short
         // enough for every cache store.
         $connection = $this->getConnection();
+        // As configured: the open connection names only the host it picked.
+        $config = (array) config('database.connections.'.$connection->getName());
         $key = app(TenantContext::class)->cacheKey('escalated.article-vote.'.hash('sha256', serialize([
-            $connection->getName(), $connection->getConfig('host'), $connection->getDatabaseName(),
+            $connection->getName(), Arr::only($config, ['url', 'host', 'write']), $connection->getDatabaseName(),
             $connection->getTablePrefix().$this->getTable(), $this->getKey(), $voter,
         ])));
 
@@ -107,7 +110,11 @@ class Article extends Model
         // store keeps nothing and always answers false; count every vote then.
         if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS)) || Cache::getStore() instanceof NullStore) {
             try {
-                $counted = $this->increment($helpful ? 'helpful_count' : 'not_helpful_count') !== false;
+                // One transaction with the model's listeners, so a vote is
+                // forgotten only when it was not saved.
+                $counted = $connection->transaction(
+                    fn () => $this->increment($helpful ? 'helpful_count' : 'not_helpful_count') !== false,
+                );
             } finally {
                 if (! ($counted ?? false)) {
                     Cache::forget($key); // Not counted, so the reader may try again.

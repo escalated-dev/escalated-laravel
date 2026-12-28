@@ -9,6 +9,7 @@ use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Events\KeyWritten;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 
@@ -264,4 +265,41 @@ it('does not record the use of a token it does not accept', function () {
     $this->getJson('/support/api/v1/mobile/kb/articles', ['Authorization' => 'Bearer '.$new['plainTextToken']])->assertOk();
 
     expect($new['token']->fresh()->last_used_at)->toBeNull();
+});
+
+it('remembers a vote whichever of the database hosts answers', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    config(['database.connections.hosts' => [
+        'driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'read' => ['host' => 'read'],
+        'write' => array_map(fn ($number) => ['host' => 'write-'.$number], range(1, 20)),
+    ]]);
+    $keys = [];
+    Event::listen(KeyWritten::class, function ($event) use (&$keys) {
+        str_contains($event->key, 'article-vote') && $keys[] = $event->key;
+    });
+
+    foreach (range(1, 10) as $attempt) {
+        DB::purge('hosts');
+        Cache::flush();
+        // That database has no tables, so only the key is written.
+        expect(fn () => $article->setConnection('hosts')->recordVote(true, 'reader'))->toThrow(QueryException::class);
+    }
+
+    expect($keys)->toHaveCount(10)->and(array_unique($keys))->toHaveCount(1);
+});
+
+it('counts one vote when a listener fails after the vote was saved', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $fail = true;
+    Article::updated(function () use (&$fail) {
+        if ($fail) {
+            throw new RuntimeException('Listener failed');
+        }
+    });
+
+    expect(fn () => $article->recordVote(true, 'reader'))->toThrow(RuntimeException::class, 'Listener failed');
+    $fail = false;
+    $article->fresh()->recordVote(true, 'reader');
+
+    expect($article->fresh()->helpful_count)->toBe(1);
 });

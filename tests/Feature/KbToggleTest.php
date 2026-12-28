@@ -3,6 +3,7 @@
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
+use Illuminate\Auth\GenericUser;
 use Illuminate\Auth\Middleware\Authenticate;
 use Illuminate\Support\Facades\Gate;
 
@@ -97,4 +98,15 @@ it('counts one article vote per signed-in user', function () {
 
     expect($article->fresh()->helpful_count)->toBe(1)
         ->and($article->fresh()->not_helpful_count)->toBe(1);
+});
+
+it('takes feedback from a reader whose user is not an Eloquent model', function () {
+    $article = Article::create(['title' => 'Guide', 'slug' => 'guide', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $user = fn (int $id) => new GenericUser(['id' => $id, 'name' => 'Reader', 'email' => "reader{$id}@example.com"]);
+
+    foreach ([1, 1, 2] as $id) {
+        $this->actingAs($user($id))->post(route('escalated.customer.kb.feedback', 'guide'), ['helpful' => true])->assertRedirect();
+    }
+
+    expect($article->fresh()->helpful_count)->toBe(2);
 });

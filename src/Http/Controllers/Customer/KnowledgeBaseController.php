@@ -7,6 +7,7 @@ use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\ClientAddress;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -80,9 +81,11 @@ class KnowledgeBaseController extends Controller
         ]);
 
         $user = $request->user();
-        $article->recordVote((bool) $validated['helpful'], $user
-            ? $user->getMorphClass().'|'.$user->getKey()
-            : ClientAddress::key($request->ip()));
+        $article->recordVote((bool) $validated['helpful'], match (true) {
+            $user instanceof Model => $user->getMorphClass().'|'.$user->getKey(),
+            $user !== null => $user::class.'|'.$user->getAuthIdentifier(),
+            default => ClientAddress::key($request->ip()),
+        });
 
         return back()->with('success', 'Thank you for your feedback!');
     }
