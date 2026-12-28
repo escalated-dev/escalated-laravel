@@ -2,13 +2,11 @@
 
 namespace Escalated\Laravel\Http\Controllers\Api;
 
-use Escalated\Laravel\Http\Middleware\AuthenticateApiToken;
 use Escalated\Laravel\Http\Resources\MobileArticleResource;
 use Escalated\Laravel\Models\Article;
 use Escalated\Laravel\Models\ArticleCategory;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\ClientAddress;
-use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -119,13 +117,8 @@ class MobileKnowledgeBaseController extends Controller
             throw new NotFoundHttpException;
         }
 
-        if (EscalatedSettings::knowledgeBasePublic()) {
-            return;
-        }
-
-        $response = app(AuthenticateApiToken::class)->handle($request, fn () => response()->noContent());
-        if (! $response->isSuccessful()) {
-            throw new HttpResponseException($response);
-        }
+        // Set by the OptionalApiToken middleware, for a valid token only.
+        abort_unless(EscalatedSettings::knowledgeBasePublic() || $request->attributes->has('api_token'),
+            response()->json(['message' => 'Unauthenticated.'], 401));
     }
 }

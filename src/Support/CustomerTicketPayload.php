@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Support;
 use Escalated\Laravel\Models\Attachment;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\TicketReads;
 
 /**
  * Allow-listed ticket fields for requester-facing views (guest web page,
@@ -98,7 +99,7 @@ class CustomerTicketPayload
             'department' => $department ? ['name' => $department->name] : null,
             'tags' => $tags->map(fn ($tag) => ['id' => $tag->id, 'name' => $tag->name])->values()->all(),
             'last_reply_at' => $lastReply?->created_at?->toIso8601String(),
-            'last_reply_author' => $lastReply ? self::replyAuthor($ticket, $lastReply)['name'] : null,
+            'last_reply_author' => $lastReply ? (self::replyAuthor($ticket, $lastReply)['name'] ?: null) : null,
             'created_at' => $ticket->created_at?->toIso8601String(),
             'first_response_due_at' => $ticket->first_response_due_at?->toIso8601String(),
             'resolution_due_at' => $ticket->resolution_due_at?->toIso8601String(),
@@ -126,12 +127,22 @@ class CustomerTicketPayload
      * replies keep their identity; anyone else (staff) is reduced to a
      * display name with no id or email.
      *
+     * A reply without an author is a guest's, or one a workflow or the system
+     * wrote, which its metadata marks. On a ticket with a signed-in requester
+     * an unmarked one could be anybody's (an import, say), so its name is ''.
+     *
      * @return array{id: int|string, name: string, email: string}
      */
     public static function replyAuthor(Ticket $ticket, Reply $reply): array
     {
         if ($reply->author_type === null) {
-            return ['id' => 0] + self::requester($ticket);
+            if (! TicketReads::isCustomerSide($reply)) {
+                return ['id' => 0, 'name' => 'Support', 'email' => ''];
+            }
+
+            $fromGuest = $ticket->requester_id === null || (string) $ticket->guest_email !== '';
+
+            return ['id' => 0] + ($fromGuest ? self::requester($ticket) : ['name' => '', 'email' => '']);
         }
 
         $author = $reply->author;

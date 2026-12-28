@@ -4,6 +4,8 @@ use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Article;
+use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\Workflow;
 use Escalated\Laravel\Policies\TicketPolicy;
@@ -120,4 +122,63 @@ it('assigns workflow candidates on separate host and tenant connections', functi
         ]);
         expect($this->ticketA->fresh()->assigned_to)->toBe($this->agentA->id);
     });
+});
+
+function tenantArticles(TenantContext $context, bool $public): void
+{
+    foreach (['a', 'b'] as $tenant) {
+        $context->run($tenant, function () use ($tenant, $public) {
+            EscalatedSettings::set('knowledge_base_enabled', '1');
+            EscalatedSettings::set('knowledge_base_public', $public ? '1' : '0');
+            EscalatedSettings::set('knowledge_base_feedback_enabled', '1');
+            Article::create(['title' => 'Article '.$tenant, 'slug' => 'article-'.$tenant, 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+        });
+    }
+}
+
+it('selects the tenant of a mobile knowledge base request from its token', function (bool $public) {
+    tenantArticles($this->context, $public);
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-a');
+    $this->withToken($this->tokenB)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-b');
+    expect($this->context->current())->toBeNull();
+
+    // Without a usable token or a host account there is no tenant to read.
+    $this->withToken('wrong')->getJson($url)->assertForbidden();
+    $this->flushHeaders()->getJson($url)->assertForbidden();
+})->with(['public' => true, 'private' => false]);
+
+it('reads the public mobile knowledge base of the host account without a valid token', function () {
+    tenantArticles($this->context, true);
+    $this->resolver->selected = 'a';
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    foreach (['wrong', $this->tokenB] as $token) {
+        $this->withToken($token)->getJson($url)->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.slug', 'article-a');
+    }
+
+    // A token of another account does not identify the voter here.
+    $rate = route('escalated.api.mobile.kb.rate', 'article-a');
+    $this->withToken($this->tokenB)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->flushHeaders()->postJson($rate, ['helpful' => true])->assertOk();
+    $this->withToken($this->tokenA)->postJson($rate, ['helpful' => true])->assertOk();
+    $this->context->run('a', fn () => expect(Article::where('slug', 'article-a')->value('helpful_count'))->toBe(2));
+    expect($this->context->current())->toBeNull();
+});
+
+it('needs a current member\'s token for the private mobile knowledge base of the host account', function () {
+    tenantArticles($this->context, false);
+    $this->resolver->selected = 'a';
+    $url = route('escalated.api.mobile.kb.index');
+
+    $this->withToken($this->tokenA)->getJson($url)->assertOk()->assertJsonPath('data.0.slug', 'article-a');
+    $this->withToken($this->tokenB)->getJson($url)->assertUnauthorized();
+    $this->withToken('wrong')->getJson($url)->assertUnauthorized();
+    $this->flushHeaders()->getJson($url)->assertUnauthorized();
+
+    $this->resolver->members['a'] = [];
+    $this->withToken($this->tokenA)->getJson($url)->assertUnauthorized();
+    expect($this->context->current())->toBeNull();
 });

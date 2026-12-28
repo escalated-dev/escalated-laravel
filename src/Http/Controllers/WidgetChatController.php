@@ -155,7 +155,9 @@ class WidgetChatController extends Controller
             'comment' => ['nullable', 'string', 'max:1000'],
         ]);
 
-        $this->chatSessionService->rateChat($session, $validated['rating'], $validated['comment'] ?? null);
+        if (! $this->chatSessionService->rateChat($session, $validated['rating'], $validated['comment'] ?? null)) {
+            return response()->json(['message' => 'This chat has already been rated.'], 422);
+        }
 
         return response()->json(['message' => 'Rating submitted.']);
     }

@@ -313,3 +313,24 @@ it('does not look up a hosted ticket\'s list row in the local tables', function 
         ->and($row['last_reply_at'])->toBeNull()
         ->and($row['last_reply_author'])->toBeNull();
 });
+
+it('names the requester only on replies they wrote', function (bool $guest, ?array $metadata, string $name) {
+    $customer = $this->createTestUser(['name' => 'Cust Omer', 'email' => 'customer@example.com']);
+    $ticket = Ticket::factory()->create($guest
+        ? ['requester_type' => null, 'requester_id' => null, 'guest_name' => 'Guest Person', 'guest_email' => 'guest@example.com']
+        : ['requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->id]);
+    $reply = Reply::create([
+        'ticket_id' => $ticket->id, 'body' => 'We got your request.', 'is_internal_note' => false, 'type' => 'reply', 'metadata' => $metadata,
+    ]);
+
+    $author = CustomerTicketPayload::replyAuthor($ticket, $reply);
+
+    expect($author['name'])->toBe($name)
+        ->and($author['email'])->toBe($name === 'Guest Person' ? 'guest@example.com' : '')
+        ->and(CustomerTicketPayload::listItem($ticket->load('latestReply'))['last_reply_author'])->toBe($name === '' ? null : $name);
+})->with([
+    'guest reply' => [true, null, 'Guest Person'],
+    'workflow reply to a guest' => [true, ['workflow_id' => 1], 'Support'],
+    'workflow reply to a customer' => [false, ['workflow_id' => 1], 'Support'],
+    'unattributed reply to a customer' => [false, null, ''],
+]);

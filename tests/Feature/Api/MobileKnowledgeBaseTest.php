@@ -99,3 +99,50 @@ it('counts one vote per client and article', function () {
     expect($articles[0]->fresh()->only(['helpful_count', 'not_helpful_count']))->toBe(['helpful_count' => 2, 'not_helpful_count' => 0])
         ->and($articles[1]->fresh()->helpful_count)->toBe(1);
 });
+
+it('counts signed-in readers of a public knowledge base by account', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    [$ann, $bob] = [$this->createTestUser(['email' => 'ann@example.com']), $this->createTestUser(['email' => 'bob@example.com'])];
+    $rate = fn (?string $token, string $ip) => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+        ->postJson('/support/api/v1/mobile/kb/articles/one/rate', ['helpful' => true], $token ? ['Authorization' => 'Bearer '.$token] : [])
+        ->assertOk();
+    $annToken = ApiToken::createToken($ann, 'Mobile', ['customer'])['plainTextToken'];
+    $bobToken = ApiToken::createToken($bob, 'Mobile', ['customer'])['plainTextToken'];
+
+    $rate($annToken, '192.0.2.1');
+    $rate($bobToken, '192.0.2.1');
+    $rate($annToken, '192.0.2.2');
+    expect($article->fresh()->helpful_count)->toBe(2);
+
+    $this->actingAs($ann)->post(route('escalated.customer.kb.feedback', 'one'), ['helpful' => true])->assertRedirect();
+    expect($article->fresh()->helpful_count)->toBe(2);
+});
+
+it('reads a public knowledge base anonymously when the token is not valid', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $expired = ApiToken::createToken($this->createTestUser(), 'Old', ['customer'], now()->subMinute())['plainTextToken'];
+
+    foreach (['wrong', $expired] as $token) {
+        $this->getJson('/support/api/v1/mobile/kb/articles', ['Authorization' => 'Bearer '.$token])->assertOk()->assertJsonCount(1, 'data');
+        $this->postJson('/support/api/v1/mobile/kb/articles/one/rate', ['helpful' => true], ['Authorization' => 'Bearer '.$token])->assertOk();
+    }
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});
+
+it('lets a reader vote again when the vote could not be saved', function () {
+    $article = Article::create(['title' => 'One', 'slug' => 'one', 'body' => 'Text', 'status' => 'published', 'published_at' => now()]);
+    $fail = true;
+    Article::updating(function () use (&$fail) {
+        if ($fail) {
+            throw new RuntimeException('Database unavailable');
+        }
+    });
+
+    expect(fn () => $article->recordVote(true, 'reader'))->toThrow(RuntimeException::class, 'Database unavailable');
+    $fail = false;
+    $article->fresh()->recordVote(true, 'reader');
+    $article->fresh()->recordVote(true, 'reader');
+
+    expect($article->fresh()->helpful_count)->toBe(1);
+});

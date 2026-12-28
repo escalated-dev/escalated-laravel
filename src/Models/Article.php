@@ -98,7 +98,13 @@ class Article extends Model
 
         // Cache::add() is atomic: only the first vote gets through.
         if (Cache::add($key, true, now()->addDays(self::VOTE_MEMORY_DAYS))) {
-            $helpful ? $this->markHelpful() : $this->markNotHelpful();
+            try {
+                $helpful ? $this->markHelpful() : $this->markNotHelpful();
+            } catch (\Throwable $e) {
+                Cache::forget($key); // Not counted, so the reader may try again.
+
+                throw $e;
+            }
         }
     }
 

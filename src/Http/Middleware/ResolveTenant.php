@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 class ResolveTenant
 {
@@ -26,27 +27,30 @@ class ResolveTenant
                 && ($guard = config('escalated.storage.download_guard'))) {
                 $request->setUserResolver(fn () => Auth::guard($guard)->user());
             }
-            $requiresToken = collect($request->route()?->gatherMiddleware() ?? [])
-                ->contains(fn ($middleware) => is_string($middleware) && str_starts_with($middleware, AuthenticateApiToken::class));
+            $middleware = collect($request->route()?->gatherMiddleware() ?? [])->filter(fn ($middleware) => is_string($middleware));
+            $requiresToken = $middleware->contains(fn ($middleware) => str_starts_with($middleware, AuthenticateApiToken::class));
+            $optionalToken = ! $requiresToken && $middleware->contains(OptionalApiToken::class);
+            $anonymous = $request->getUserResolver();
             $bearer = $request->bearerToken();
             $tokenTenant = null;
             if ($requiresToken || ($bearer && $request->route()?->getName() === 'escalated.attachments.download')) {
-                abort_unless(is_string($bearer) && $bearer !== '', 401);
-                // The only unscoped token read: an opaque credential hash, never
-                // a user-supplied tenant ID or an ordinary token-list query.
-                $row = Escalated::db()->table(Escalated::table('api_tokens'))
-                    ->where('token', hash('sha256', $bearer))->first();
-                abort_unless($row, 401);
-                $token = (new ApiToken)->newFromBuilder((array) $row);
-                abort_if($token->isExpired(), 401);
-                $context->set($token->tenant_id);
-                $tokenTenant = $context->id();
-                $owner = $token->tokenable;
-                abort_unless($owner instanceof Model && $context->canAccess($owner), 403);
-                $request->setUserResolver(fn () => $owner);
+                $tokenTenant = $this->tokenTenant($request, $context);
+            } elseif ($optionalToken && $bearer) {
+                try {
+                    $tokenTenant = $this->tokenTenant($request, $context);
+                } catch (HttpExceptionInterface) {
+                    $context->set(null); // Refused: the request stays anonymous.
+                }
             }
 
             $hostTenant = $context->resolver()->resolve($request);
+            if ($optionalToken && $tokenTenant !== null && $hostTenant !== null && (string) $hostTenant !== $tokenTenant) {
+                // The token belongs to another account, so it says nothing here.
+                $request->setUserResolver($anonymous);
+                $context->set(null);
+                $tokenTenant = null;
+                $hostTenant = $context->resolver()->resolve($request);
+            }
             if ($tokenTenant !== null && $hostTenant !== null) {
                 abort_unless((string) $hostTenant === $tokenTenant, 403);
             }
@@ -60,5 +64,29 @@ class ResolveTenant
         } finally {
             $context->set(null);
         }
+    }
+
+    /**
+     * Sign the request in as the owner of its bearer token and return the
+     * token's tenant. Aborts when the token is not usable.
+     */
+    private function tokenTenant(Request $request, TenantContext $context): string
+    {
+        $bearer = $request->bearerToken();
+        abort_unless(is_string($bearer) && $bearer !== '', 401);
+        // The only unscoped token read: an opaque credential hash, never
+        // a user-supplied tenant ID or an ordinary token-list query.
+        $row = Escalated::db()->table(Escalated::table('api_tokens'))
+            ->where('token', hash('sha256', $bearer))->first();
+        abort_unless($row, 401);
+        $token = (new ApiToken)->newFromBuilder((array) $row);
+        abort_if($token->isExpired(), 401);
+        $context->set($token->tenant_id);
+        $tenant = $context->id();
+        $owner = $token->tokenable;
+        abort_unless($owner instanceof Model && $context->canAccess($owner), 403);
+        $request->setUserResolver(fn () => $owner);
+
+        return $tenant;
     }
 }

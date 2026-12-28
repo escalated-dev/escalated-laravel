@@ -169,3 +169,18 @@ it('refuses a chat in a department the widget does not offer', function () {
     $this->postJson('/support/widget/chat/start', $data + ['department_id' => $offered->id] + $this->guestProof('guest@example.com', 'chat'))
         ->assertCreated();
 });
+
+it('refuses a rating when another request rated the chat first', function () {
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Closed, 'channel' => 'chat']);
+    $session = ChatSession::factory()->ended()->create(['ticket_id' => $ticket->id, 'rating' => null]);
+    $token = $this->guestToken($ticket, 'chat');
+    $session->update(['customer_session_id' => hash('sha256', $token)]);
+
+    // The other rating lands after this request has read the session.
+    ChatSession::retrieved(fn (ChatSession $read) => ChatSession::whereKey($read->getKey())->whereNull('rating')->update(['rating' => 2]));
+
+    $this->postJson("/support/widget/chat/{$token}/rate", ['rating' => 5])
+        ->assertUnprocessable()->assertJsonPath('message', 'This chat has already been rated.');
+
+    expect($session->fresh()->rating)->toBe(2);
+});
