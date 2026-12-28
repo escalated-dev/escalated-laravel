@@ -37,12 +37,20 @@ final class MailboxLock
      */
     public function acquire(): bool
     {
-        if ($this->keepsNothing()
-            || $this->guarded(fn () => Cache::add($this->key, $this->value(), $this->expiry()))) {
+        $held = null;
+        if ($this->keepsNothing() || $this->guarded(function () use (&$held) {
+            if (Cache::add($this->key, $this->value(), $this->expiry())) {
+                return true;
+            }
+            // Under the guard, so the holder cannot let go in between.
+            $held = Cache::get($this->key) !== null;
+
+            return false;
+        })) {
             return true;
         }
 
-        return Cache::get($this->key) !== null
+        return $held ?? Cache::get($this->key) !== null
             ? false
             : throw new \RuntimeException('The cache store did not keep the hold on the mailbox. Check the default cache store.');
     }

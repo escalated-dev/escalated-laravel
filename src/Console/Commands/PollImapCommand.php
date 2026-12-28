@@ -84,6 +84,10 @@ class PollImapCommand extends Command
             return self::SUCCESS;
         } catch (MailboxLostException $e) {
             $this->warn($e->getMessage());
+            if ($cause = $e->getPrevious()) {
+                report($cause);
+                $this->warn("Cause: {$cause->getMessage()}");
+            }
             $this->warn("Stopped early: {$processed} processed, {$failed} failed. The other messages stay unread for the next run.");
 
             return self::FAILURE;

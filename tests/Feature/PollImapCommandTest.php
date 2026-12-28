@@ -274,6 +274,18 @@ it('returns the messages it already marked read when the cache fails', function 
     expect($mailbox->fetchMessages())->toHaveCount(1)->and($mailbox->seen)->toBe([1]);
 });
 
+it('names the cache error that made it stop', function () {
+    $cache = FailingCache::use();
+    mailboxOf(2);
+    $this->partialMock(InboundEmailService::class)->shouldReceive('process')->once()->andReturnUsing(function () use ($cache) {
+        $cache->throws = true;
+
+        return InboundEmail::create(['from_email' => 'a@example.net', 'to_email' => 'b@example.com', 'subject' => 's', 'adapter' => 'imap', 'status' => 'processed']);
+    });
+
+    $this->artisan('escalated:poll-imap')->expectsOutputToContain('cache is gone')->assertFailed();
+});
+
 it('fails, and does not say the mailbox is busy, when the cache keeps no hold', function () {
     FailingCache::use()->drops = true;
     $mailbox = mailboxOf(1);

@@ -240,3 +240,30 @@ it('takes a mailbox without reading the hold back', function () {
 
     expect((new MailboxLock(['a']))->acquire())->toBeTrue();
 });
+
+it('finds a mailbox busy when its holder lets go right after', function () {
+    $store = lockStore(new class extends ArrayStore
+    {
+        public bool $letsGo = false;
+
+        public function lock($name, $seconds = 0, $owner = null)
+        {
+            return new class($this, $name, $seconds, $owner) extends ArrayLock
+            {
+                public function release()
+                {
+                    // The next to take the guard is the holder, giving up the mailbox.
+                    if ($this->store->letsGo) {
+                        $this->store->forget('escalated:imap-poll:'.hash('sha256', '["a"]'));
+                    }
+
+                    return parent::release();
+                }
+            };
+        }
+    });
+    expect((new MailboxLock(['a']))->acquire())->toBeTrue();
+    $store->letsGo = true;
+
+    expect((new MailboxLock(['a']))->acquire())->toBeFalse();
+});
