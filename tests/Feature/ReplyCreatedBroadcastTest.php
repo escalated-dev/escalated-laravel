@@ -8,7 +8,8 @@ use Escalated\Laravel\Models\Ticket;
 // on Reply — it uses the polymorphic author_type/author_id), so every payload
 // shipped author_id/author_name = null → "Unknown" in the UI.
 
-it('includes the real author in the ReplyCreated broadcast payload', function () {
+// Requesters can join the ticket channel, so staff are named without their id.
+it('names the staff author in the ReplyCreated broadcast payload without their id', function () {
     $agent = $this->createAgent(['name' => 'Dana Agent']);
     $ticket = Ticket::factory()->create();
 
@@ -16,12 +17,21 @@ it('includes the real author in the ReplyCreated broadcast payload', function ()
 
     $payload = (new ReplyCreated($reply))->broadcastWith();
 
-    expect($payload['author_id'])->toEqual($agent->getKey())
+    expect($payload['author_id'])->toBeNull()
         ->and($payload['author_name'])->toBe('Dana Agent')
-        ->and($payload['author'])->toMatchArray([
-            'id' => $agent->getKey(),
-            'name' => 'Dana Agent',
-        ]);
+        ->and($payload['author'])->toBe(['id' => null, 'name' => 'Dana Agent']);
+});
+
+it('keeps the requester\'s own id in the ReplyCreated broadcast payload', function () {
+    $customer = $this->createTestUser(['name' => 'Cust Omer']);
+    $ticket = Ticket::factory()->create([
+        'requester_type' => $customer->getMorphClass(), 'requester_id' => $customer->id,
+    ]);
+
+    $payload = (new ReplyCreated($ticket->addReply($customer, 'Thanks')))->broadcastWith();
+
+    expect($payload['author_id'])->toEqual($customer->id)
+        ->and($payload['author'])->toBe(['id' => $customer->id, 'name' => 'Cust Omer']);
 });
 
 it('emits a null author for an unauthored (system) reply', function () {

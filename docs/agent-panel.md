@@ -230,4 +230,8 @@ Without Echo:
   notification bell update only when the page is reloaded. Live chat needs
   broadcasting.
 
+A ticket's channel (`escalated.tickets.{id}`) is open to its requester as well
+as staff, so its events carry no staff user ids, assignee or escalation reason.
+Reload the ticket for those, or listen for the event in PHP.
+
 The support widget does not use Echo: it polls for chat messages on its own.

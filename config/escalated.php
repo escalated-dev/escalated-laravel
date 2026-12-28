@@ -409,9 +409,9 @@ return [
     // cover guest replies, ratings, chat messages and lookups. Counters use
     // the app's rate-limiter cache store (`cache.limiter`); multi-server
     // deployments should point it at a shared store such as Redis. The key
-    // is the client IP, so hosts behind a proxy MUST configure trusted
-    // proxies or every guest shares one budget. Disable only when the host
-    // already throttles these routes upstream.
+    // is the client IP (an IPv6 client's /64), so hosts behind a proxy MUST
+    // configure trusted proxies or every guest shares one budget. Disable
+    // only when the host already throttles these routes upstream.
     'guest_rate_limits' => [
         'enabled' => (bool) env('ESCALATED_GUEST_RATE_LIMITS_ENABLED', true),
         'requests_per_minute' => 60,

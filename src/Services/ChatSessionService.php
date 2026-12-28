@@ -340,13 +340,17 @@ class ChatSessionService
     }
 
     /**
-     * Rate a completed chat session.
+     * Rate a completed chat session. The first rating stands: returns false
+     * when the chat already had one.
      */
-    public function rateChat(ChatSession $session, int $rating, ?string $comment = null): void
+    public function rateChat(ChatSession $session, int $rating, ?string $comment = null): bool
     {
-        $session->update([
+        $rated = $session->newQuery()->whereKey($session->getKey())->whereNull('rating')->update([
             'rating' => $rating,
             'rating_comment' => $comment,
         ]);
+        $session->refresh();
+
+        return $rated > 0;
     }
 }
