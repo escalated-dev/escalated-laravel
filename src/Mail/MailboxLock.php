@@ -6,6 +6,7 @@ use Illuminate\Cache\NullStore;
 use Illuminate\Contracts\Cache\LockProvider;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
@@ -18,6 +19,8 @@ final class MailboxLock
     /** Longer than downloading or handling one message takes. */
     public const HOLD_MINUTES = 15;
 
+    private const SETTLE_MICROSECONDS = 200000;
+
     private readonly string $key;
 
     private readonly string $owner;
@@ -29,16 +32,53 @@ final class MailboxLock
         $this->owner = Str::random(40);
     }
 
-    /** Take the mailbox; false when another run holds it. */
+    /**
+     * Take the mailbox; false when another run holds it.
+     *
+     * @throws \RuntimeException When the cache store does not keep the hold.
+     */
     public function acquire(): bool
     {
-        return $this->hold(null);
+        // A cache that keeps nothing by design cannot hold a lock; poll without one.
+        if (Cache::getStore() instanceof NullStore) {
+            return true;
+        }
+
+        return $this->guarded(function () {
+            if (! $this->hasLocks()) {
+                Cache::add($this->key, $this->owner, $this->expiry());
+                // Two runs can both find the key free here. The later write
+                // stays, so wait for it before looking at who holds the key.
+                usleep(self::SETTLE_MICROSECONDS);
+            } elseif (Cache::get($this->key) === null) {
+                Cache::put($this->key, $this->owner, $this->expiry());
+            }
+
+            // Read back: some stores report a write that changed nothing as failed.
+            $holder = Cache::get($this->key);
+            if ($holder === null) {
+                throw new \RuntimeException('The cache store did not keep the hold on the mailbox. Check the default cache store.');
+            }
+
+            return $holder === $this->owner;
+        });
     }
 
     /** Extend the hold; false when it ran out, as another run may have read the mailbox since. */
     public function renew(): bool
     {
-        return $this->hold($this->owner);
+        if (Cache::getStore() instanceof NullStore) {
+            return true;
+        }
+
+        return $this->guarded(function () {
+            if (Cache::get($this->key) !== $this->owner) {
+                return false;
+            }
+            Cache::put($this->key, $this->owner, $this->expiry());
+
+            return Cache::get($this->key) === $this->owner;
+        });
     }
 
     public function release(): void
@@ -46,28 +86,30 @@ final class MailboxLock
         $this->guarded(fn () => Cache::get($this->key) === $this->owner && Cache::forget($this->key));
     }
 
-    private function hold(?string $expectedOwner): bool
+    private function expiry(): \DateTimeInterface
     {
-        // A cache that keeps nothing cannot hold a lock; poll as before.
-        if (Cache::getStore() instanceof NullStore) {
-            return true;
-        }
+        return now()->addMinutes(self::HOLD_MINUTES);
+    }
 
-        return $this->guarded(fn () => Cache::get($this->key) === $expectedOwner
-            && Cache::put($this->key, $this->owner, now()->addMinutes(self::HOLD_MINUTES)));
+    /** Of Laravel's own stores, apc, session and storage have no locks. */
+    private function hasLocks(): bool
+    {
+        return Cache::getStore() instanceof LockProvider;
     }
 
     /** Run the check and the write as one step, where the store has locks. */
     private function guarded(callable $callback): bool
     {
-        if (! Cache::getStore() instanceof LockProvider) {
+        if (! $this->hasLocks()) {
             return $callback();
         }
 
         try {
             return Cache::lock($this->key.':guard', 10)->block(5, $callback);
         } catch (LockTimeoutException) {
-            return false;
+            Log::warning('Escalated: The cache lock that guards the IMAP poll is not free.');
+
+            return Cache::get($this->key) === $this->owner;
         }
     }
 }

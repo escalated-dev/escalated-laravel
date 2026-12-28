@@ -782,12 +782,14 @@ class InboundEmailService
      */
     public function recordUnreadable(string $adapter, \Throwable $error, ?InboundMessage $message = null, ?string $mailboxId = null): InboundEmail
     {
+        $text = fn (?string $value): string => str_replace("\0", '', mb_scrub((string) $value, 'UTF-8'));
+
         return InboundEmail::create([
-            'from_email' => Str::limit((string) $message?->fromEmail, 250, ''),
-            'to_email' => Str::limit((string) $message?->toEmail, 250, ''),
-            'subject' => Str::limit(mb_scrub((string) $message?->subject), 200, ''),
+            'from_email' => Str::limit($text($message?->fromEmail), 250, ''),
+            'to_email' => Str::limit($text($message?->toEmail), 250, ''),
+            'subject' => Str::limit($text($message?->subject), 200, ''),
             'status' => 'failed',
-            'error_message' => Str::limit(($mailboxId !== null ? $mailboxId.': ' : '').mb_scrub($error->getMessage()), 1000),
+            'error_message' => Str::limit(($mailboxId !== null ? $mailboxId.': ' : '').$text($error->getMessage()), 1000),
             'adapter' => $adapter,
             'processed_at' => now(),
         ]);

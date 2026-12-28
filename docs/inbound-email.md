@@ -152,6 +152,12 @@ going says so and ends. The hold is kept in the default cache store, so when
 several servers poll the same mailbox they must share that store. A run that
 was killed holds the mailbox for at most 15 minutes.
 
+Use a store with atomic locks: `redis`, `memcached`, `dynamodb`, `database`
+or `file`. The `storage` store has none, so two runs that start at the same
+moment are told apart by a short wait, which a very slow disk can defeat. The
+`apc`, `session`, `array` and `null` stores are not shared between command
+runs, so with them runs are not kept apart.
+
 ### Webhook URL
 
 ```

@@ -6,7 +6,7 @@ use Escalated\Laravel\Models\InboundEmail;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\InboundEmailService;
 
-/** An IMAP mailbox held in memory: message number => message, or null for one that cannot be read. */
+/** An IMAP mailbox held in memory: UID => message, or null for one that cannot be read. */
 class MailboxInMemory extends ImapAdapter
 {
     public array $fetched = [];
@@ -32,21 +32,21 @@ class MailboxInMemory extends ImapAdapter
         return array_values(array_diff(array_keys($this->mailbox), $this->seen));
     }
 
-    protected function mailboxId(mixed $connection, int $messageNum): ?string
+    protected function mailboxId(mixed $connection, int $uid): string
     {
-        return 'IMAP UID '.(100 + $messageNum).', UIDVALIDITY 7';
+        return "IMAP UID {$uid}, UIDVALIDITY 7";
     }
 
-    protected function parseImapMessage($connection, int $messageNum): ?InboundMessage
+    protected function parseImapMessage($connection, int $uid): ?InboundMessage
     {
-        $this->fetched[] = $messageNum;
+        $this->fetched[] = $uid;
 
-        return $this->mailbox[$messageNum];
+        return $this->mailbox[$uid];
     }
 
-    protected function markSeen(mixed $connection, int $messageNum): void
+    protected function markSeen(mixed $connection, int $uid): void
     {
-        $this->seen[] = $messageNum;
+        $this->seen[] = $uid;
     }
 }
 
@@ -116,7 +116,7 @@ it('records a message it cannot read as failed and moves on', function () {
 
 it('records which mailbox message could not be read', function () {
     $mailbox = mailboxOf(2);
-    $mailbox->mailbox = [1 => null, 2 => null];
+    $mailbox->mailbox = [101 => null, 102 => null];
 
     $this->artisan('escalated:poll-imap')->assertFailed();
 
@@ -124,6 +124,22 @@ it('records which mailbox message could not be read', function () {
         'IMAP UID 101, UIDVALIDITY 7: The message has no readable header.',
         'IMAP UID 102, UIDVALIDITY 7: The message has no readable header.',
     ]);
+});
+
+it('records a message whose addresses are not valid text and moves on', function () {
+    $mailbox = mailboxOf(2);
+    $mailbox->mailbox[1] = new InboundMessage("caf\xE9\0@example.net", null, "b\xFFx@example.com", "\xE9", 'Hello', null);
+    $service = $this->partialMock(InboundEmailService::class);
+    $service->shouldReceive('process')->andThrow(new RuntimeException("Incorrect string value \xE9"));
+
+    $this->artisan('escalated:poll-imap', ['--limit' => 1])->assertFailed();
+
+    $record = InboundEmail::sole();
+    expect($mailbox->seen)->toBe([1])
+        ->and($record->from_email)->toBe('caf?@example.net')
+        ->and($record->to_email)->toBe('b?x@example.com')
+        ->and($record->subject)->toBe('?')
+        ->and($record->error_message)->toBe('IMAP UID 1, UIDVALIDITY 7: Incorrect string value ?');
 });
 
 it('does not poll a mailbox that another run is still polling', function () {

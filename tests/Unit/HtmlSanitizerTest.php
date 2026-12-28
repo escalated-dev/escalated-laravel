@@ -60,6 +60,66 @@ it('drops the content of a script or style written with a slash', function (stri
     expect(HtmlSanitizer::sanitize("<{$tag}/>dropped</{$tag}><p>Body</p>"))->toBe('<p>Body</p>');
 })->with(['script', 'style', 'iframe', 'object', 'title', 'template', 'noscript']);
 
+it('keeps the text around comments, raw text and stray brackets', function (string $html, string $expected) {
+    expect(HtmlSanitizer::sanitize($html))->toBe($expected);
+})->with([
+    ['<p>Before</p><!-- x<y --><p>After</p>', '<p>Before</p><p>After</p>'],
+    ['<!-- it\'s <b title="> --><p>After</p>', '<p>After</p>'],
+    ['<!--><p>After</p>', '<p>After</p>'],
+    ['<!---><p>After</p>', '<p>After</p>'],
+    ['<!-- x --!><p>After</p>', '<p>After</p>'],
+    ['<!--[if mso]><p>Outlook</p><![endif]--><![if !mso]><p>After</p><![endif]>', '<p>After</p>'],
+    ['<!--[if !mso]><!--><p>After</p><!--<![endif]-->', '<p>After</p>'],
+    ['<![CDATA[ x<y > z ]]><p>After</p>', '<p>After</p>'],
+    ['<![CDATA[ x><p>After</p>', '<p>After</p>'],
+    ['<?xml version="1.0" encoding="UTF-16"?><p>After</p>', '<p>After</p>'],
+    ['<!DOCTYPE html><p>After</p>', '<p>After</p>'],
+    ['<style>a<b { content: "x" }</style><p>After</p>', '<p>After</p>'],
+    ['<script>if (a<b) { c = "</p>"; d = \'<!--\' }</script ><p>After</p>', '<p>After</p>'],
+    ['<title>a<b "</title><p>After</p>', '<p>After</p>'],
+    ['<xmp>a<b "</xmp><iframe>a<b "</iframe><noembed>a<b "</noembed><noframes>a<b "</noframes><p>After</p>', '<p>After</p>'],
+    ['<textarea>1 <b "2</textarea><p>After</p>', '1 &lt;b "2<p>After</p>'],
+    ['<svg><style>a<b "</style><title>x</title></svg><p>After</p>', '<p>After</p>'],
+    ['<svg><style></svg><p>After</p>', '<p>After</p>'],
+    ['<svg><script></svg><p>After</p><style>a</style><p>End</p>', '<p>After</p><p>End</p>'],
+    ['<svg><!-- </svg> <b " --></svg><p>After</p>', '<p>After</p>'],
+    ['<!-- <svg> --><style/>a</style><p>After</p>', '<p>After</p>'],
+    ['<p>1 < 2 <3 <_ x</p></p <!-- ><p>After</p>', '<p>1 &lt; 2 &lt;3 &lt;_ x</p><p>After</p>'],
+]);
+
+// Parser versions disagree on where these elements end, so it must not see them.
+it('hands the parser no element whose end depends on its version', function (string $tag) {
+    foreach (["<{$tag}>a</{$tag}>", "<{$tag}/>", "<{$tag}>", "<svg><{$tag}/></svg>", "<svg><{$tag}></svg>", "<svg><{$tag}>a</{$tag}></svg>", "<!--<svg>--><{$tag} />"] as $html) {
+        expect(preg_match("/<{$tag}/i", HtmlSanitizer::limitAttributes($html.'<p>Body</p>')))->toBe(0);
+    }
+    expect(HtmlSanitizer::sanitize("<svg><{$tag}/></svg><p>Body</p>"))->toBe('<p>Body</p>');
+})->with(['script', 'style', 'title', 'xmp', 'iframe', 'noembed', 'noframes', 'plaintext', 'embed']);
+
+it('reads the body as UTF-8 whatever charset it declares', function (string $meta) {
+    expect(HtmlSanitizer::sanitize("<html><head>{$meta}</head><body><p>Hello Grüße</p></body></html>"))->toBe('<p>Hello Grüße</p>')
+        ->and(QuotedReply::stripHtml("<html><head>{$meta}</head><body><p>Hello Grüße</p><div class=\"gmail_quote\">old</div></body></html>"))->toBe('<p>Hello Grüße</p>');
+})->with([
+    '<meta charset="UTF-16LE">',
+    '<META CHARSET=utf-7 />',
+    '<meta content="text/html; charset=UTF-16BE" http-equiv="Content-Type">',
+    '<meta http-equiv=content-type content=\'text/html;charset=UCS-4\'>',
+]);
+
+it('leaves no tag with more attributes than the limit', function (string $before) {
+    $limited = HtmlSanitizer::limitAttributes($before.manyAttributes());
+    $document = new DOMDocument;
+    @$document->loadHTML('<div>'.$limited.'</div>');
+
+    foreach ($document->getElementsByTagName('*') as $element) {
+        expect($element->attributes->length)->toBeLessThanOrEqual(50);
+    }
+})->with([
+    '', '<!-->', '<!--->', '<!-- --!>', '<!-- <!-- -->', '<!-- ', '<!', '<!x>', '<![CDATA[ ', '<![CDATA[>', '<?x>', '<?x ',
+    '<style>', '<style/>', '<style></style >', '<script><!-- </script>', '<title>', '<title/>', '<textarea>', '<textarea></textarea x>',
+    '<xmp>', '<iframe/>', '<noembed>', '<noframes>', '<plaintext>', '<svg><style/>', '<svg><style>', '<svg><title/>', '<math><script/>',
+    '<', '</', '</p ', '</p "', '</3', '<_x ', '<:x ', '<.x ', '<b "', '<b x=\'',
+]);
+
 it('reads attributes however they are quoted', function () {
     expect(HtmlSanitizer::sanitize("<img src='https://example.com/a?b=1&amp;c=2'alt=Logo width = 10><br/><a title='say \"hi\" > <b>' href=https://example.com/>x</a>"))
         ->toBe('<img width="10" src="https://example.com/a?b=1&amp;c=2" alt="Logo"><br><a title="say &quot;hi&quot; &gt; &lt;b&gt;" href="https://example.com/">x</a>');
@@ -106,5 +166,14 @@ it('handles a very long body in linear time', function (string $html) {
     fn () => '<p a="'.str_repeat('<p a="', 50000),
     fn () => manyAttributes(),
     fn () => str_repeat('<svg/>', 50000),
+    fn () => str_repeat('<!--', 100000),
+    fn () => str_repeat('<!--a-->', 50000),
+    fn () => str_repeat('<![CDATA[>', 50000),
+    fn () => str_repeat('<svg><style><title>', 20000),
+    fn () => str_repeat('<style>a</style>', 30000),
+    fn () => str_repeat('</style', 60000),
+    fn () => '<textarea>'.str_repeat('<', 300000),
+    fn () => '<_ '.implode(' ', array_map(fn ($i) => "a{$i}=1", range(1, 40000))).'>',
+    fn () => '<!-->'.manyAttributes(),
     fn () => '<svg '.str_repeat('=', 100000).'/>',
 ]);

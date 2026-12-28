@@ -45,41 +45,141 @@ final class HtmlSanitizer
     /** Far more than any mail client writes on one tag. */
     private const MAX_ATTRIBUTES = 50;
 
+    /** Elements whose content is text up to their own closing tag, whatever it looks like. */
+    private const RAW_TEXT_TAGS = ['script', 'style', 'title', 'textarea', 'xmp', 'iframe', 'noembed', 'noframes'];
+
     /**
-     * Rewrites every start tag with its first MAX_ATTRIBUTES attributes. The
-     * parser compares each attribute of a tag with all the others, so a tag
-     * with many thousands would keep it busy for minutes.
+     * Prepares a body for the parser: rewrites every start tag with its first
+     * MAX_ATTRIBUTES attributes. The parser compares each attribute of a tag
+     * with all the others, so a tag with many thousands would keep it busy
+     * for minutes.
+     *
+     * Comments, declarations, raw text elements and <meta> (whose charset
+     * would change how the text is read) are left out rather than passed on:
+     * parser versions disagree on where they end, and could find a tag in
+     * them that was not limited. A "<" that starts nothing is written as text
+     * for the same reason, and so is the content of a textarea.
      *
      * The parser takes "/>" as the end of any element, but in HTML the slash
-     * only counts on svg and math, and embed never has content. It is kept or
-     * added there, so what follows is not read as part of the element, and
-     * left out everywhere else.
+     * only counts on and inside svg and math, so it is left out elsewhere.
+     * An empty svg or math, and embed, which never has content, are left out
+     * so that nothing after them is read as part of the element.
      */
     public static function limitAttributes(string $html): string
     {
-        return (string) preg_replace_callback(
-            '~<([a-z][a-z0-9:_.-]*+)((?:[^>"\'=]++|=[ \t\r\n]*+(?:"[^"]*+"|\'[^\']*+\')|["\'=])*+)>?~i',
-            function (array $tag) {
-                $out = '<'.$tag[1];
-                $offset = 0;
-                for ($i = 0; $i < self::MAX_ATTRIBUTES && preg_match(
-                    '~([a-z_:][a-z0-9:_.-]*+)(?:[ \t\r\n]*+=[ \t\r\n]*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s>]*+)))?~i',
-                    $tag[2], $attribute, PREG_OFFSET_CAPTURE, $offset,
-                ) === 1; $i++) {
-                    $offset = $attribute[0][1] + strlen($attribute[0][0]);
-                    $out .= ' '.$attribute[1][0];
-                    if (isset($attribute[2])) {
-                        $out .= '="'.strtr($attribute[2][0], ['"' => '&quot;', '<' => '&lt;', '>' => '&gt;']).'"';
-                    }
+        $out = '';
+        $offset = 0;
+        // How many svg and math elements are open.
+        $foreign = 0;
+        // Closing marks that do not occur again, so they are searched for once.
+        $missing = [];
+
+        // Position after the next match of a closing mark, or null.
+        $after = function (string $pattern, int $from) use ($html, &$missing): ?int {
+            if (isset($missing[$pattern]) || preg_match($pattern, $html, $found, PREG_OFFSET_CAPTURE, $from) !== 1) {
+                $missing[$pattern] = true;
+
+                return null;
+            }
+
+            return $found[0][1] + strlen($found[0][0]);
+        };
+
+        while (($start = strpos($html, '<', $offset)) !== false) {
+            $out .= substr($html, $offset, $start - $offset);
+            $next = $html[$start + 1] ?? '';
+
+            if ($next === '!' || $next === '?') {
+                if (substr_compare($html, '<!--', $start, 4) === 0) {
+                    $end = preg_match('/\G<!---?>/', $html, $empty, 0, $start) === 1
+                        ? $start + strlen($empty[0])
+                        : $after('/--!?>/', $start + 4);
+                } else {
+                    $end = substr_compare($html, '<![CDATA[', $start, 9, true) === 0 ? $after('/\]\]>/', $start + 9) : null;
+                    $end ??= $after('/>/', $start + 2);
+                }
+                if ($end === null) {
+                    return $out;
+                }
+                $offset = $end;
+
+                continue;
+            }
+
+            if (preg_match('~\G</([a-z][a-z0-9:_.-]*+)[^>]*+>?~i', $html, $tag, 0, $start) === 1) {
+                $out .= '</'.$tag[1].'>';
+                $offset = $start + strlen($tag[0]);
+                if (in_array(strtolower($tag[1]), ['svg', 'math'], true)) {
+                    $foreign = max(0, $foreign - 1);
                 }
 
-                $name = strtolower($tag[1]);
-                $empty = $name === 'embed' || (in_array($name, ['svg', 'math'], true) && self::selfClosed($tag[2]));
+                continue;
+            }
 
-                return $out.($empty ? '/>' : '>');
-            },
-            $html,
-        );
+            if (preg_match(
+                '~\G<([a-z][a-z0-9:_.-]*+)((?:[^>"\'=]++|=[ \t\r\n]*+(?:"[^"]*+"|\'[^\']*+\')|["\'=])*+)>?~i',
+                $html, $tag, 0, $start,
+            ) !== 1) {
+                $out .= '&lt;';
+                $offset = $start + 1;
+
+                continue;
+            }
+
+            $offset = $start + strlen($tag[0]);
+            $name = strtolower($tag[1]);
+            if (in_array($name, ['meta', 'embed', 'plaintext'], true)) {
+                continue;
+            }
+
+            $empty = self::selfClosed($tag[2]);
+            if (in_array($name, self::RAW_TEXT_TAGS, true)) {
+                $end = $empty && $foreign > 0 ? null : $after('~</'.$name.'(?=[\s/>])[^>]*+>?~i', $offset);
+                if ($end === null && $foreign > 0) {
+                    continue;
+                }
+                if ($name === 'textarea') {
+                    $text = substr($html, $offset, ($end ?? strlen($html)) - $offset);
+                    $text = $end === null ? $text : substr($text, 0, (int) strripos($text, '</textarea'));
+                    $out .= '<textarea>'.str_replace('<', '&lt;', $text).'</textarea>';
+                }
+                if ($end === null) {
+                    return $out;
+                }
+                $offset = $end;
+
+                continue;
+            }
+
+            if (in_array($name, ['svg', 'math'], true)) {
+                if ($empty) {
+                    continue;
+                }
+                $foreign++;
+            }
+            $out .= self::limitedTag($tag[1], $tag[2]).($empty && $foreign > 0 ? '/>' : '>');
+        }
+
+        return $out.substr($html, $offset);
+    }
+
+    /** A start tag with its first MAX_ATTRIBUTES attributes, without the closing bracket. */
+    private static function limitedTag(string $name, string $attributes): string
+    {
+        $out = '<'.$name;
+        $offset = 0;
+        for ($i = 0; $i < self::MAX_ATTRIBUTES && preg_match(
+            '~([a-z_:][a-z0-9:_.-]*+)(?:[ \t\r\n]*+=[ \t\r\n]*+(?|"([^"]*+)"|\'([^\']*+)\'|([^\s>]*+)))?~i',
+            $attributes, $attribute, PREG_OFFSET_CAPTURE, $offset,
+        ) === 1; $i++) {
+            $offset = $attribute[0][1] + strlen($attribute[0][0]);
+            $out .= ' '.$attribute[1][0];
+            if (isset($attribute[2])) {
+                $out .= '="'.strtr($attribute[2][0], ['"' => '&quot;', '<' => '&lt;', '>' => '&gt;']).'"';
+            }
+        }
+
+        return $out;
     }
 
     /** Whether a tag ends in a slash that is not part of an unquoted attribute value. */
@@ -100,8 +200,7 @@ final class HtmlSanitizer
             return $html;
         }
 
-        // Plain ASCII with numeric references, so a <meta charset> in the
-        // message cannot change how the text is read.
+        // Plain ASCII with numeric references, as the parser has no charset to go by.
         $ascii = mb_encode_numericentity(
             self::limitAttributes(mb_scrub(str_replace("\0", '', $html), 'UTF-8')),
             [0x80, 0x10FFFF, 0, 0x1FFFFF],

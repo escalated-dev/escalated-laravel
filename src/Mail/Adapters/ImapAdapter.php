@@ -102,16 +102,16 @@ class ImapAdapter implements InboundAdapter
         try {
             $unread = $this->unreadMessages($connection);
 
-            foreach (array_slice($unread, 0, $limit) as $messageNum) {
+            foreach (array_slice($unread, 0, $limit) as $uid) {
                 if (! $lock->renew()) {
                     Log::warning('Escalated: The IMAP poll lost its hold on the mailbox and stopped early.');
                     break;
                 }
 
-                $mailboxId = rescue(fn () => $this->mailboxId($connection, $messageNum), report: false);
+                $mailboxId = rescue(fn () => $this->mailboxId($connection, $uid), report: false);
                 $message = $error = null;
                 try {
-                    $message = $this->parseImapMessage($connection, $messageNum)
+                    $message = $this->parseImapMessage($connection, $uid)
                         ?? throw new \RuntimeException('The message has no readable header.');
                 } catch (\Throwable $e) {
                     $error = $e;
@@ -124,7 +124,7 @@ class ImapAdapter implements InboundAdapter
                 }
 
                 if ($handle($message, $error, $mailboxId)) {
-                    $this->markSeen($connection, $messageNum);
+                    $this->markSeen($connection, $uid);
                 }
             }
 
@@ -172,29 +172,28 @@ class ImapAdapter implements InboundAdapter
         imap_close($connection);
     }
 
-    /** @return list<int> Message numbers, oldest first. */
+    /**
+     * UIDs, oldest first. Unlike message numbers they stay the same when
+     * another client removes a message during the poll.
+     *
+     * @return list<int>
+     */
     protected function unreadMessages(mixed $connection): array
     {
-        return imap_search($connection, 'UNSEEN') ?: [];
+        return imap_search($connection, 'UNSEEN', SE_UID) ?: [];
     }
 
-    protected function markSeen(mixed $connection, int $messageNum): void
+    protected function markSeen(mixed $connection, int $uid): void
     {
-        imap_setflag_full($connection, (string) $messageNum, '\\Seen');
+        imap_setflag_full($connection, (string) $uid, '\\Seen', ST_UID);
     }
 
     /**
      * The message's UID and the mailbox's UIDVALIDITY, which together name it
-     * for as long as it stays in the mailbox, or null when the server gives
-     * no UID.
+     * for as long as it stays in the mailbox.
      */
-    protected function mailboxId(mixed $connection, int $messageNum): ?string
+    protected function mailboxId(mixed $connection, int $uid): string
     {
-        $uid = imap_uid($connection, $messageNum);
-        if (! $uid) {
-            return null;
-        }
-
         $open = imap_check($connection);
         $status = $open ? imap_status($connection, $open->Mailbox, SA_UIDVALIDITY) : false;
 
@@ -228,15 +227,18 @@ class ImapAdapter implements InboundAdapter
     /**
      * Parse a single IMAP message into an InboundMessage.
      */
-    protected function parseImapMessage($connection, int $messageNum): ?InboundMessage
+    protected function parseImapMessage($connection, int $uid): ?InboundMessage
     {
-        $header = imap_headerinfo($connection, $messageNum);
+        $overview = imap_fetch_overview($connection, (string) $uid, FT_UID);
+
+        // The one call that takes only a message number, so look it up just before.
+        $number = imap_msgno($connection, $uid);
+        $header = $number > 0 ? imap_headerinfo($connection, $number) : false;
         if (! $header) {
             return null;
         }
 
-        $overview = imap_fetch_overview($connection, (string) $messageNum);
-        $rawHeaders = imap_fetchheader($connection, $messageNum);
+        $rawHeaders = imap_fetchheader($connection, $uid, FT_UID);
 
         // Extract sender
         $sender = $this->sender($header);
@@ -256,13 +258,13 @@ class ImapAdapter implements InboundAdapter
         $headers = $this->parseRawHeaders($rawHeaders);
 
         // Extract body
-        $structure = imap_fetchstructure($connection, $messageNum);
+        $structure = imap_fetchstructure($connection, $uid, FT_UID);
         $bodyText = null;
         $bodyHtml = null;
         $attachments = [];
 
         if ($structure) {
-            $this->parseStructure($connection, $messageNum, $structure, '', $bodyText, $bodyHtml, $attachments);
+            $this->parseStructure($connection, $uid, $structure, '', $bodyText, $bodyHtml, $attachments);
         }
 
         return new InboundMessage(
@@ -362,7 +364,7 @@ class ImapAdapter implements InboundAdapter
      */
     protected function parseStructure(
         $connection,
-        int $messageNum,
+        int $uid,
         object $structure,
         string $partNumber,
         ?string &$bodyText,
@@ -373,7 +375,7 @@ class ImapAdapter implements InboundAdapter
         if (! empty($structure->parts)) {
             foreach ($structure->parts as $index => $part) {
                 $subPartNumber = $partNumber ? "{$partNumber}.".($index + 1) : (string) ($index + 1);
-                $this->parseStructure($connection, $messageNum, $part, $subPartNumber, $bodyText, $bodyHtml, $attachments);
+                $this->parseStructure($connection, $uid, $part, $subPartNumber, $bodyText, $bodyHtml, $attachments);
             }
 
             return;
@@ -409,8 +411,8 @@ class ImapAdapter implements InboundAdapter
 
         // Fetch the part content. FT_PEEK leaves the message unread.
         $content = $partNumber
-            ? imap_fetchbody($connection, $messageNum, $partNumber, FT_PEEK)
-            : imap_body($connection, $messageNum, FT_PEEK);
+            ? imap_fetchbody($connection, $uid, $partNumber, FT_UID | FT_PEEK)
+            : imap_body($connection, $uid, FT_UID | FT_PEEK);
 
         // Decode based on encoding
         $content = $this->decodePartContent($content, $structure->encoding ?? 0);
