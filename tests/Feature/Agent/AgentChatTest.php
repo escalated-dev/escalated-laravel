@@ -629,3 +629,18 @@ it('announces a transferred ticket with the agent who accepted the chat first', 
     expect(array_unique($seen))->toBe([$owner->id])
         ->and($session->fresh()->agent_id)->toBe($owner->id);
 });
+
+it('reads the ticket to announce from the primary database', function () {
+    // Inside a transaction every read uses the primary, so step out of the
+    // test's own. Nothing is written.
+    $db = Escalated::db();
+    $db->rollBack();
+    $db->setReadPdo(fn () => throw new RuntimeException('Read from the replica.'));
+
+    try {
+        expect((new ChatSession)->forceFill(['ticket_id' => 999])->storedTicket())->toBeNull();
+    } finally {
+        $db->setReadPdo(null);
+        $db->beginTransaction();
+    }
+});

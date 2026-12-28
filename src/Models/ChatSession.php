@@ -111,6 +111,7 @@ class ChatSession extends Model
     public function storedTicket(bool $lock = false): ?Ticket
     {
         return Ticket::withoutGlobalScope(Scopes\TicketVisibilityScope::class)
+            ->useWritePdo()
             ->when($lock, fn ($query) => $query->lockForUpdate())
             ->find($this->ticket_id);
     }
