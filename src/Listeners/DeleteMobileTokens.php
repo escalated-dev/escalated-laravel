@@ -27,7 +27,8 @@ class DeleteMobileTokens
             // current tenant, and it covers the user's tokens in every one.
             $table = fn () => Escalated::db()->table(Escalated::table('api_tokens'));
 
-            $ids = $table()
+            // From the write connection: a read replica may miss new tokens.
+            $ids = $table()->useWritePdo()
                 ->where('tokenable_type', $user->getMorphClass())
                 ->where('tokenable_id', $user->getKey())
                 ->get(['id', 'abilities'])

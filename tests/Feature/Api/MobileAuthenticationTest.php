@@ -204,6 +204,19 @@ it('marks a changed email unverified and sends the verification mail', function 
     expect(VerifiableTestUser::$sent)->toBe(1)->and($user->fresh()->hasVerifiedEmail())->toBeFalse();
 });
 
+it('marks a changed email unverified when the old one is verified during the request', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    TestUser::updating(fn (TestUser $user) => DB::table('users')->where('id', $user->getKey())->update(['email_verified_at' => now()]));
+
+    $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => 'password123',
+    ], $headers)->assertOk();
+
+    expect($user->fresh()->email)->toBe('changed@example.com')
+        ->and($user->fresh()->email_verified_at)->toBeNull();
+});
+
 it('fires the Registered event on registration', function () {
     Event::fake([Registered::class]);
 
@@ -255,7 +268,7 @@ it('checks the email again when saving, in case another request just took it', f
         'email' => 'moved@example.com', 'current_password' => 'password123',
     ], $headers)->assertJsonValidationErrors('email');
 
-    expect(TestUser::whereIn('email', ['new@example.com', 'moved@example.com'])->exists())->toBeFalse();
+    expect(TestUser::pluck('email')->all())->toEqualCanonicalizing([$user->email, 'New@Example.com', 'Moved@Example.com']);
 });
 
 it('does not save an email while another request is saving it in any letter case', function () {
@@ -421,7 +434,7 @@ it('deletes a token that is refreshed while a password reset is deleting it', fu
     $headers = mobileProfileHeaders($user);
     $refreshed = false;
     DB::listen(function ($query) use (&$refreshed, $headers) {
-        if (! $refreshed && str_starts_with($query->sql, 'select "id", "abilities"')) {
+        if (! $refreshed && str_starts_with($query->sql, 'select') && str_contains($query->sql, 'abilities')) {
             $refreshed = true;
             $this->postJson('/support/api/v1/mobile/auth/refresh', [], $headers)->assertOk();
         }
@@ -442,6 +455,21 @@ it('does not sign in with a password that is reset during the request', function
     mobileLogin($this, $user->email, 'password123')->assertUnprocessable();
 
     expect(ApiToken::count())->toBe(0);
+});
+
+it('does not sign in after registration when the password is reset by then', function () {
+    Event::listen(Registered::class, function (Registered $event) {
+        $event->user->forceFill(['password' => bcrypt('new-password')])->save();
+        event(new PasswordReset($event->user));
+    });
+
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'Customer', 'email' => 'registered@example.com',
+        'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertUnprocessable()->assertJsonMissingPath('token');
+
+    expect(ApiToken::count())->toBe(0)
+        ->and(TestUser::where('email', 'registered@example.com')->exists())->toBeTrue();
 });
 
 // --- Request limits -----------------------------------------------------------------

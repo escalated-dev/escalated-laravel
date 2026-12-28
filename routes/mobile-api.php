@@ -36,7 +36,7 @@ Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
         });
 
         // Here, not below: refreshes are limited per IP.
-        Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->middleware(AuthenticateApiToken::class.':customer')->name('escalated.api.mobile.auth.refresh');
+        Route::post('/auth/refresh', [MobileAuthController::class, 'refresh'])->middleware([LimitRefusedTokens::class, AuthenticateApiToken::class.':customer'])->name('escalated.api.mobile.auth.refresh');
     });
 
 // Signed-in routes, limited per token, and per IP for tokens that are refused.

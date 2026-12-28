@@ -29,7 +29,9 @@ class SsoUserResolver
     {
         $email = $identity['email'];
 
-        $matches = Escalated::userQuery()->whereRaw('LOWER(email) = ?', [Str::lower($email)])->limit(2)->get();
+        // From the write connection, so an account or email changed a moment
+        // ago is seen.
+        $matches = Escalated::userQuery()->useWritePdo()->whereRaw('LOWER(email) = ?', [Str::lower($email)])->limit(2)->get();
         if ($matches->count() > 1) {
             throw new SsoException("SSO refused: more than one user has the email [{$email}] in different letter case.");
         }

@@ -89,7 +89,9 @@ class ApiTokenController extends Controller
 
     public function update(Request $request, int $id): RedirectResponse
     {
-        $token = ApiToken::findOrFail($id);
+        // From the write connection: the check below compares with the
+        // abilities the token has now.
+        $token = ApiToken::query()->useWritePdo()->findOrFail($id);
 
         $validated = $request->validate([
             'name' => 'sometimes|string|max:255',

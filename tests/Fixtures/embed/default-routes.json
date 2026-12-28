@@ -4141,6 +4141,7 @@
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
             "Escalated\\Laravel\\Http\\Middleware\\ApiRateLimit",
+            "Escalated\\Laravel\\Http\\Middleware\\LimitRefusedTokens",
             "Escalated\\Laravel\\Http\\Middleware\\AuthenticateApiToken:customer"
         ]
     },

@@ -87,7 +87,8 @@ switched off, none of them are registered. The staff REST API is unaffected.
   `MustVerifyEmail` is sent its verification mail. A user model on which
   `email` is not fillable refuses the change (422).
 - Registration fires Laravel's `Registered` event. Email addresses are unique
-  whatever their letter case. Mobile requests for one address wait for each
+  whatever their letter case. If a listener replaces the new user's password,
+  the account is created but the answer is 422 without a token. Mobile requests for one address wait for each
   other through a cache lock, so servers must share a cache store. Accounts
   created elsewhere (your own pages, SSO) do not take that lock.
 - With `MustVerifyEmail`, mail to the help desk from an unverified account's
@@ -99,7 +100,8 @@ switched off, none of them are registered. The staff REST API is unaffected.
   succeed.
 - Signed-in requests count towards `escalated.api.rate_limit` per token;
   public ones, token refreshes and refused tokens (401 or 403) count per IP.
-  Over that limit, refused tokens are no longer logged.
+  Over that limit, refused tokens are no longer logged. In tenant mode,
+  tokens refused while the tenant is resolved count too.
 - Laravel's `PasswordReset` event deletes the user's mobile tokens. If your
   app changes passwords another way, fire that event or delete them yourself.
   Browser extension, MCP and staff tokens are kept.

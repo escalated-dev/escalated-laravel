@@ -1,0 +1,141 @@
+<?php
+
+use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Permission;
+use Escalated\Laravel\Models\Role;
+use Escalated\Laravel\Services\SsoUserResolver;
+use Escalated\Laravel\Tests\Fixtures\TestUser;
+use Illuminate\Auth\Events\PasswordReset;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
+
+/*
+ * Runs on a connection with separate read and write databases, whatever the
+ * suite's own database is. The read one only changes in replicate().
+ */
+beforeEach(function () {
+    $this->configured = ['database.default' => config('database.default'), 'escalated.connection' => config('escalated.connection')];
+    $this->files = [tempnam(sys_get_temp_dir(), 'esc'), tempnam(sys_get_temp_dir(), 'esc')];
+    config([
+        'database.connections.split' => ['driver' => 'sqlite', 'prefix' => '', 'database' => $this->files[0]],
+        'database.default' => 'split',
+        'escalated.connection' => 'split',
+    ]);
+    $this->artisan('migrate', [
+        '--database' => 'split', '--realpath' => true,
+        '--path' => [realpath(__DIR__.'/../../database/migrations'), realpath(__DIR__.'/../Fixtures/migrations')],
+    ])->assertSuccessful();
+    config([
+        'database.connections.split.write' => ['database' => $this->files[0]],
+        'database.connections.split.read' => ['database' => $this->files[1]],
+    ]);
+    replicate($this->files);
+});
+
+afterEach(function () {
+    // The test case rolls its own migrations back after this.
+    config($this->configured);
+    DB::purge('split');
+    array_map(unlink(...), $this->files);
+});
+
+function replicate(array $files): void
+{
+    DB::purge('split');
+    copy($files[0], $files[1]);
+}
+
+function replicaUser(string $email = 'customer@example.com', array $attributes = []): TestUser
+{
+    return TestUser::create(['name' => 'Customer', 'email' => $email, 'password' => bcrypt('password123'), ...$attributes]);
+}
+
+function replicaRole(TestUser $user, array $permissions): void
+{
+    $role = Role::create(['name' => 'Role '.$user->getKey(), 'slug' => 'role-'.$user->getKey()]);
+    $role->permissions()->sync(Permission::on('split')->useWritePdo()->whereIn('slug', $permissions)->pluck('id'));
+    $role->users()->attach($user->getKey());
+}
+
+it('reads from the replica until it catches up', function () {
+    replicaUser();
+    expect(TestUser::count())->toBe(0);
+    replicate($this->files);
+    expect(TestUser::count())->toBe(1);
+});
+
+it('does not sign in with a password that was just reset', function () {
+    $user = replicaUser();
+    replicate($this->files);
+    $user->forceFill(['password' => bcrypt('new-password')])->save();
+
+    $this->postJson('/support/api/v1/mobile/auth/login', ['email' => $user->email, 'password' => 'password123'])
+        ->assertUnprocessable();
+
+    expect(ApiToken::query()->useWritePdo()->count())->toBe(0);
+});
+
+it('does not accept a password that was just reset for an email change', function () {
+    $user = replicaUser();
+    $token = ApiToken::createToken($user, 'Mobile Login', ['customer'])['plainTextToken'];
+    replicate($this->files);
+    $user->forceFill(['password' => bcrypt('new-password')])->save();
+    $change = fn (string $password) => $this->putJson('/support/api/v1/mobile/auth/profile', [
+        'email' => 'changed@example.com', 'current_password' => $password,
+    ], ['Authorization' => 'Bearer '.$token]);
+
+    $change('password123')->assertJsonValidationErrors('current_password');
+    $change('new-password')->assertOk();
+});
+
+it('deletes a mobile token issued just before a password reset', function () {
+    $user = replicaUser();
+    ApiToken::createToken($user, 'Mobile Login', ['customer']);
+
+    event(new PasswordReset($user));
+
+    expect(ApiToken::query()->useWritePdo()->count())->toBe(0);
+});
+
+it('sees an email taken a moment ago in another letter case', function () {
+    replicaUser('Owner@Example.com');
+
+    $this->postJson('/support/api/v1/mobile/auth/register', [
+        'name' => 'Other', 'email' => 'owner@example.com',
+        'password' => 'password123', 'password_confirmation' => 'password123',
+    ])->assertJsonValidationErrors('email');
+});
+
+it('matches an SSO email to a user created a moment ago', function () {
+    config(['escalated.sso.create_users' => true]);
+    $user = replicaUser('Owner@Example.com');
+
+    $resolved = app(SsoUserResolver::class)->resolve(['email' => 'owner@example.com', 'name' => 'Owner', 'role' => '']);
+
+    expect($resolved->getKey())->toBe($user->getKey());
+});
+
+it('checks API token changes against permissions and abilities as they are now', function () {
+    Gate::define('escalated-admin', fn ($user) => (bool) $user->is_admin);
+    Gate::define('escalated-agent', fn ($user) => (bool) ($user->is_agent || $user->is_admin));
+    config(['escalated.access.roles_permissions' => true]);
+    (new PermissionSeeder)->run();
+    $creator = replicaUser('creator@example.com', ['is_admin' => true]);
+    $senior = replicaUser('senior@example.com', ['is_admin' => true]);
+    replicaRole($creator, ['api_token.view', 'api_token.manage']);
+    $token = ApiToken::createToken($senior, 'Senior', ['*'])['token'];
+    replicate($this->files);
+    replicaRole($senior, ['ticket.delete']);
+    $token->update(['abilities' => ['agent']]);
+
+    $this->actingAs($creator)
+        ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $senior->getKey(), 'abilities' => ['agent']])
+        ->assertSessionHasErrors('user_id');
+    $this->actingAs($creator)
+        ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
+        ->assertSessionHasErrors('abilities');
+
+    $tokens = ApiToken::query()->useWritePdo()->get();
+    expect($tokens)->toHaveCount(1)->and($tokens[0]->abilities)->toBe(['agent']);
+});

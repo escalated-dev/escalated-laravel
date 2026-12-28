@@ -9,7 +9,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Limits, per IP, requests the token check refuses (401 or 403). Runs before
- * AuthenticateApiToken on routes whose ApiRateLimit counts per token. Only
+ * AuthenticateApiToken, and before ResolveTenant, which checks the token in
+ * tenant mode (see the middleware priority in the service provider). Only
  * refused requests are counted or answered 429, so a client sending bad
  * tokens does not stop others behind the same address. That takes a token
  * lookup for every request, but over the limit refusals are not logged.

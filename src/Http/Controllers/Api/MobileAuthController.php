@@ -55,21 +55,14 @@ class MobileAuthController extends Controller
             return $this->invalidCredentials();
         }
 
-        abort_unless(app(TenantContext::class)->canAccess($user), 403);
-        $token = ApiToken::createToken($user, 'Mobile Login', ['customer'], $this->configuredExpiry());
-
-        // A password reset deletes the tokens that exist at that moment, so
-        // check that the password was not replaced before this one did.
-        $current = (string) $user->newQueryWithoutScopes()->whereKey($user->getKey())->toBase()->value('password');
-        if ($current !== $hash && ! Hash::check($validated['password'], $current)) {
-            $token['token']->delete();
-
+        $token = $this->issueToken($user, 'Mobile Login', $validated['password'], $hash);
+        if ($token === null) {
             return $this->invalidCredentials();
         }
 
         $limiter->succeeded($email, $request->ip());
 
-        return $this->tokenPayload($user, $token['plainTextToken']);
+        return $this->tokenPayload($user, $token);
     }
 
     public function register(Request $request): JsonResponse
@@ -94,9 +87,12 @@ class MobileAuthController extends Controller
             return $this->tooManyAttempts($retryAfter);
         }
 
+        $hash = (string) $user->getAttribute('password');
         event(new Registered($user));
 
-        return $this->tokenResponse($user, 'Mobile Registration', 201);
+        $token = $this->issueToken($user, 'Mobile Registration', $validated['password'], $hash);
+
+        return $token === null ? $this->invalidCredentials() : $this->tokenPayload($user, $token, 201);
     }
 
     public function logout(Request $request): JsonResponse
@@ -170,6 +166,9 @@ class MobileAuthController extends Controller
                 return $this->tooManyAttempts($retryAfter);
             }
             if (array_key_exists('email_verified_at', $user->getAttributes())) {
+                // Written even when it was null here: the old address may
+                // have been verified since, and only changes are saved.
+                $user->forceFill(['email_verified_at' => now()])->syncOriginalAttribute('email_verified_at');
                 $user->forceFill(['email_verified_at' => null]);
             }
             if (($retryAfter = $this->saveWithUniqueEmail($user)) !== null) {
@@ -199,7 +198,7 @@ class MobileAuthController extends Controller
         return [
             Rule::unique($user::class, 'email')->ignore($user),
             function (string $attribute, mixed $value, \Closure $fail) use ($user) {
-                $taken = $user->newQueryWithoutScopes()
+                $taken = $user->newQueryWithoutScopes()->useWritePdo()
                     ->whereRaw('LOWER(email) = ?', [Str::lower((string) $value)])
                     ->when($user->exists, fn ($query) => $query->whereKeyNot($user->getKey()))
                     ->exists();
@@ -251,7 +250,7 @@ class MobileAuthController extends Controller
             return $limiter->availableIn($key);
         }
 
-        $hash = (string) $user->getAttribute('password');
+        $hash = $this->currentPasswordHash($user);
         if ($hash === '' || ! Hash::check($password, $hash)) {
             throw ValidationException::withMessages(['current_password' => __('validation.current_password')]);
         }
@@ -279,13 +278,30 @@ class MobileAuthController extends Controller
         return is_numeric($expiryDays) ? now()->addDays((int) $expiryDays) : null;
     }
 
-    protected function tokenResponse(mixed $user, string $tokenName, int $status = 200, array $abilities = ['customer'], ?\DateTimeInterface $expiresAt = null): JsonResponse
+    /**
+     * Create a mobile token for a user whose password was just checked or
+     * set. A password reset deletes the tokens that exist at that moment, so
+     * this looks at the password again afterwards; null when it was replaced.
+     */
+    protected function issueToken(Model $user, string $name, string $password, string $hash): ?string
     {
         abort_unless(app(TenantContext::class)->canAccess($user), 403);
-        $expiresAt ??= $this->configuredExpiry();
-        $token = ApiToken::createToken($user, $tokenName, $abilities, $expiresAt);
+        $token = ApiToken::createToken($user, $name, ['customer'], $this->configuredExpiry());
 
-        return $this->tokenPayload($user, $token['plainTextToken'], $status);
+        $current = $this->currentPasswordHash($user);
+        if ($current !== $hash && ! Hash::check($password, $current)) {
+            $token['token']->delete();
+
+            return null;
+        }
+
+        return $token['plainTextToken'];
+    }
+
+    /** From the write connection: a read replica may still have the old one. */
+    protected function currentPasswordHash(Model $user): string
+    {
+        return (string) $user->newQueryWithoutScopes()->useWritePdo()->find($user->getKey())?->getAttribute('password');
     }
 
     protected function tokenPayload(mixed $user, string $plainText, int $status = 200): JsonResponse

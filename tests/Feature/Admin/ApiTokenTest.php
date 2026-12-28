@@ -1,13 +1,12 @@
 <?php
 
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
-use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Tests\Fixtures\TestUser;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Schema;
 
 beforeEach(function () {
     Gate::define('escalated-agent', fn ($user) => $user->is_agent || $user->is_admin);
@@ -208,17 +207,20 @@ it('refuses a token when the permissions of its owner cannot be read', function 
     tokenRole($senior, ['ticket.delete']);
     $token = ApiToken::createToken($senior, 'Senior', ['agent'])['token'];
     // The owner is loaded after the route has checked the creator.
-    $table = Escalated::table('role_user');
-    TestUser::retrieved(function (TestUser $user) use ($senior, $table) {
-        if ($user->is($senior) && Schema::hasTable($table)) {
-            Schema::rename($table, $table.'_away');
+    $failing = false;
+    TestUser::retrieved(function (TestUser $user) use ($senior, &$failing) {
+        $failing = $failing || $user->is($senior);
+    });
+    DB::listen(function ($query) use (&$failing) {
+        if ($failing && str_contains($query->sql, 'role_permission')) {
+            throw new RuntimeException('Lookup failed.');
         }
     });
 
     $this->actingAs($creator)
         ->post('/support/admin/api-tokens', ['name' => 'Token', 'user_id' => $senior->getKey(), 'abilities' => ['agent']])
         ->assertSessionHasErrors('user_id');
-    Schema::rename($table.'_away', $table);
+    $failing = false;
     $this->actingAs($creator)
         ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
         ->assertSessionHasErrors('abilities');
