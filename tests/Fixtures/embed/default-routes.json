@@ -4879,6 +4879,19 @@
             "api"
         ]
     },
+    "escalated.sso.complete": {
+        "uri": "support/sso/complete",
+        "methods": [
+            "GET",
+            "HEAD"
+        ],
+        "middleware": [
+            "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
+            "web",
+            "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
+        ]
+    },
     "escalated.sso.jwt.callback": {
         "uri": "support/sso/jwt/callback",
         "methods": [
@@ -4888,6 +4901,7 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
             "web",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
         ]
@@ -4900,6 +4914,7 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
             "web",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
         ]
@@ -4912,6 +4927,7 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
             "web",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
         ]
@@ -4923,6 +4939,7 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
             "web",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
         ]
@@ -4935,6 +4952,7 @@
         ],
         "middleware": [
             "Escalated\\Laravel\\Http\\Middleware\\ResolveTenant",
+            "Escalated\\Laravel\\Http\\Middleware\\KeepBrowserSession",
             "web",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:sso"
         ]

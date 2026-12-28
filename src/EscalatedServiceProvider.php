@@ -39,6 +39,7 @@ use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Http\Middleware\DenyFraming;
 use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
 use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;
+use Escalated\Laravel\Http\Middleware\KeepBrowserSession;
 use Escalated\Laravel\Http\Middleware\LimitRefusedTokens;
 use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
 use Escalated\Laravel\Http\Middleware\ResolveTenant;
@@ -208,6 +209,8 @@ class EscalatedServiceProvider extends ServiceProvider
             foreach (config('escalated.tenancy.middleware', []) as $middleware) {
                 $kernel->addToMiddlewarePriorityBefore(ResolveTenant::class, $middleware);
             }
+            // Around the session, whose cookie it takes off the response.
+            $kernel->prependToMiddlewarePriority(KeepBrowserSession::class);
             // Around ResolveTenant, which refuses bad tokens itself in tenant mode.
             $kernel->addToMiddlewarePriorityBefore(ResolveTenant::class, LimitRefusedTokens::class);
         });

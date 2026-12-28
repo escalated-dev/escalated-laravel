@@ -231,7 +231,8 @@ class SsoService
     /**
      * The IdP sign-in URL for a new AuthnRequest. Its ID is stored server-side
      * (the IdP's cross-site POST back carries no SameSite=Lax session cookie)
-     * and must come back as InResponseTo within SAML_REQUEST_TTL.
+     * and must come back as InResponseTo within SAML_REQUEST_TTL. A
+     * cookie notes that the current browser may finish the sign-in.
      *
      * @throws SsoException
      */
@@ -241,6 +242,7 @@ class SsoService
         $request = new AuthnRequest($settings);
 
         $this->messageIds->remember('saml_request', $request->getId(), time() + self::SAML_REQUEST_TTL);
+        app(SsoHandoff::class)->start(request(), 'saml', $request->getId());
 
         $query = http_build_query(['SAMLRequest' => $request->getRequest()]);
         $url = (string) $settings->getIdPData()['singleSignOnService']['url'];
@@ -355,6 +357,17 @@ class SsoService
         }
     }
 
+    /**
+     * The request a posted SAMLResponse answers, or null for one the IdP sent
+     * unasked. Only to be trusted once validateSamlResponse() has passed.
+     *
+     * @throws SsoException
+     */
+    public function samlRequestId(string $samlResponse): ?string
+    {
+        return $this->samlInResponseTo((string) base64_decode($samlResponse, true));
+    }
+
     protected function samlInResponseTo(string $xml): ?string
     {
         $doc = new \DOMDocument;
@@ -368,7 +381,44 @@ class SsoService
 
         $value = trim($doc->documentElement->getAttribute('InResponseTo'));
 
+        // Only the assertion has to be signed, so the outer attribute could be
+        // removed, to make an answer look like one the IdP sent unasked, or
+        // added. The assertion must name the same request, as SAML requires,
+        // unless the whole response is signed. php-saml accepts any one valid
+        // bearer confirmation, so each of them must name it.
+        $bearers = $named = 0;
+        $xpath = new \DOMXPath($doc);
+        $xpath->registerNamespace('p', SamlConstants::NS_SAMLP);
+        $xpath->registerNamespace('a', SamlConstants::NS_SAML);
+        $path = '/p:Response/a:Assertion/a:Subject/a:SubjectConfirmation/a:SubjectConfirmationData';
+        // Not with the prefixes of the document, which could redefine these.
+        foreach ($xpath->query($path, null, false) as $confirmation) {
+            $signed = trim($confirmation->getAttribute('InResponseTo'));
+            if ($signed !== '' && $signed !== $value) {
+                throw new SsoException('SAML refused: the response and its assertion name different requests.');
+            }
+            if ($confirmation->parentNode->getAttribute('Method') === SamlConstants::CM_BEARER) {
+                $bearers++;
+                $named += $signed !== '' ? 1 : 0;
+            }
+        }
+        if ($value !== '' && ($named === 0 || $named < $bearers) && ! $this->isResponseSigned($doc->documentElement)) {
+            throw new SsoException('SAML refused: the assertion does not name the request it answers (InResponseTo).');
+        }
+
         return $value === '' ? null : $value;
+    }
+
+    /** Whether the Response carries a signature. php-saml then checks it. */
+    protected function isResponseSigned(\DOMElement $response): bool
+    {
+        foreach ($response->childNodes as $child) {
+            if ($child->localName === 'Signature' && $child->namespaceURI === SamlConstants::NS_DS) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ----------------------------------------------------------------- OAuth
