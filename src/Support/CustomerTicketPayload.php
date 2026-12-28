@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Support;
 use Escalated\Laravel\Models\Attachment;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\TicketReads;
 
 /**
  * Allow-listed ticket fields for requester-facing views (guest web page,
@@ -72,6 +73,42 @@ class CustomerTicketPayload
     }
 
     /**
+     * One row of the `Escalated/Customer/Index` ticket list: the columns the
+     * shared TicketList component can show. Relations are used only when the
+     * driver loaded them: a hosted ticket's id means nothing in the local
+     * tables, so loading them here would find another ticket's rows.
+     */
+    public static function listItem(Ticket $ticket): array
+    {
+        $requester = self::requester($ticket);
+        $assignee = $ticket->relationLoaded('assignee') ? self::assignee($ticket) : null;
+        $department = $ticket->relationLoaded('department') ? $ticket->department : null;
+        $tags = $ticket->relationLoaded('tags') ? $ticket->tags : collect();
+        $lastReply = $ticket->relationLoaded('latestReply') ? $ticket->latestReply : null;
+
+        return [
+            'id' => $ticket->id,
+            'reference' => $ticket->reference,
+            'subject' => $ticket->subject,
+            'status' => $ticket->status?->value,
+            'priority' => $ticket->priority?->value,
+            'ticket_type' => $ticket->ticket_type,
+            'requester_name' => $requester['name'],
+            'requester_email' => $requester['email'],
+            'assignee' => $assignee ? ['name' => $assignee['name']] : null,
+            'department' => $department ? ['name' => $department->name] : null,
+            'tags' => $tags->map(fn ($tag) => ['id' => $tag->id, 'name' => $tag->name])->values()->all(),
+            'last_reply_at' => $lastReply?->created_at?->toIso8601String(),
+            'last_reply_author' => $lastReply ? (self::replyAuthor($ticket, $lastReply)['name'] ?: null) : null,
+            'created_at' => $ticket->created_at?->toIso8601String(),
+            'first_response_due_at' => $ticket->first_response_due_at?->toIso8601String(),
+            'resolution_due_at' => $ticket->resolution_due_at?->toIso8601String(),
+            'sla_first_response_breached' => (bool) $ticket->sla_first_response_breached,
+            'sla_resolution_breached' => (bool) $ticket->sla_resolution_breached,
+        ];
+    }
+
+    /**
      * The requester as the requester sees themselves.
      *
      * @return array{name: string, email: string}
@@ -90,12 +127,22 @@ class CustomerTicketPayload
      * replies keep their identity; anyone else (staff) is reduced to a
      * display name with no id or email.
      *
+     * A reply without an author is a guest's, or one a workflow or the system
+     * wrote, which its metadata marks. On a ticket with a signed-in requester
+     * an unmarked one could be anybody's (an import, say), so its name is ''.
+     *
      * @return array{id: int|string, name: string, email: string}
      */
     public static function replyAuthor(Ticket $ticket, Reply $reply): array
     {
         if ($reply->author_type === null) {
-            return ['id' => 0] + self::requester($ticket);
+            if (! TicketReads::isCustomerSide($reply)) {
+                return ['id' => 0, 'name' => 'Support', 'email' => ''];
+            }
+
+            $fromGuest = $ticket->requester_id === null || (string) $ticket->guest_email !== '';
+
+            return ['id' => 0] + ($fromGuest ? self::requester($ticket) : ['name' => '', 'email' => '']);
         }
 
         $author = $reply->author;

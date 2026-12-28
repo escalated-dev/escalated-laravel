@@ -79,6 +79,11 @@ true). Its routes under `api.mobile_prefix` (register, login, customer
 tickets, knowledge base, guest tickets) do not run `customer_middleware`;
 switched off, none of them are registered. The staff REST API is unaffected.
 
+The mobile knowledge base follows the admin settings: 404 while the knowledge
+base is off, and 401 without a valid API token while it is not public. While it
+is public a token is optional: a valid one identifies the reader for article
+feedback, and one that is not valid is ignored.
+
 ## Mobile API accounts and limits
 
 - `PUT {mobile_prefix}/auth/profile` needs `current_password` when `email`

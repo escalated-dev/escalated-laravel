@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Models\SatisfactionRating;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\CustomerTicketPayload;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -41,10 +42,9 @@ class MobileTicketController extends Controller
                     'name' => $ticket->requester_name,
                     'email' => $ticket->requester_email,
                 ],
-                'assignee' => $ticket->assignee ? [
-                    'id' => $ticket->assignee->getKey(),
-                    'name' => $ticket->assignee->name,
-                ] : null,
+                'assignee' => ($assignee = CustomerTicketPayload::assignee($ticket))
+                    ? ['id' => $assignee['id'], 'name' => $assignee['name']]
+                    : null,
                 'department' => $ticket->department ? [
                     'id' => $ticket->department->id,
                     'name' => $ticket->department->name,

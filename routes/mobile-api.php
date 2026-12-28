@@ -10,6 +10,7 @@ use Escalated\Laravel\Http\Middleware\ApiRateLimit;
 use Escalated\Laravel\Http\Middleware\AuthenticateApiToken;
 use Escalated\Laravel\Http\Middleware\GuestPrivacyHeaders;
 use Escalated\Laravel\Http\Middleware\LimitRefusedTokens;
+use Escalated\Laravel\Http\Middleware\OptionalApiToken;
 use Escalated\Laravel\Http\Middleware\ResolveTicketByReference;
 use Illuminate\Support\Facades\Route;
 
@@ -22,10 +23,13 @@ Route::prefix(config('escalated.api.mobile_prefix', 'support/api/v1/mobile'))
 
         Route::get('/departments', [MobileResourceController::class, 'departments'])->name('escalated.api.mobile.departments');
 
-        Route::get('/kb/articles', [MobileKnowledgeBaseController::class, 'index'])->name('escalated.api.mobile.kb.index');
-        Route::get('/kb/articles/{slug}', [MobileKnowledgeBaseController::class, 'show'])->name('escalated.api.mobile.kb.show');
-        Route::post('/kb/articles/{slug}/rate', [MobileKnowledgeBaseController::class, 'rate'])->name('escalated.api.mobile.kb.rate');
-        Route::get('/kb/categories', [MobileKnowledgeBaseController::class, 'categories'])->name('escalated.api.mobile.kb.categories');
+        // A public knowledge base needs no token; one sent anyway identifies the reader.
+        Route::middleware(OptionalApiToken::class)->group(function () {
+            Route::get('/kb/articles', [MobileKnowledgeBaseController::class, 'index'])->name('escalated.api.mobile.kb.index');
+            Route::get('/kb/articles/{slug}', [MobileKnowledgeBaseController::class, 'show'])->name('escalated.api.mobile.kb.show');
+            Route::post('/kb/articles/{slug}/rate', [MobileKnowledgeBaseController::class, 'rate'])->name('escalated.api.mobile.kb.rate');
+            Route::get('/kb/categories', [MobileKnowledgeBaseController::class, 'categories'])->name('escalated.api.mobile.kb.categories');
+        });
 
         Route::middleware([GuestPrivacyHeaders::class, 'throttle:escalated-guest-requests'])->group(function () {
             Route::post('/guest/verification', [VerificationController::class, 'store'])->middleware('throttle:escalated-guest-submissions')->name('escalated.api.mobile.guest.verification');

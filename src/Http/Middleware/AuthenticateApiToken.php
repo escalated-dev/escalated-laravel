@@ -6,6 +6,7 @@ use Closure;
 use Escalated\Laravel\Models\ApiToken;
 use Escalated\Laravel\Support\McpSettings;
 use Escalated\Laravel\Support\StaffAccess;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
@@ -14,7 +15,7 @@ class AuthenticateApiToken
 {
     public function handle(Request $request, Closure $next, ?string $ability = null): Response
     {
-        $token = $this->extractToken($request);
+        $token = self::bearer($request);
 
         if (! $token) {
             return response()->json(['message' => 'Unauthenticated.'], 401);
@@ -87,6 +88,14 @@ class AuthenticateApiToken
             StaffAccess::ensureCanAct($request, $user);
         }
 
+        $this->signIn($request, $apiToken, $user);
+
+        return $next($request);
+    }
+
+    /** Sign the request in with a token that has been checked. */
+    public function signIn(Request $request, ApiToken $apiToken, Model $user): void
+    {
         // Throttle last_used_at updates to avoid a DB write on every request
         if (! $apiToken->last_used_at || $apiToken->last_used_at->diffInMinutes(now()) >= 5) {
             $apiToken->update([
@@ -98,8 +107,6 @@ class AuthenticateApiToken
         $request->headers->set('Accept', 'application/json');
         $request->setUserResolver(fn () => $user);
         $request->attributes->set('api_token', $apiToken);
-
-        return $next($request);
     }
 
     /** @param  array<string, mixed>  $context */
@@ -110,14 +117,12 @@ class AuthenticateApiToken
         }
     }
 
-    protected function extractToken(Request $request): ?string
+    /** The request's token, for every check that reads one. */
+    public static function bearer(Request $request): ?string
     {
-        $header = $request->header('Authorization', '');
+        // The scheme comes first, in any letter case.
+        $header = (string) $request->header('Authorization', '');
 
-        if (str_starts_with($header, 'Bearer ')) {
-            return substr($header, 7);
-        }
-
-        return null;
+        return stripos($header, 'Bearer ') === 0 ? (substr($header, 7) ?: null) : null;
     }
 }
