@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
+
 ### Changed
 
 - `escalated:install` no longer runs migrations unless asked. The prompt now defaults to No, and in production a second confirmation is needed before it runs `migrate --force`. Non-interactive runs still skip migrations; pass the new `--migrate` option to run them. See [Run Migrations](docs/installation.md#run-migrations).
