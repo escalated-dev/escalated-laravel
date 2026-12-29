@@ -814,11 +814,10 @@ class WorkflowEngine
     /** The macro form stores tag ids. Macros made for workflows may hold tag names, also numeric ones. */
     private function macroTagIds(array $values): array
     {
-        return collect($values)
-            ->map(fn ($value) => (ctype_digit((string) $value) ? Tag::find($value) : null) ?? Tag::firstWhere('name', (string) $value))
-            ->filter()
-            ->pluck('id')
-            ->all();
+        $values = collect($values)->map(fn ($value) => (string) $value);
+        $ids = Tag::whereKey($values->filter(fn ($value) => (string) (int) $value === $value)->values()->all())->pluck('id');
+
+        return $ids->merge(Tag::whereIn('name', $values->diff($ids)->values()->all())->pluck('id'))->all();
     }
 
     protected function actionCloseTicket(Ticket $ticket): void
