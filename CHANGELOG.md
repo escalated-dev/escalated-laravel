@@ -57,6 +57,7 @@ All notable changes to this project will be documented in this file.
 - Security: SSO secrets, AI provider keys and webhook secrets in refused settings are not kept in the session.
 - The chat widget no longer shows automated replies as the visitor's.
 - A chat that has ended can no longer be transferred from the admin panel.
+- A workflow that applies a macro adds the macro's tags. It looked them up by name, but macros store their ids.
 - The unsubscribe limit counts an IPv6 client by its /64 network.
 - Security: newsletter provider webhooks are verified, and refused until their key is configured.
 - Security: newsletter click links are signed and redirect only to links in the newsletter. Previews, test mails and the "view in browser" page have direct links.

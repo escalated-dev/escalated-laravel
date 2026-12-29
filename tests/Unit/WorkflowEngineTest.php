@@ -1218,3 +1218,16 @@ it('assigns after the department change when a workflow applies a macro', functi
 
     expect($ticket->fresh()->only(['department_id', 'assigned_to']))->toBe(['department_id' => $to->id, 'assigned_to' => $agent->id]);
 });
+
+it('adds the tags of a macro that a workflow applies, stored by id or by name', function () {
+    [$byId, $byName, $other] = Tag::factory()->count(3)->create();
+    $ticket = Ticket::factory()->create();
+    $macro = Macro::create(['name' => 'Tag it', 'actions' => [
+        ['type' => 'tags', 'value' => [(string) $byId->id, $byName->name]],
+    ], 'is_shared' => true]);
+
+    $this->engine->executeAction(engineTestWorkflow(), $ticket, ['type' => 'apply_macro', 'value' => $macro->id]);
+
+    expect($ticket->tags()->pluck('name')->sort()->values()->all())
+        ->toBe(collect([$byId->name, $byName->name])->sort()->values()->all());
+});
