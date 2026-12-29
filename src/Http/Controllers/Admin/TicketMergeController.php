@@ -33,13 +33,12 @@ class TicketMergeController extends Controller
                 ->orWhere('subject', 'like', "%{$term}%");
         })
             ->whereNull('merged_into_id')
-            ->latest('id')
-            ->limit(100)
-            ->get()
+            ->lazyByIdDesc(100)
             ->filter(fn (Ticket $ticket) => $this->canViewTicket($ticket))
             ->take(10)
             ->map(fn (Ticket $ticket) => $ticket->setAppends([])->only(['id', 'reference', 'subject', 'status', 'created_at']))
-            ->values();
+            ->values()
+            ->all();
 
         return response()->json(['tickets' => $tickets]);
     }

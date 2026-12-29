@@ -226,8 +226,11 @@ it('counts all of an agent\'s tickets when picking who gets one, whoever is sign
 
 it('finds and accepts only tickets the user may view as merge targets', function () {
     config(['escalated.visibility' => 'all']);
+    $this->hidden->newQuery()->insert(collect(range(1, 101))->map(fn ($i) => [
+        'reference' => "HID-{$i}", 'subject' => 'Shared search term', 'description' => 'x', 'status' => 'open', 'priority' => 'low', 'department_id' => $this->hidden->department_id,
+    ])->all());
     $admin = $this->createAdmin();
-    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && ($arguments[0] ?? null)?->is($this->hidden) ? false : null);
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && ($arguments[0] ?? null)?->department_id === $this->hidden->department_id ? false : null);
 
     $this->actingAs($admin)->getJson(route('escalated.admin.tickets.merge-search', ['q' => 'Shared search term']))
         ->assertOk()->assertJsonCount(1, 'tickets')
