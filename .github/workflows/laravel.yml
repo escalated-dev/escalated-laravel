@@ -158,9 +158,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        db: [mysql, pgsql]
+        # Every test rebuilds the schema, which takes MySQL a second or more, so
+        # the suite runs in parts at the same time.
+        include:
+          - { db: mysql, part: 1, parts: 6 }
+          - { db: mysql, part: 2, parts: 6 }
+          - { db: mysql, part: 3, parts: 6 }
+          - { db: mysql, part: 4, parts: 6 }
+          - { db: mysql, part: 5, parts: 6 }
+          - { db: mysql, part: 6, parts: 6 }
+          - { db: pgsql, part: 1, parts: 2 }
+          - { db: pgsql, part: 2, parts: 2 }
 
-    name: pest - ${{ matrix.db }}
+    name: pest - ${{ matrix.db }} ${{ matrix.part }}/${{ matrix.parts }}
 
     services:
       mysql:
@@ -226,4 +236,11 @@ jobs:
           # SQLite and reporting green.
           ESCALATED_TEST_DRIVER: ${{ matrix.db }}
           ESCALATED_TEST_PASSWORD: ${{ matrix.db == 'pgsql' && 'postgres' || '' }}
-        run: vendor/bin/pest
+        # Split by file, over the folders phpunit.xml names. Pest's own --shard
+        # leaves out the test classes in the Escalated\Laravel\Tests namespace.
+        run: |
+          sed -n 's:.*<directory>\(tests/[^<]*\)</directory>.*:\1:p' phpunit.xml \
+            | xargs -I{} find {} -name '*Test.php' | LC_ALL=C sort \
+            | awk 'NR % ${{ matrix.parts }} == ${{ matrix.part }} - 1' > part.txt
+          test -s part.txt
+          xargs vendor/bin/pest < part.txt
