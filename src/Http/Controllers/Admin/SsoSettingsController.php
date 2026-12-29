@@ -3,14 +3,18 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Http\Controllers\Concerns\KeepsSecretsOutOfSession;
 use Escalated\Laravel\Services\SsoService;
 use Escalated\Laravel\Support\SecretMask;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Validation\ValidationException;
 
 class SsoSettingsController extends Controller
 {
+    use KeepsSecretsOutOfSession;
+
     /** Stored secrets the page sees only as a mask. */
     protected const SECRET_KEYS = ['sso_jwt_secret', 'sso_oauth_client_secret'];
 
@@ -35,6 +39,11 @@ class SsoSettingsController extends Controller
     }
 
     public function update(Request $request, SsoService $sso)
+    {
+        return $this->withoutKeeping(self::SECRET_KEYS, $request, fn () => $this->save($request, $sso));
+    }
+
+    protected function save(Request $request, SsoService $sso): RedirectResponse
     {
         if ($request->input('sso_provider') === 'saml' && ! $sso->samlAvailable()) {
             // Older settings pages only render validation errors inside the SAML section.

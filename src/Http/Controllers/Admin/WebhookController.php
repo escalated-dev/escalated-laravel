@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Closure;
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Http\Controllers\Concerns\KeepsSecretsOutOfSession;
 use Escalated\Laravel\Models\Webhook;
 use Escalated\Laravel\Models\WebhookDelivery;
 use Escalated\Laravel\Services\WebhookDispatcher;
@@ -14,6 +15,8 @@ use Illuminate\Routing\Controller;
 
 class WebhookController extends Controller
 {
+    use KeepsSecretsOutOfSession;
+
     public function __construct(
         protected EscalatedUiRenderer $renderer,
     ) {}
@@ -39,13 +42,13 @@ class WebhookController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $request->validate([
+        $this->withoutKeeping(['secret'], $request, fn () => $request->validate([
             'url' => ['bail', 'required', 'url', 'max:500', $this->publicUrl()],
             'events' => 'required|array|min:1',
             'events.*' => 'string',
             'secret' => 'nullable|string|max:255',
             'active' => 'boolean',
-        ]);
+        ]));
 
         Webhook::create($request->only(['url', 'events', 'secret', 'active']));
 
@@ -67,14 +70,14 @@ class WebhookController extends Controller
 
     public function update(Request $request, Webhook $webhook): RedirectResponse
     {
-        $request->validate([
+        $this->withoutKeeping(['secret'], $request, fn () => $request->validate([
             'url' => ['bail', 'required', 'url', 'max:500', $this->publicUrl()],
             'events' => 'required|array|min:1',
             'events.*' => 'string',
             'secret' => 'nullable|string|max:255',
             'clear_secret' => 'sometimes|boolean',
             'active' => 'boolean',
-        ]);
+        ]));
 
         // The form never receives the stored secret, so a blank one means
         // "leave it as it is". `clear_secret` removes it.

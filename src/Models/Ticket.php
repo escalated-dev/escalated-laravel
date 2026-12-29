@@ -670,12 +670,16 @@ class Ticket extends Model
     /**
      * Whether a chat line came from staff: it has an author who is not the
      * ticket's requester. Decided by identity, not by account type, as staff
-     * and customers are often the same user model.
+     * and customers are often the same user model. One without an author is
+     * the visitor's, unless a workflow, automation or the system wrote it.
      */
     public function isChatAgentReply(Reply $reply): bool
     {
-        return $reply->author_type !== null
-            && ! $this->isRequesterIdentity($reply->author_type, $reply->author_id);
+        if ($reply->author_type === null) {
+            return ! TicketReads::isCustomerSide($reply);
+        }
+
+        return ! $this->isRequesterIdentity($reply->author_type, $reply->author_id);
     }
 
     public function getRequesterTicketCountAttribute(): int
