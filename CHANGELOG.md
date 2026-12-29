@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - Security: tickets and chats, whether assigned, transferred or routed automatically, go only to staff who can see the ticket, and only they can accept a waiting chat. A chat nobody can take stays waiting. Assignees and followers who are no longer staff are not notified.
 - Security: the agent and admin panels and bulk actions honor host ticket policies, as the staff API and MCP server do.
 - Security: a macro is refused, and changes nothing, when the user lacks permission for one of its actions or its assignee cannot see the ticket. An assignment in a macro runs after its department changes.
+- Security: merging a ticket offers and accepts only tickets the user may view.
 - Security: ticket links show and accept only tickets the user may view. Links to deleted tickets are no longer listed.
 - Security: with roles and permissions on, shared macros need `macro.manage`, and notes sent through the API or chat need `reply.create_internal`.
 - Security: changing the IMAP server in Settings asks for the password again, and the settings are saved together or, when one cannot be saved, not at all. Secrets in refused settings are not kept in the session.
@@ -53,6 +54,10 @@ All notable changes to this project will be documented in this file.
 - Security: ticket text appears literally in notification emails instead of being read as Markdown.
 - `escalated:poll-imap` applies `--limit` before downloading, marks mail read only after recording it, and leaves it unread on `--dry-run`. One run at a time polls a mailbox, and the record of a message that could not be read names its UID and UIDVALIDITY. It fails when it loses its hold on the mailbox or the cache store does not accept it, rejects a `--limit` below 1, and records a message it could not download completely as failed.
 - Staff API `POST /tickets/{reference}/macro` answers 404 for an unknown macro, as it already did for another agent's private macro and as staff API contract v1 says. It answered 422, which told a caller which private macro ids exist. A missing or non-integer `macro_id` is still 422.
+- Security: SSO secrets, AI provider keys and webhook secrets in refused settings are not kept in the session.
+- The chat widget no longer shows automated replies as the visitor's.
+- A chat that has ended can no longer be transferred from the admin panel.
+- The unsubscribe limit counts an IPv6 client by its /64 network.
 - Security: newsletter provider webhooks are verified, and refused until their key is configured.
 - Security: newsletter click links are signed and redirect only to links in the newsletter. Previews, test mails and the "view in browser" page have direct links.
 - Security: workflow webhooks connect to the address that was checked. Without the PHP curl extension, webhooks to a host name are not sent and a warning is logged.

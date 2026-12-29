@@ -135,3 +135,14 @@ it('transfers a chat only to staff', function () {
 
     expect($ticket->fresh()->assigned_to)->toBeNull();
 });
+
+it('does not transfer a chat that has ended', function () {
+    $admin = $this->createAdmin(['is_agent' => true]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Resolved, 'channel' => 'chat']);
+    $session = ChatSession::factory()->create(['ticket_id' => $ticket->id, 'status' => ChatSessionStatus::Ended]);
+
+    $this->actingAs($admin)->postJson("/support/admin/chat/{$session->id}/transfer", ['agent_id' => $admin->id])
+        ->assertUnprocessable()->assertJsonPath('message', 'Chat has ended.');
+
+    Event::assertNotDispatched(ChatTransferred::class);
+});

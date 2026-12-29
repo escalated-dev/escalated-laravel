@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Public;
 
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
+use Escalated\Laravel\Support\ClientAddress;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\RateLimiter;
@@ -22,7 +23,7 @@ class NewsletterUnsubscribeController extends Controller
 
     public function store(string $token, Request $request): mixed
     {
-        $key = 'unsub:'.$request->ip();
+        $key = 'unsub:'.ClientAddress::key($request->ip());
         if (RateLimiter::tooManyAttempts($key, 60)) {
             return response('Too Many Requests', 429);
         }

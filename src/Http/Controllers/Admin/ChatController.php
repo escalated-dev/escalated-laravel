@@ -88,6 +88,10 @@ class ChatController extends Controller
             return response()->json(['message' => 'Provide an agent_id or department_id.'], 422);
         }
 
+        if ($session->status === ChatSessionStatus::Ended) {
+            return response()->json(['message' => 'Chat has ended.'], 422);
+        }
+
         $this->chatSessionService->transferChat(
             $session,
             $validated['agent_id'] ?? null,

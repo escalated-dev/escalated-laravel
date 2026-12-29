@@ -223,3 +223,17 @@ it('counts all of an agent\'s tickets when picking who gets one, whoever is sign
 
     expect(Ticket::withoutGlobalScopes()->find($ticket->id)->assigned_to)->toBe($free->id);
 })->with(['department', 'skill', 'least_busy', 'round_robin']);
+
+it('finds and accepts only tickets the user may view as merge targets', function () {
+    config(['escalated.visibility' => 'all']);
+    $admin = $this->createAdmin();
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && ($arguments[0] ?? null)?->is($this->hidden) ? false : null);
+
+    $this->actingAs($admin)->getJson(route('escalated.admin.tickets.merge-search', ['q' => 'Shared search term']))
+        ->assertOk()->assertJsonCount(1, 'tickets')
+        ->assertExactJson(['tickets' => [[
+            'id' => $this->visible->id, 'reference' => $this->visible->reference, 'subject' => 'Shared search term',
+            'status' => $this->visible->status->value, 'created_at' => $this->visible->created_at->toJSON(),
+        ]]]);
+    $this->post(route('escalated.admin.tickets.merge', $this->visible), ['target_reference' => $this->hidden->reference])->assertNotFound();
+});
