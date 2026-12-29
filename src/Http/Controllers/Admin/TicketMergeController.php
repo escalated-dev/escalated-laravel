@@ -34,6 +34,8 @@ class TicketMergeController extends Controller
         })
             ->whereNull('merged_into_id')
             ->lazyByIdDesc(100)
+            // Looks past tickets the user may not view, but not without end.
+            ->take(2000)
             ->filter(fn (Ticket $ticket) => $this->canViewTicket($ticket))
             ->take(10)
             ->map(fn (Ticket $ticket) => $ticket->setAppends([])->only(['id', 'reference', 'subject', 'status', 'created_at']))
