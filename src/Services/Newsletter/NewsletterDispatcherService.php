@@ -41,18 +41,15 @@ class NewsletterDispatcherService
                 // Taken one at a time, right before its mail: another run may
                 // have sent it, or the newsletter may have been paused, since
                 // the list was read.
-                // Overlapping runs share the rate, so its slot is taken first.
-                $minuteKey = $minute();
-                if (RateLimiter::increment($minuteKey, 120) > $rateLimit) {
-                    RateLimiter::decrement($minuteKey, 120);
-
-                    break;
-                }
                 $claimed = $this->dueDeliveries()->whereKey($id)->update(['status' => 'queued', 'claimed_at' => now()]);
                 if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
-                    RateLimiter::decrement($minuteKey, 120);
-
                     continue;
+                }
+                // Overlapping runs share the rate of the current minute.
+                if (RateLimiter::increment($minute(), 120) > $rateLimit) {
+                    $delivery->update(['status' => 'pending', 'claimed_at' => null]);
+
+                    break;
                 }
 
                 $this->dispatchOne($delivery);
@@ -78,13 +75,6 @@ class NewsletterDispatcherService
     {
         try {
             Mail::send(new NewsletterMail($delivery));
-            $delivery->update([
-                'status' => 'sent',
-                'sent_at' => now(),
-                'claimed_at' => null,
-                'next_attempt_at' => null,
-            ]);
-            Newsletter::where('id', $delivery->newsletter_id)->increment('summary_sent');
         } catch (Throwable $e) {
             Log::warning('Newsletter delivery failed', [
                 'delivery_id' => $delivery->id,
@@ -110,7 +100,19 @@ class NewsletterDispatcherService
                     'next_attempt_at' => now()->addMinutes(self::BACKOFF_MINUTES[$next - 1]),
                 ]);
             }
+
+            return;
         }
+
+        // Outside the try: a mail that went out is not sent again because
+        // saving failed.
+        $delivery->update([
+            'status' => 'sent',
+            'sent_at' => now(),
+            'claimed_at' => null,
+            'next_attempt_at' => null,
+        ]);
+        Newsletter::where('id', $delivery->newsletter_id)->increment('summary_sent');
     }
 
     private function reclaimStuckRows(): void

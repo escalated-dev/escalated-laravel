@@ -61,14 +61,15 @@ final class TicketVisibility
         }
         $previous = [self::$departmentsOf, self::$accountOf];
         $key = (string) $user->getKey();
-        if (config('escalated.visibility', 'all') === 'department') {
-            self::$departmentsOf = [$key, self::departments($user)->pluck('department_id')->map(fn ($id) => (string) $id)->all()];
-        }
-        if (config('escalated.accounts.scope_agents', false)) {
-            self::$accountOf = [$key, TicketAccounts::resolve($user)];
-        }
 
         try {
+            if (config('escalated.visibility', 'all') === 'department') {
+                self::$departmentsOf = [$key, self::departments($user)->pluck('department_id')->map(fn ($id) => (string) $id)->all()];
+            }
+            if (config('escalated.accounts.scope_agents', false)) {
+                self::$accountOf = [$key, TicketAccounts::resolve($user)];
+            }
+
             return $callback();
         } finally {
             [self::$departmentsOf, self::$accountOf] = $previous;

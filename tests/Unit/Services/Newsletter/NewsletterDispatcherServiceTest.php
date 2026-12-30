@@ -7,6 +7,7 @@ use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 
 beforeEach(function () {
     Mail::fake();
@@ -35,6 +36,32 @@ it('claims pending rows, sends mail, and marks them sent', function () {
     Mail::assertSent(NewsletterMail::class, 1);
     expect($delivery->fresh()->status)->toBe('sent');
     expect($delivery->fresh()->sent_at)->not->toBeNull();
+});
+
+it('does not queue a mail again that went out before an error', function () {
+    $delivery = makePendingDelivery();
+    NewsletterDelivery::updated(function (NewsletterDelivery $saved) {
+        if ($saved->status === 'sent') {
+            throw new RuntimeException('Saving failed.');
+        }
+    });
+
+    expect(fn () => $this->dispatcher->dispatchBatch())->toThrow(RuntimeException::class);
+
+    Mail::assertSent(NewsletterMail::class, 1);
+    expect($delivery->fresh()->status)->toBe('sent');
+});
+
+it('gives a delivery back when another run used up the rate', function () {
+    config(['escalated.newsletters.rate_limit_per_minute' => 1]);
+    $delivery = makePendingDelivery();
+    RateLimiter::shouldReceive('remaining')->andReturn(1);
+    RateLimiter::shouldReceive('increment')->once()->andReturn(2);
+
+    $this->dispatcher->dispatchBatch();
+
+    Mail::assertNothingSent();
+    expect($delivery->fresh())->status->toBe('pending')->claimed_at->toBeNull();
 });
 
 it('respects the batch size config', function () {
