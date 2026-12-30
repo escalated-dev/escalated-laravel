@@ -59,9 +59,9 @@ if ($installed) {
     checkHost($sso->samlAvailable(), 'Restored toolkit is unavailable');
 } else {
     checkHost(! $sso->samlAvailable(), 'SAML unexpectedly available');
-    foreach (['samlLoginUrl', 'samlMetadata', 'validateSamlResponse'] as $method) {
+    foreach (['samlLoginUrl', 'samlMetadata', 'validateSamlResponse', 'samlRequestId'] as $method) {
         try {
-            $method === 'validateSamlResponse' ? $sso->$method('') : $sso->$method();
+            in_array($method, ['validateSamlResponse', 'samlRequestId'], true) ? $sso->$method(base64_encode('<Response/>')) : $sso->$method();
             throw new RuntimeException('Unexpected SAML success');
         } catch (SsoException $e) {
             checkHost($e->getMessage() === SsoService::SAML_INSTALL, 'Unexpected SAML error');
