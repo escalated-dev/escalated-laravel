@@ -43,7 +43,7 @@ foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $pre
         // Laravel strips the presence-/private- prefix before pattern matching.
         // Requesters may receive public updates, but must not join agent presence.
         if ($isPresence()) {
-            return $isAgent($user) ? ['id' => $user->getAuthIdentifier(), 'name' => $user->name] : false;
+            return $mayViewTickets($user) ? ['id' => $user->getAuthIdentifier(), 'name' => $user->name] : false;
         }
 
         return true;
@@ -64,6 +64,6 @@ foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $pre
             return false;
         }
 
-        return $isUser($user, $session->agent_id) || $mayViewTickets($user);
+        return $isAgent($user) ? $mayViewTickets($user) : $isUser($user, $session->agent_id);
     });
 }

@@ -21,6 +21,9 @@ class LimitRefusedTokens
     /** Request attribute: this IP is over the limit, so do not log a refusal. */
     public const OVER_LIMIT = 'escalated_refused_over_limit';
 
+    /** Request attribute: refused for another reason than its token, so do not count it. */
+    public const NOT_A_TOKEN_REFUSAL = 'escalated_not_a_token_refusal';
+
     public function __construct(protected RateLimiter $limiter) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -35,7 +38,8 @@ class LimitRefusedTokens
 
         // `api_token` is set once the token is accepted; a 403 after that is
         // the application's answer.
-        if (! in_array($response->getStatusCode(), [401, 403], true) || $request->attributes->has('api_token')) {
+        if (! in_array($response->getStatusCode(), [401, 403], true) || $request->attributes->has('api_token')
+            || $request->attributes->has(self::NOT_A_TOKEN_REFUSAL)) {
             return $response;
         }
 

@@ -12,6 +12,7 @@ use Escalated\Laravel\Services\Newsletter\ContactSegmentResolver;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class NewsletterListController extends Controller
@@ -77,18 +78,16 @@ class NewsletterListController extends Controller
             'description' => 'nullable|string',
             'filter_json' => 'nullable|array',
         ]);
-        if (array_key_exists('filter_json', $data)) {
-            $this->authorizeListChange($list);
-        }
-        $list->update($data);
+        array_key_exists('filter_json', $data)
+            ? $this->changeList($list, fn () => $list->update($data))
+            : $list->update($data);
 
         return redirect("/admin/newsletters/lists/{$list->id}");
     }
 
     public function destroy(NewsletterList $list): mixed
     {
-        $this->authorizeListChange($list);
-        $list->delete();
+        $this->changeList($list, fn () => $list->delete());
 
         return redirect('/admin/newsletters/lists');
     }
@@ -96,12 +95,11 @@ class NewsletterListController extends Controller
     public function addMember(NewsletterList $list, Request $request): mixed
     {
         abort_unless($list->kind === 'static', 422, 'Dynamic lists are filter-driven');
-        $this->authorizeListChange($list);
         $data = $request->validate(['contact_id' => ['required', 'integer', Rule::exists(Contact::class, 'id')]]);
-        NewsletterListMember::firstOrCreate(
+        $this->changeList($list, fn () => NewsletterListMember::firstOrCreate(
             ['list_id' => $list->id, 'contact_id' => $data['contact_id']],
             ['added_by' => Auth::id()],
-        );
+        ));
 
         return redirect("/admin/newsletters/lists/{$list->id}");
     }
@@ -109,8 +107,7 @@ class NewsletterListController extends Controller
     public function removeMember(NewsletterList $list, int $contactId): mixed
     {
         abort_unless($list->kind === 'static', 422, 'Dynamic lists are filter-driven');
-        $this->authorizeListChange($list);
-        NewsletterListMember::where(['list_id' => $list->id, 'contact_id' => $contactId])->delete();
+        $this->changeList($list, fn () => NewsletterListMember::where(['list_id' => $list->id, 'contact_id' => $contactId])->delete());
 
         return redirect("/admin/newsletters/lists/{$list->id}");
     }
@@ -118,29 +115,42 @@ class NewsletterListController extends Controller
     public function importCsv(NewsletterList $list, Request $request): mixed
     {
         abort_unless($list->kind === 'static', 422);
-        $this->authorizeListChange($list);
         $request->validate(['file' => 'required|file|mimes:csv,txt']);
         $handle = fopen($request->file('file')->getRealPath(), 'r');
-        $imported = 0;
+        $emails = [];
         while (($row = fgetcsv($handle)) !== false) {
             $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
-            if (! $email) {
-                continue;
+            if ($email) {
+                $emails[] = strtolower($email);
             }
-            // An older contact may be stored in another letter case. One that
-            // opted out comes first, so the import never mails around it.
-            $contact = Contact::whereRaw('LOWER(email) = ?', [strtolower($email)])
-                ->orderByRaw('CASE WHEN marketing_opt_out_at IS NULL THEN 1 ELSE 0 END')
-                ->orderBy('id')
-                ->first() ?? Contact::findOrCreateByEmail($email);
+        }
+        fclose($handle);
+        $imported = count($emails);
+
+        foreach (array_chunk(array_values(array_unique($emails)), 500) as $chunk) {
+            $this->changeList($list, fn () => $this->addByEmail($list, $chunk));
+        }
+
+        return redirect("/admin/newsletters/lists/{$list->id}")->with('status', "Imported {$imported} contacts");
+    }
+
+    /** @param  list<string>  $emails  in lower case */
+    private function addByEmail(NewsletterList $list, array $emails): void
+    {
+        // An older contact may be stored in another letter case. One that opted
+        // out wins (keyBy keeps the last), so an import never mails around it.
+        $contacts = Contact::whereIn(DB::raw('LOWER(email)'), $emails)
+            ->orderByRaw('CASE WHEN marketing_opt_out_at IS NULL THEN 0 ELSE 1 END')
+            ->orderByDesc('id')
+            ->get(['id', 'email'])
+            ->keyBy(fn (Contact $contact) => strtolower($contact->email));
+
+        foreach ($emails as $email) {
+            $contact = $contacts->get($email) ?? Contact::findOrCreateByEmail($email);
             NewsletterListMember::firstOrCreate(
                 ['list_id' => $list->id, 'contact_id' => $contact->id],
                 ['added_by' => Auth::id()],
             );
-            $imported++;
         }
-        fclose($handle);
-
-        return redirect("/admin/newsletters/lists/{$list->id}")->with('status', "Imported {$imported} contacts");
     }
 }

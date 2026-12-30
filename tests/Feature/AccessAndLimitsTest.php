@@ -165,20 +165,26 @@ it('keeps staff without ticket.view off the ticket and chat channels', function 
     $channel = fn (string $name) => Broadcast::driver()->getChannels()[$name];
     $session = ($this->waitingChat)();
     $agent = $this->createAgent();
+    $assigned = ChatSession::create(['ticket_id' => Ticket::factory()->create()->id, 'customer_session_id' => 'a-'.uniqid(), 'status' => 'active', 'agent_id' => $agent->id, 'started_at' => now()]);
     $own = Ticket::factory()->create(['requester_type' => $agent->getMorphClass(), 'requester_id' => $agent->id]);
     $joins = fn () => [
         (bool) $channel('escalated.tickets')($agent),
         (bool) $channel('escalated.tickets.{ticketId}')($agent, (string) $session->ticket_id),
         (bool) $channel('escalated.chat.queue')($agent),
         (bool) $channel('escalated.chat.{sessionId}')($agent, (string) $session->id),
+        (bool) $channel('escalated.chat.{sessionId}')($agent, (string) $assigned->id),
         (bool) $channel('escalated.tickets.{ticketId}')($agent, (string) $own->id),
     ];
 
-    expect($joins())->toBe([true, true, true, true, true]);
+    expect($joins())->toBe([true, true, true, true, true, true]);
     ($this->withRole)($agent, 'kb.view');
-    expect($joins())->toBe([false, false, false, false, true]);
+    expect($joins())->toBe([false, false, false, false, false, true]);
+    // Their own ticket, but not as an agent present on it.
+    request()->merge(['channel_name' => 'presence-escalated.tickets.'.$own->id]);
+    expect($channel('escalated.tickets.{ticketId}')($agent, (string) $own->id))->toBeFalse();
+    request()->merge(['channel_name' => '']);
     ($this->withRole)($agent, 'ticket.view');
-    expect($joins())->toBe([true, true, true, true, true]);
+    expect($joins())->toBe([true, true, true, true, true, true]);
 });
 
 it('does not split an internal note into a ticket the customer reads', function () {
@@ -233,6 +239,15 @@ it('limits refused tokens on the staff API', function () {
     $try()->assertStatus(429);
 });
 
+it('does not count a refused MCP origin as a refused token', function () {
+    config(['escalated.api.rate_limit' => 1]);
+    EscalatedSettings::set('mcp_enabled', '1');
+
+    foreach (range(1, 3) as $_) {
+        $this->withHeader('Origin', 'https://elsewhere.example')->postJson('/support/api/v1/mcp')->assertForbidden();
+    }
+});
+
 describe('plugin uploads', function () {
     beforeEach(function () {
         $this->plugins = storage_path('app/plugins-'.uniqid());
@@ -274,6 +289,7 @@ describe('plugin uploads', function () {
         config(['escalated.marketplace.public_key_path' => '/keys/marketplace.pem']);
 
         expect(fn () => ($this->upload)(['demo/plugin.json' => '{}']))->toThrow(RuntimeException::class, 'public key');
+        $this->get(route('escalated.admin.plugins.index'))->assertInertia(fn ($page) => $page->where('can_upload', false));
         $this->artisan('escalated:plugin', ['action' => 'install', 'query' => 'demo'])->assertFailed();
     });
 });

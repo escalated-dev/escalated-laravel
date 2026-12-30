@@ -61,6 +61,7 @@ class NewsletterController extends Controller
         // Saved and planned together: a newsletter seen as sending without its
         // deliveries would be marked as sent.
         $n = Escalated::db()->transaction(function () use ($data, $planner) {
+            $this->lockNewsletterSources($data['target_list_id'] ?? null, $data['template_id'] ?? null);
             $n = Newsletter::create($data + ['created_by' => Auth::id()]);
             if (($data['status'] ?? null) === 'sending') {
                 $planner->plan($n);
@@ -112,6 +113,7 @@ class NewsletterController extends Controller
             if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
                 $this->requireSendPermission();
             }
+            $this->lockNewsletterSources($data['target_list_id'] ?? $newsletter->target_list_id, $data['template_id'] ?? $newsletter->template_id);
             $newsletter->update($data);
             if (($data['status'] ?? null) === 'sending') {
                 $planner->plan($newsletter);
