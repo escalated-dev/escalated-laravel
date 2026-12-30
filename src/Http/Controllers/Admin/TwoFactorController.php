@@ -3,6 +3,8 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Concerns\ChecksTwoFactorCode;
 use Escalated\Laravel\Models\TwoFactor;
 use Escalated\Laravel\Services\TwoFactorService;
 use Escalated\Laravel\Support\TwoFactorSession;
@@ -11,6 +13,8 @@ use Illuminate\Routing\Controller;
 
 class TwoFactorController extends Controller
 {
+    use ChecksTwoFactorCode;
+
     public function __construct(
         protected EscalatedUiRenderer $renderer,
     ) {}
@@ -24,6 +28,7 @@ class TwoFactorController extends Controller
             'enabled' => $twoFactor?->isConfirmed() ?? false,
             'pending' => $twoFactor && ! $twoFactor->isConfirmed(),
             'required' => TwoFactorService::required(),
+            'disable_requires_code' => true,
         ]);
     }
 
@@ -87,11 +92,23 @@ class TwoFactorController extends Controller
             ]);
     }
 
-    public function disable(Request $request)
+    /** Turn two-factor off. A confirmed enrolment needs an authenticator or recovery code. */
+    public function disable(Request $request, TwoFactorService $service)
     {
         $user = $request->user();
 
-        TwoFactor::where('user_id', $user->getKey())->delete();
+        // One transaction, so a code is not used up when the removal fails.
+        Escalated::db()->transaction(function () use ($request, $service, $user) {
+            // Locked: an unfinished setup may be confirmed at this moment.
+            $twoFactor = TwoFactor::where('user_id', $user->getKey())->lockForUpdate()->first();
+
+            if ($twoFactor?->isConfirmed()) {
+                $this->requireTwoFactorCode($request, $service, $twoFactor);
+            }
+            if ($twoFactor && ! $twoFactor->delete()) {
+                throw new \RuntimeException('Two-factor authentication could not be disabled.');
+            }
+        });
 
         return back()->with('success', 'Two-factor authentication disabled.');
     }

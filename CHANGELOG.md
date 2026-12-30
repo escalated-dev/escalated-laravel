@@ -37,6 +37,7 @@ All notable changes to this project will be documented in this file.
 - Security: two-factor also covers SDK plugin pages and endpoints, and the private broadcast channels.
 - Security: failed mobile sign-ins are limited per email, and unknown addresses take the same work.
 - Security: two-factor and recovery codes work once, also for simultaneous requests.
+- Security: turning two-factor off needs an authenticator or recovery code. Refused codes are no longer kept in the session.
 - Security: a SAML sign-in finishes only in the browser that started it, and then opens the page the user first asked for. `ESCALATED_SSO_JWT_REQUIRE_STATE` does the same for JWT, when the identity provider keeps the `state` in `return_to`.
 - Security: a password reset signs the user out of the mobile API, including a sign-in or token refresh in progress. A refresh now keeps the token's id.
 - Email addresses are unique whatever their letter case in the mobile API, and SSO refuses an email that matches several users.
@@ -87,6 +88,7 @@ All notable changes to this project will be documented in this file.
 - User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail. Until a user has verified, their emailed replies open guest tickets.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 - Mobile clients must send their token to read a private knowledge base.
+- Update the published UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
 - SAML answers to a sign-in started at Escalated must name the request in the assertion's `SubjectConfirmationData` (`InResponseTo`), as SAML requires, unless the whole response is signed.
 - Newsletter provider webhooks answer 403 until you set the provider's key, so bounces and complaints are not recorded before that. Add the `newsletters.webhooks` block to a published config. For SES, turn off raw message delivery on the SNS topic. See [newsletters](docs/newsletters.md).
 - Webhooks to a host name need the PHP curl extension.

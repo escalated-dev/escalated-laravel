@@ -7,7 +7,7 @@
         "test:browser": "node --test tests/settings.test.mjs"
     },
     "dependencies": {
-        "@escalated-dev/escalated": "^0.12.14"
+        "@escalated-dev/escalated": "^0.12.16"
     },
     "devDependencies": {
         "@inertiajs/vue3": "^3.11.0",
