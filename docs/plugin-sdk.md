@@ -6,13 +6,7 @@ Escalated supports framework-agnostic plugins built with the [Plugin SDK](https:
 
 ### Installing Plugins
 
-The plugin bridge is built into `escalated-laravel` — no additional PHP package required. Install plugins and the runtime via npm:
-
-```bash
-npm install @escalated-dev/plugin-runtime
-npm install @escalated-dev/plugin-slack
-npm install @escalated-dev/plugin-jira
-```
+The plugin bridge is built into `escalated-laravel` — no additional PHP package required. The runtime and the plugins are not on npm yet. Build them from their GitHub releases and install the packages in your project, as the [runtime installation guide](https://github.com/escalated-dev/escalated-plugin-runtime/blob/master/docs/installation.md) shows.
 
 ### Enabling SDK Plugins
 
@@ -82,22 +76,12 @@ The bridge spawns the runtime **lazily** on the first hook dispatch and keeps th
 ### Requirements
 
 - Node.js 18+
-- `@escalated-dev/plugin-runtime` installed in your project:
-
-```bash
-npm install @escalated-dev/plugin-runtime
-```
-
-Install any SDK plugins the same way:
-
-```bash
-npm install @escalated-dev/plugin-slack @escalated-dev/plugin-jira
-```
+- `@escalated-dev/plugin-runtime` and the SDK plugins you use, [installed in your project](#installing-plugins)
 
 ### Startup Sequence
 
 1. `EscalatedServiceProvider::boot()` calls `$bridge->boot()`
-2. Bridge spawns `node node_modules/@escalated-dev/plugin-runtime/dist/index.js`
+2. Bridge spawns `node node_modules/@escalated-dev/plugin-runtime/build/bin/escalated-plugins.js`
 3. Protocol handshake confirms version compatibility
 4. Bridge fetches the plugin manifest (pages, hooks, endpoints, webhooks)
 5. Routes are registered in Laravel for plugin pages, API endpoints, and webhooks
