@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.28.1] - 2027-01-01
+
+The same as 1.9.29, with all its fixes, for applications that cannot install that version: those on PHP 8.2 or phpseclib 4. The SAML toolkit is optional here. Composer selects this version by itself where 1.9.29 cannot be installed.
+
+- **For SAML sign-in, require the toolkit in the application before updating**, or Composer can remove it: `composer require "onelogin/php-saml:^4.3"`. It needs phpseclib 3, and its current security releases need PHP 8.3.
+
 ## [1.9.29] - 2027-01-01
 
 ### Security
