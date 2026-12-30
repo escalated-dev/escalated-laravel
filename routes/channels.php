@@ -15,7 +15,7 @@ $isUser = static fn ($user, $id): bool => $id !== null && $id !== '' && (string)
 // The host's broadcast auth route does not run RequireTwoFactor.
 $twoFactorPending = static fn ($user): bool => RequireTwoFactor::pending(request(), $user) !== null && StaffAccess::isStaff($user);
 // As on the routes that show the same data, roles may leave staff without ticket.view.
-$mayViewTickets = static fn ($user): bool => StaffAccess::isStaff($user) && CheckPermission::allows($user->getAuthIdentifier(), 'ticket.view');
+$mayViewTickets = static fn ($user): bool => StaffAccess::isStaff($user) && CheckPermission::allows($user->getKey(), 'ticket.view');
 $isPresence = static fn (): bool => str_starts_with((string) request('channel_name', ''), 'presence-');
 
 // Register both forms so route caches do not embed the tenancy feature flag.
@@ -37,7 +37,7 @@ foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $pre
             return false;
         }
         if ($isAgent($user) && ! $mayViewTickets($user)
-            && ! ((string) $ticket->requester_id === (string) $user->getAuthIdentifier() && $ticket->requester_type === $user->getMorphClass())) {
+            && ! ((string) $ticket->requester_id === (string) $user->getKey() && $ticket->requester_type === $user->getMorphClass())) {
             return false;
         }
         // Laravel strips the presence-/private- prefix before pattern matching.

@@ -117,19 +117,29 @@ class NewsletterListController extends Controller
         abort_unless($list->kind === 'static', 422);
         $request->validate(['file' => 'required|file|mimes:csv,txt']);
         $handle = fopen($request->file('file')->getRealPath(), 'r');
-        $emails = [];
-        while (($row = fgetcsv($handle)) !== false) {
-            $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
-            if ($email) {
-                $emails[] = strtolower($email);
+        // One transaction, so nobody schedules or sends to half a list.
+        $imported = $this->changeList($list, function () use ($list, $handle) {
+            $imported = 0;
+            $batch = [];
+            while (($row = fgetcsv($handle)) !== false) {
+                $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
+                if (! $email) {
+                    continue;
+                }
+                $imported++;
+                $batch[strtolower($email)] = true;
+                if (count($batch) === 500) {
+                    $this->addByEmail($list, array_map(strval(...), array_keys($batch)));
+                    $batch = [];
+                }
             }
-        }
-        fclose($handle);
-        $imported = count($emails);
+            if ($batch) {
+                $this->addByEmail($list, array_map(strval(...), array_keys($batch)));
+            }
 
-        foreach (array_chunk(array_values(array_unique($emails)), 500) as $chunk) {
-            $this->changeList($list, fn () => $this->addByEmail($list, $chunk));
-        }
+            return $imported;
+        });
+        fclose($handle);
 
         return redirect("/admin/newsletters/lists/{$list->id}")->with('status', "Imported {$imported} contacts");
     }
@@ -137,13 +147,18 @@ class NewsletterListController extends Controller
     /** @param  list<string>  $emails  in lower case */
     private function addByEmail(NewsletterList $list, array $emails): void
     {
-        // An older contact may be stored in another letter case. One that opted
-        // out wins (keyBy keeps the last), so an import never mails around it.
-        $contacts = Contact::whereIn(DB::raw('LOWER(email)'), $emails)
-            ->orderByRaw('CASE WHEN marketing_opt_out_at IS NULL THEN 0 ELSE 1 END')
-            ->orderByDesc('id')
-            ->get(['id', 'email'])
-            ->keyBy(fn (Contact $contact) => strtolower($contact->email));
+        // An older contact may be stored in another letter case, or several may
+        // share an address that way. One that opted out wins, so an import
+        // never mails around it; then one already on the list, so nobody is
+        // mailed twice; then the oldest.
+        $found = Contact::whereIn(DB::raw('LOWER(email)'), $emails)->orderBy('id')->get(['id', 'email', 'marketing_opt_out_at']);
+        $members = NewsletterListMember::where('list_id', $list->id)
+            ->whereIn('contact_id', $found->modelKeys())->pluck('contact_id')->flip();
+        $contacts = $found
+            ->groupBy(fn (Contact $contact) => strtolower($contact->email))
+            ->map(fn ($same) => $same->first(fn ($contact) => $contact->marketing_opt_out_at !== null)
+                ?? $same->first(fn ($contact) => $members->has($contact->id))
+                ?? $same->first());
 
         foreach ($emails as $email) {
             $contact = $contacts->get($email) ?? Contact::findOrCreateByEmail($email);

@@ -28,6 +28,7 @@ use Escalated\Laravel\Services\PluginUIService;
 use Escalated\Laravel\Services\TicketService;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Notification;
@@ -114,6 +115,22 @@ it('finds an opted-out contact stored in mixed case', function () {
     expect(Contact::pluck('id')->all())->toBe([$stored->id])
         ->and(NewsletterListMember::pluck('contact_id')->all())->toBe([$stored->id]);
 });
+
+it('does not list one address twice when contacts share it in other letter cases', function () {
+    config(['escalated.enable_newsletters' => true]);
+    (fn () => $this->registerNewsletterRoutes())->call(app()->getProvider(EscalatedServiceProvider::class));
+    Contact::create(['email' => 'Jane@Example.com', 'metadata' => []]);
+    $listed = Contact::create(['email' => 'jane@example.com', 'metadata' => []]);
+    $list = NewsletterList::create(['name' => 'L', 'kind' => 'static']);
+    NewsletterListMember::create(['list_id' => $list->id, 'contact_id' => $listed->id]);
+
+    $this->actingAs($this->createAdmin())->post("/admin/newsletters/lists/{$list->id}/import", [
+        'file' => UploadedFile::fake()->createWithContent('list.csv', 'jane@example.com
+'),
+    ])->assertRedirect();
+
+    expect(NewsletterListMember::pluck('contact_id')->all())->toBe([$listed->id]);
+})->skip(fn () => DB::getDriverName() === 'mysql', 'MySQL keeps such addresses unique');
 
 it('needs the send permission to change what a scheduled newsletter reads', function (array $permissions, int $status) {
     config(['escalated.enable_newsletters' => true]);
@@ -226,6 +243,9 @@ it('limits new tickets from one customer, not from the next', function () {
     $post($first)->assertRedirect();
     $post($first)->assertRedirect();
     $post($first)->assertStatus(429);
+    $this->withHeaders(['X-Inertia' => 'true', 'X-Inertia-Version' => '']);
+    expect($post($first)->assertStatus(429)->headers->get('Retry-After'))->toBeNumeric();
+    $this->flushHeaders();
     $post($this->createTestUser(['email' => 'two@example.com']))->assertRedirect();
     expect(Ticket::count())->toBe(3);
 });

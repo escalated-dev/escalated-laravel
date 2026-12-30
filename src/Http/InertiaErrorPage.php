@@ -62,7 +62,13 @@ final class InertiaErrorPage
             'message' => __("escalated::messages.errors.{$status}"),
         ]);
 
-        return Router::toResponse($request, $page)->setStatusCode($status);
+        $response = Router::toResponse($request, $page)->setStatusCode($status);
+        // Such as Retry-After on a 429.
+        if ($e instanceof HttpExceptionInterface) {
+            $response->headers->add($e->getHeaders());
+        }
+
+        return $response;
     }
 
     private function isEscalatedRoute(Request $request): bool

@@ -90,7 +90,8 @@ class PluginCommand extends Command
         // This download is not verified; escalated:plugin:install checks its signature.
         if (config('escalated.marketplace.public_key_path')) {
             $this->error('A marketplace public key is configured, so plugins must be signed.');
-            $this->line("  Use: php artisan escalated:plugin:install {$slug}");
+            $name = str_contains($slug, '/') ? $slug : "<publisher>/{$slug}";
+            $this->line("  Use: php artisan escalated:plugin:install {$name}");
 
             return self::FAILURE;
         }
