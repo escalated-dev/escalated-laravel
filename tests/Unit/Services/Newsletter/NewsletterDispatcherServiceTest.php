@@ -52,6 +52,22 @@ it('flips the parent newsletter to sent once all deliveries are terminal', funct
     expect($delivery->newsletter->fresh()->status)->toBe('sent');
 });
 
+it('stops in the middle of a run when the newsletter is paused', function () {
+    $first = makePendingDelivery();
+    $second = $first->replicate();
+    $second->forceFill(['tracking_token' => 'second-delivery', 'email_at_send' => 'second@example.com'])->save();
+    NewsletterDelivery::updated(function (NewsletterDelivery $delivery) {
+        if ($delivery->status === 'sent') {
+            $delivery->newsletter()->update(['status' => 'paused']);
+        }
+    });
+
+    $this->dispatcher->dispatchBatch();
+
+    expect($first->fresh()->status)->toBe('sent')
+        ->and($second->fresh()->status)->toBe('pending');
+});
+
 it('leaves the deliveries of a paused newsletter alone', function () {
     $delivery = makePendingDelivery();
     $delivery->newsletter->update(['status' => 'paused']);

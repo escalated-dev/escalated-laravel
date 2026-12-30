@@ -145,7 +145,7 @@ it('does not list one address twice when contacts share it in other letter cases
         'file' => UploadedFile::fake()->createWithContent('list.csv', "jane@example.com\n"),
     ])->assertRedirect();
     expect(NewsletterListMember::pluck('contact_id')->all())->toBe([$optedOut->id]);
-})->skip(fn () => DB::getDriverName() === 'mysql', 'MySQL keeps such addresses unique');
+})->skip(fn () => in_array(DB::getDriverName(), ['mysql', 'mariadb'], true), 'MySQL and MariaDB keep such addresses unique');
 
 it('needs the send permission to change what a scheduled newsletter reads', function (array $permissions, int $status) {
     config(['escalated.enable_newsletters' => true]);

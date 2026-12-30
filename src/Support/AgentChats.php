@@ -46,12 +46,14 @@ final class AgentChats
         return TicketVisibility::forMany($agent, fn () => $ids->lazy()
             ->chunk(max($limit, 1))
             ->flatMap(fn ($batch) => (clone $sessions)->whereKey($batch->values()->all())
-                ->with(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
+                ->with('ticket')
                 ->get())
             ->filter(fn (ChatSession $session) => $session->ticket && TicketPolicy::viewableByStaff($agent, $session->ticket))
             ->take($limit)
+            ->pipe(fn ($chats) => ChatSession::query()->getModel()->newCollection($chats->values()->all()))
+            ->loadMissing(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
+            ->toBase()
             ->map(fn (ChatSession $session) => self::present($session))
-            ->values()
             ->all());
     }
 

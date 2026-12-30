@@ -121,25 +121,23 @@ class NewsletterListController extends Controller
         $imported = $this->changeList($list, function () use ($list, $handle) {
             rewind($handle); // it may be a retry
             $imported = 0;
-            $batch = [];
-            // Contacts stored before addresses were put in lower case, read
-            // once: no index serves a lookup that ignores the letter case.
-            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->toBase()->pluck('email')
-                ->groupBy(fn ($email) => strtolower($email));
+            $emails = [];
             while (($row = fgetcsv($handle)) !== false) {
-                $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
-                if (! $email) {
-                    continue;
-                }
-                $imported++;
-                $batch[strtolower($email)] = true;
-                if (count($batch) === 500) {
-                    $this->addByEmail($list, array_map(strval(...), array_keys($batch)), $mixedCase);
-                    $batch = [];
+                if ($email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL)) {
+                    $imported++;
+                    $emails[strtolower($email)] = true;
                 }
             }
-            if ($batch) {
-                $this->addByEmail($list, array_map(strval(...), array_keys($batch)), $mixedCase);
+
+            // Contacts stored before addresses were put in lower case, read
+            // once: no index serves a lookup that ignores the letter case.
+            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->select(['id', 'email'])->lazyById(1000)
+                ->map(fn (Contact $contact) => $contact->email)
+                ->filter(fn (string $email) => isset($emails[strtolower($email)]))
+                ->collect()
+                ->groupBy(fn (string $email) => strtolower($email));
+            foreach (array_chunk(array_map(strval(...), array_keys($emails)), 500) as $batch) {
+                $this->addByEmail($list, $batch, $mixedCase);
             }
 
             return $imported;
