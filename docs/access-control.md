@@ -149,16 +149,32 @@ nobody is challenged. Enrolments are kept.
 
 ### The SAML toolkit
 
-`onelogin/php-saml` is optional in this version. For SAML sign-in, require it in
-the application and commit both Composer files:
+`onelogin/php-saml` is optional in this version, which Composer selects where
+1.9.27 cannot be installed: on PHP 8.2 or with phpseclib 4.
+
+**Before updating Escalated**, add the SAML toolkit to the application's
+production requirements. Composer can remove it during an update if only
+Escalated required it. OAuth, JWT and sites with SSO disabled need no change.
 
 ```sh
 composer require "onelogin/php-saml:^4.3"
 ```
 
-It needs phpseclib 3 through its XML library, whose current security releases
-need PHP 8.3. OAuth, JWT and sites with SSO disabled do not need it. From 1.9.27
-on, Escalated requires the toolkit itself.
+Commit both Composer files. Keep a tested administrator recovery account
+available. In staging, install the updated lockfile with `composer install --no-dev`,
+check `composer show onelogin/php-saml`, restart long-running workers and
+verify metadata and a full sign-in before deploying. Check the SSO settings
+page for warnings. The shared UI shows availability from version 0.12.15.
+
+Applications without SAML can use phpseclib 3 or 4. The current SAML toolkit
+requires phpseclib 3 through its XML library, whose security releases need PHP
+8.3. If Composer reports a conflict,
+keep the existing working dependency set until compatible versions are available.
+
+If the toolkit is missing, SAML sign-in and callbacks are refused and metadata
+returns 503. Escalated retains the provider and settings. Restore the toolkit
+and restart the application to resume SAML, or use an authorized administrator
+account to select another provider or turn SSO off. No automatic fallback occurs.
 
 ### What is enforced
 
