@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Mail received through Amazon SES without a parsed sender takes it from the `From` header, never from the envelope address.
 - Importing a newsletter list finds an existing contact whatever the letter case, so an opt-out is kept.
 - Plugin uploads work when the default disk is not `storage/app`, and leave no file behind when they fail.
 

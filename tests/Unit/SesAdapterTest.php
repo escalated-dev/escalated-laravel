@@ -275,7 +275,8 @@ it('takes the sender only when the From header names one mailbox', function (?ar
     'same address in both' => [['Jürgen <jane@example.org>'], ["=?UTF-8?Q?J=C3=BCrgen?=\r\n <Jane@example.org>"], 'jane@example.org'],
     'several listed' => [['staff@example.com', 'jane@example.org'], null, ''],
     'empty list' => [[], null, ''],
-    'no list' => [null, null, 'bounce@example.org'],
+    'no list' => [null, null, ''],
+    'only the received header' => [null, ['Jane <jane@example.org>'], 'jane@example.org'],
     'two From headers' => [['staff@example.com'], ['staff@example.com', 'jane@example.org'], ''],
     'headers disagree' => [['staff@example.com'], ['jane@example.org'], ''],
 ]);
