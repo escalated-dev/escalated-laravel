@@ -26,6 +26,9 @@ trait GuardsNewsletterSending
         );
     }
 
+    /** Tries of a transaction: deleting a template or list also locks its newsletters, which can deadlock with an edit. */
+    private const ATTEMPTS = 3;
+
     /**
      * Change a list. A scheduled newsletter's recipients are read from its list
      * when it is due. The row lock keeps one from being scheduled in between
@@ -38,7 +41,7 @@ trait GuardsNewsletterSending
             $this->authorizeListChange($list);
 
             return $change();
-        });
+        }, self::ATTEMPTS);
     }
 
     /** The same for a template. */
@@ -49,7 +52,7 @@ trait GuardsNewsletterSending
             $this->authorizeTemplateChange($template);
 
             return $change();
-        });
+        }, self::ATTEMPTS);
     }
 
     /** Inside the transaction that saves a newsletter: wait for changes to its list and template. */

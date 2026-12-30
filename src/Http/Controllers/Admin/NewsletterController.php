@@ -68,7 +68,7 @@ class NewsletterController extends Controller
             }
 
             return $n;
-        });
+        }, 3);
 
         return redirect("/admin/newsletters/{$n->id}");
     }
@@ -107,20 +107,22 @@ class NewsletterController extends Controller
         // started sending since it was loaded.
         $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data, $planner) {
             $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            // Before anything is read: on MySQL the first plain read fixes what the
+            // transaction sees, and the list may be changing until it is locked.
+            $this->lockNewsletterSources($data['target_list_id'] ?? $newsletter->target_list_id, $data['template_id'] ?? $newsletter->template_id);
             $this->requireEditable($newsletter);
             // A scheduled newsletter goes out as it stands, so changing one is
             // as good as sending it.
             if ($newsletter->status !== 'draft' || in_array($data['status'] ?? 'draft', ['scheduled', 'sending'], true)) {
                 $this->requireSendPermission();
             }
-            $this->lockNewsletterSources($data['target_list_id'] ?? $newsletter->target_list_id, $data['template_id'] ?? $newsletter->template_id);
             $newsletter->update($data);
             if (($data['status'] ?? null) === 'sending') {
                 $planner->plan($newsletter);
             }
 
             return $newsletter;
-        });
+        }, 3);
 
         return redirect("/admin/newsletters/{$newsletter->id}");
     }

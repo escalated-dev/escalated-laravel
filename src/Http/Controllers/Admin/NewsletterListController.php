@@ -119,6 +119,7 @@ class NewsletterListController extends Controller
         $handle = fopen($request->file('file')->getRealPath(), 'r');
         // One transaction, so nobody schedules or sends to half a list.
         $imported = $this->changeList($list, function () use ($list, $handle) {
+            rewind($handle); // it may be a retry
             $imported = 0;
             $batch = [];
             while (($row = fgetcsv($handle)) !== false) {
@@ -159,6 +160,11 @@ class NewsletterListController extends Controller
             ->map(fn ($same) => $same->first(fn ($contact) => $contact->marketing_opt_out_at !== null)
                 ?? $same->first(fn ($contact) => $members->has($contact->id))
                 ?? $same->first());
+
+        // Whoever shares an opted-out address leaves the list with it.
+        $optedOut = $found->filter(fn (Contact $contact) => $contacts[strtolower($contact->email)]->marketing_opt_out_at !== null
+            && ! $contact->is($contacts[strtolower($contact->email)]) && $members->has($contact->id));
+        NewsletterListMember::where('list_id', $list->id)->whereIn('contact_id', $optedOut->modelKeys())->delete();
 
         foreach ($emails as $email) {
             $contact = $contacts->get($email) ?? Contact::findOrCreateByEmail($email);

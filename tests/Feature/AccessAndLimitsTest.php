@@ -130,6 +130,14 @@ it('does not list one address twice when contacts share it in other letter cases
     ])->assertRedirect();
 
     expect(NewsletterListMember::pluck('contact_id')->all())->toBe([$listed->id]);
+
+    // Once one of them opts out, only that one stays on the list.
+    $optedOut = Contact::where('email', 'Jane@Example.com')->sole();
+    $optedOut->update(['marketing_opt_out_at' => now()]);
+    $this->post("/admin/newsletters/lists/{$list->id}/import", [
+        'file' => UploadedFile::fake()->createWithContent('list.csv', "jane@example.com\n"),
+    ])->assertRedirect();
+    expect(NewsletterListMember::pluck('contact_id')->all())->toBe([$optedOut->id]);
 })->skip(fn () => DB::getDriverName() === 'mysql', 'MySQL keeps such addresses unique');
 
 it('needs the send permission to change what a scheduled newsletter reads', function (array $permissions, int $status) {
