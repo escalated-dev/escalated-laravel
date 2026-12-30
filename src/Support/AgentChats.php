@@ -25,9 +25,10 @@ final class AgentChats
             ->whereHas('ticket')
             ->with(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
             ->latest('started_at')
-            ->limit($limit)
-            ->get()
-            ->filter(fn (ChatSession $session) => TicketPolicy::viewableByStaff($agent, $session->ticket))
+            // In batches, until enough are left after the policy.
+            ->lazy(max($limit, 1))
+            ->filter(fn (ChatSession $session) => $session->ticket && TicketPolicy::viewableByStaff($agent, $session->ticket))
+            ->take($limit)
             ->map(fn (ChatSession $session) => self::present($session))
             ->values()
             ->all();
@@ -40,9 +41,10 @@ final class AgentChats
             ->whereHas('ticket')
             ->with(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
             ->oldest('started_at')
-            ->limit($limit)
-            ->get()
-            ->filter(fn (ChatSession $session) => TicketPolicy::viewableByStaff($agent, $session->ticket))
+            // In batches, until enough are left after the policy.
+            ->lazy(max($limit, 1))
+            ->filter(fn (ChatSession $session) => $session->ticket && TicketPolicy::viewableByStaff($agent, $session->ticket))
+            ->take($limit)
             ->map(fn (ChatSession $session) => self::present($session))
             ->values()
             ->all();

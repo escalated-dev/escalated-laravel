@@ -7,6 +7,7 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Support\AccessFeatures;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Symfony\Component\HttpFoundation\Response;
 
 class CheckPermission
@@ -34,6 +35,29 @@ class CheckPermission
     public static function allows(int|string $userId, string $permissionSlug): bool
     {
         return ! AccessFeatures::rolesPermissions() || self::userHasPermission($userId, $permissionSlug);
+    }
+
+    /**
+     * Those of the users who may do what the permission covers, in one query.
+     *
+     * @template TUsers of Collection
+     *
+     * @param  TUsers  $users
+     * @return TUsers
+     */
+    public static function holders(Collection $users, string $permissionSlug): Collection
+    {
+        if (! AccessFeatures::rolesPermissions() || $users->isEmpty()) {
+            return $users;
+        }
+
+        $userColumn = Escalated::table('role_user').'.user_id';
+        $holders = self::permissionsOfUsers()
+            ->where(Escalated::table('permissions').'.slug', $permissionSlug)
+            ->distinct()->pluck($userColumn)
+            ->mapWithKeys(fn ($id) => [(string) $id => true]);
+
+        return $users->filter(fn ($user) => $holders->has((string) $user->getKey()));
     }
 
     public static function userHasPermission(int|string $userId, string $permissionSlug): bool
@@ -75,10 +99,14 @@ class CheckPermission
 
     private static function permissionQuery(int|string $userId): Builder
     {
+        return self::permissionsOfUsers()->where(Escalated::table('role_user').'.user_id', $userId);
+    }
+
+    private static function permissionsOfUsers(): Builder
+    {
         return Escalated::query(Escalated::table('role_user'))
             ->join(Escalated::table('role_permission'), Escalated::table('role_user').'.role_id', '=', Escalated::table('role_permission').'.role_id')
-            ->join(Escalated::table('permissions'), Escalated::table('role_permission').'.permission_id', '=', Escalated::table('permissions').'.id')
-            ->where(Escalated::table('role_user').'.user_id', $userId);
+            ->join(Escalated::table('permissions'), Escalated::table('role_permission').'.permission_id', '=', Escalated::table('permissions').'.id');
     }
 
     /** @return list<string> */

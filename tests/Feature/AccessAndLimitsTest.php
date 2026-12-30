@@ -7,6 +7,7 @@
  */
 
 use Escalated\Laravel\EscalatedServiceProvider;
+use Escalated\Laravel\Http\Controllers\Admin\TicketController;
 use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
@@ -29,7 +30,9 @@ use Escalated\Laravel\Services\InboundEmailService;
 use Escalated\Laravel\Services\PluginService;
 use Escalated\Laravel\Services\PluginUIService;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\AgentChats;
 use Escalated\Laravel\Support\AssignableAgents;
+use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
@@ -185,6 +188,18 @@ it('leaves out chats the host policy keeps from the agent', function () {
     expect(($this->shared)($this->createAgent())['chat_queue'])->toBe([]);
 });
 
+it('fills the chat queue past the chats the policy hides', function () {
+    $agent = $this->createAgent();
+    $sessions = [($this->waitingChat)(), ($this->waitingChat)(), ($this->waitingChat)()];
+    foreach ($sessions as $i => $session) {
+        $session->update(['started_at' => now()->subMinutes(10 - $i)]);
+    }
+    Gate::before(fn ($user, $ability, $arguments) => $ability === 'view' && $arguments[0]->is($sessions[0]->ticket) ? false : null);
+
+    expect(array_column(AgentChats::waiting($agent, 1), 'id'))->toBe([$sessions[1]->id])
+        ->and(array_column(AgentChats::waiting($agent, 2), 'id'))->toBe([$sessions[1]->id, $sessions[2]->id]);
+});
+
 it('gives chats and tickets only to staff who may see tickets', function () {
     $agent = $this->createAgent();
     AgentProfile::forUser($agent->id)->update(['chat_status' => 'online']);
@@ -194,9 +209,28 @@ it('gives chats and tickets only to staff who may see tickets', function () {
     ($this->withRole)($agent, 'kb.view');
     expect($found())->toBeNull()
         ->and(array_column(AssignableAgents::for($ticket), 'id'))->not->toContain($agent->id);
+    // The admin picker asks the host's user model who is staff.
+    $model = new class extends TestUser
+    {
+        public function escalated_agent(): bool
+        {
+            return (bool) $this->is_agent;
+        }
+    };
+    config(['escalated.user_model' => $model::class]);
+    $picker = new class extends TicketController
+    {
+        public function __construct() {}
+
+        public function offered(Ticket $ticket): array
+        {
+            return array_column($this->getAgents($ticket), 'id');
+        }
+    };
+    expect($picker->offered($ticket))->not->toContain($agent->id);
 
     ($this->withRole)($agent, 'ticket.view');
-    expect($found())->toBe($agent->id);
+    expect($found())->toBe($agent->id)->and($picker->offered($ticket))->toContain($agent->id);
 });
 
 it('does not send live chats with the page that asks for the second factor', function () {

@@ -8,6 +8,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 
 /**
  * The staff a ticket can be assigned to: agents and admins who can see it.
@@ -30,8 +31,7 @@ final class AssignableAgents
             $users = $users->filter(fn ($user) => StaffAccess::isStaff($user));
         }
 
-        return $users
-            ->filter(fn ($user) => self::canView($user, $ticket))
+        return self::viewers($users, $ticket)
             ->map(fn ($user) => ['id' => $user->getKey(), 'name' => (string) $user->name])
             ->values()
             ->all();
@@ -43,8 +43,19 @@ final class AssignableAgents
      */
     public static function canView(Model $agent, Ticket $ticket): bool
     {
+        return self::isVisibleTo($agent, $ticket) && CheckPermission::allows($agent->getKey(), 'ticket.view');
+    }
+
+    /** Those of the staff who can see the ticket, with one query for the permission. */
+    public static function viewers(Collection $staff, Ticket $ticket): Collection
+    {
+        return CheckPermission::holders($staff, 'ticket.view')
+            ->filter(fn (Model $agent) => self::isVisibleTo($agent, $ticket));
+    }
+
+    private static function isVisibleTo(Model $agent, Ticket $ticket): bool
+    {
         return TicketVisibility::agentCanAccess($agent, $ticket)
-            && TicketPolicy::viewableByStaff($agent, $ticket)
-            && CheckPermission::allows($agent->getKey(), 'ticket.view');
+            && TicketPolicy::viewableByStaff($agent, $ticket);
     }
 }

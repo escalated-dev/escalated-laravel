@@ -7,6 +7,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Http\Requests\AssignTicketRequest;
 use Escalated\Laravel\Http\Requests\ChangePriorityRequest;
 use Escalated\Laravel\Http\Requests\ChangeStatusRequest;
@@ -24,6 +25,7 @@ use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Services\AssignmentService;
 use Escalated\Laravel\Services\MacroService;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\AssignableAgents;
 use Escalated\Laravel\Support\TicketAccounts;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Http\JsonResponse;
@@ -85,7 +87,7 @@ class TicketController extends Controller
             'departments' => Department::active()->get(['id', 'name']),
             'tags' => Tag::all(['id', 'name', 'color']),
             'cannedResponses' => CannedResponse::forAgent($request->user()->getKey())->get(),
-            'agents' => $this->getAgents(),
+            'agents' => $this->getAgents($ticket),
             'macros' => Macro::forAgent($request->user()->getKey())->orderBy('order')->get(),
             'is_following' => $ticket->isFollowedBy($request->user()->getKey()),
             'followers_count' => $ticket->followers()->count(),
@@ -270,15 +272,16 @@ class TicketController extends Controller
         return back()->with('success', 'Ticket unsnoozed.');
     }
 
-    protected function getAgents(): array
+    /** The staff to offer as assignees: of one ticket, only those who can see it. */
+    protected function getAgents(?Ticket $ticket = null): array
     {
-        $userModel = Escalated::userModel();
-        $users = Escalated::userQuery()->get();
-
-        return $users->filter(function ($user) {
+        $staff = Escalated::userQuery()->get()->filter(function ($user) {
             return (method_exists($user, 'escalated_agent') && $user->escalated_agent())
                 || (method_exists($user, 'escalated_admin') && $user->escalated_admin());
-        })->map(fn ($user) => [
+        });
+        $staff = $ticket ? AssignableAgents::viewers($staff, $ticket) : CheckPermission::holders($staff, 'ticket.view');
+
+        return $staff->map(fn ($user) => [
             'id' => $user->getKey(),
             'name' => $user->name,
             'email' => $user->email,
