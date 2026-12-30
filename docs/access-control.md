@@ -149,22 +149,16 @@ nobody is challenged. Enrolments are kept.
 
 ### The SAML toolkit
 
-Escalated requires `onelogin/php-saml`, so Composer installs it with the
-package and keeps it on update. Versions 1.9.25 and 1.9.26 listed it only as a
-suggestion, and an update to either could remove it from sites that did not
-require it themselves. Updating to a later 1.9 release installs it again.
-Check with `composer show onelogin/php-saml` and restart long-running workers
-after deploying.
+`onelogin/php-saml` is optional in this version. For SAML sign-in, require it in
+the application and commit both Composer files:
 
-The toolkit requires phpseclib 3 through its XML library. An application that
-requires phpseclib 4 stays on 1.9.26, the last release without the toolkit,
-until a compatible toolkit is available. `composer why-not
-escalated-dev/escalated-laravel` shows the conflict.
+```sh
+composer require "onelogin/php-saml:^4.3"
+```
 
-If the toolkit is missing, SAML sign-in and callbacks are refused and metadata
-returns 503. Escalated retains the provider and settings. Restore the toolkit
-and restart the application to resume SAML, or use an authorized administrator
-account to select another provider or turn SSO off. No automatic fallback occurs.
+It needs phpseclib 3 through its XML library, whose current security releases
+need PHP 8.3. OAuth, JWT and sites with SSO disabled do not need it. From 1.9.27
+on, Escalated requires the toolkit itself.
 
 ### What is enforced
 
