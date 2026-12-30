@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.27] - 2026-12-29
+
 ### Security
 
 - The chat widget keeps only known-safe HTML elements and attributes in replies and knowledge base articles. The bundle is built from `@escalated-dev/escalated` 0.12.16.
@@ -88,7 +90,15 @@ All notable changes to this project will be documented in this file.
 - User models that implement `MustVerifyEmail` need a working verification route, because mobile registration and email changes now send that mail. Until a user has verified, their emailed replies open guest tickets.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 - Mobile clients must send their token to read a private knowledge base.
-- Update the published UI assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+- Update `@escalated-dev/escalated` to 0.12.16 and republish its assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
+- Rebuild the route cache if you use one (`php artisan route:cache`).
+- `escalated:poll-imap` needs a cache store with locks, and servers that poll the same mailbox must share it. It can now exit with a failure, and `--limit` must be at least 1.
+- Mobile registration and email changes need a cache store with locks.
+- Admins who are admitted only by the host's login must be in `agent_scope` to be assigned tickets and chats.
+- Accepting or transferring a chat can answer 422, and model observers on `ChatSession` now run then.
+- `rateChat()` returns whether the rating was stored.
+- Keep your old `APP_KEY` in `APP_PREVIOUS_KEYS` when you change it.
+- Classes that extend `ImapAdapter` receive message UIDs and may need to catch `MailboxLostException`.
 - SAML answers to a sign-in started at Escalated must name the request in the assertion's `SubjectConfirmationData` (`InResponseTo`), as SAML requires, unless the whole response is signed.
 - Newsletter provider webhooks answer 403 until you set the provider's key, so bounces and complaints are not recorded before that. Add the `newsletters.webhooks` block to a published config. For SES, turn off raw message delivery on the SNS topic. See [newsletters](docs/newsletters.md).
 - Webhooks to a host name need the PHP curl extension.
