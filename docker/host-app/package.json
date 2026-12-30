@@ -12,7 +12,7 @@
     "devDependencies": {
         "@inertiajs/vue3": "^3.11.0",
         "@tailwindcss/postcss": "^4.3.5",
-        "@vitejs/plugin-vue": "^6.1.1",
+        "@vitejs/plugin-vue": "^6.1.2",
         "axios": "^1.22.0",
         "laravel-vite-plugin": "^3.2.1",
         "playwright-core": "1.66.0",
