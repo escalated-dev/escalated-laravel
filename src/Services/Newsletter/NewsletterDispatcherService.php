@@ -31,8 +31,8 @@ class NewsletterDispatcherService
         // minute (a cache counter keyed by the current minute), independent of
         // batch size / cron frequency.
         $rateLimit = (int) config('escalated.newsletters.rate_limit_per_minute', 60);
-        $minuteKey = app(TenantContext::class)->cacheKey('escalated:newsletters:sent:'.now()->format('YmdHi'));
-        $allowance = RateLimiter::remaining($minuteKey, $rateLimit);
+        $minute = fn () => app(TenantContext::class)->cacheKey('escalated:newsletters:sent:'.now()->format('YmdHi'));
+        $allowance = RateLimiter::remaining($minute(), $rateLimit);
 
         if ($allowance > 0) {
             $ids = $this->dueDeliveries()->orderBy('id')->limit(min($batchSize, $allowance))->pluck('id');
@@ -42,6 +42,7 @@ class NewsletterDispatcherService
                 // have sent it, or the newsletter may have been paused, since
                 // the list was read.
                 // Overlapping runs share the rate, so its slot is taken first.
+                $minuteKey = $minute();
                 if (RateLimiter::increment($minuteKey, 120) > $rateLimit) {
                     RateLimiter::decrement($minuteKey, 120);
 

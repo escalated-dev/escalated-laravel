@@ -16,6 +16,9 @@ final class TicketVisibility
     /** @var array{0: string, 1: list<string>}|null a user and their departments, while a list is checked */
     private static ?array $departmentsOf = null;
 
+    /** @var array{0: string, 1: Model|null}|null a user and their account, while a list is checked */
+    private static ?array $accountOf = null;
+
     /** @var array{0: string, 1: array<string, true>}|null a department and its agents, while a list is checked */
     private static ?array $agentsOf = null;
 
@@ -44,7 +47,7 @@ final class TicketVisibility
     }
 
     /**
-     * Run a check of many tickets for one user with their departments read once.
+     * Run a check of many tickets for one user with their departments and account read once.
      *
      * @template T
      *
@@ -53,16 +56,22 @@ final class TicketVisibility
      */
     public static function forMany(mixed $user, \Closure $callback): mixed
     {
-        if (config('escalated.visibility', 'all') !== 'department') {
+        if (! self::restricted($user)) {
             return $callback();
         }
-        $previous = self::$departmentsOf;
-        self::$departmentsOf = [(string) $user->getKey(), self::departments($user)->pluck('department_id')->map(fn ($id) => (string) $id)->all()];
+        $previous = [self::$departmentsOf, self::$accountOf];
+        $key = (string) $user->getKey();
+        if (config('escalated.visibility', 'all') === 'department') {
+            self::$departmentsOf = [$key, self::departments($user)->pluck('department_id')->map(fn ($id) => (string) $id)->all()];
+        }
+        if (config('escalated.accounts.scope_agents', false)) {
+            self::$accountOf = [$key, TicketAccounts::resolve($user)];
+        }
 
         try {
             return $callback();
         } finally {
-            self::$departmentsOf = $previous;
+            [self::$departmentsOf, self::$accountOf] = $previous;
         }
     }
 
@@ -110,7 +119,9 @@ final class TicketVisibility
             return false;
         }
         if (config('escalated.accounts.scope_agents', false)) {
-            $account = TicketAccounts::resolve($user);
+            $account = self::$accountOf !== null && self::$accountOf[0] === (string) $user->getKey()
+                ? self::$accountOf[1]
+                : TicketAccounts::resolve($user);
 
             return $account && $ticket->account_type === $account->getMorphClass()
                 && (string) $ticket->account_id === (string) $account->getKey();
