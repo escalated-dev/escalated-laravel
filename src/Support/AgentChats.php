@@ -3,6 +3,8 @@
 namespace Escalated\Laravel\Support;
 
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Policies\TicketPolicy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Str;
 
 /**
@@ -10,6 +12,7 @@ use Illuminate\Support\Str;
  * the chats waiting in the queue. Shared with every agent page as
  * `escalated.active_chats` / `escalated.chat_queue` while live chat is on, and
  * answered by the agent chat routes (escalated.agent.chat.active / .queue).
+ * Leaves out tickets the host's policy keeps from the agent.
  */
 final class AgentChats
 {
@@ -18,30 +21,40 @@ final class AgentChats
     /** @return list<array<string, mixed>> */
     public static function active(mixed $agent, int $limit = self::LIMIT): array
     {
-        return ChatSession::active()
-            ->forAgent($agent->getAuthIdentifier())
-            ->whereHas('ticket')
-            ->with(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
-            ->latest('started_at')
-            ->limit($limit)
-            ->get()
-            ->map(fn (ChatSession $session) => self::present($session))
-            ->values()
-            ->all();
+        return self::visible($agent, ChatSession::active()->forAgent($agent->getAuthIdentifier())->latest('started_at')->latest('id'), $limit);
     }
 
     /** @return list<array<string, mixed>> */
-    public static function waiting(int $limit = self::LIMIT): array
+    public static function waiting(mixed $agent, int $limit = self::LIMIT): array
     {
-        return ChatSession::waiting()
-            ->whereHas('ticket')
-            ->with(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
-            ->oldest('started_at')
-            ->limit($limit)
-            ->get()
+        return self::visible($agent, ChatSession::waiting()->oldest('started_at')->oldest('id'), $limit);
+    }
+
+    /**
+     * The first chats of the query the agent may see, among the first thousand.
+     * The ids are read once, so a chat accepted meanwhile cannot shift the batches.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function visible(mixed $agent, Builder $sessions, int $limit): array
+    {
+        $ids = (clone $sessions)->whereHas('ticket')->limit(1000)->pluck('id');
+        if ($ids->isEmpty()) {
+            return [];
+        }
+
+        return TicketVisibility::forMany($agent, fn () => $ids->lazy()
+            ->chunk(max($limit, 1))
+            ->flatMap(fn ($batch) => (clone $sessions)->whereKey($batch->values()->all())
+                ->with('ticket')
+                ->get())
+            ->filter(fn (ChatSession $session) => $session->ticket && TicketPolicy::viewableByStaff($agent, $session->ticket))
+            ->take($limit)
+            ->pipe(fn ($chats) => ChatSession::query()->getModel()->newCollection($chats->values()->all()))
+            ->loadMissing(['ticket.latestReply', 'ticket.department', 'ticket.requester'])
+            ->toBase()
             ->map(fn (ChatSession $session) => self::present($session))
-            ->values()
-            ->all();
+            ->all());
     }
 
     /** @return array<string, mixed> */

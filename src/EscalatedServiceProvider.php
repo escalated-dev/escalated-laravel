@@ -199,6 +199,17 @@ class EscalatedServiceProvider extends ServiceProvider
         GuestRateLimits::register();
         RateLimiter::for('escalated-two-factor', fn ($request) => Limit::perMinute(5)
             ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? ClientAddress::key($request->ip()))));
+        // Starting a SAML sign-in stores a row; generous for an office behind one address.
+        // It runs before the feature check, so off means no limit and a plain 404.
+        RateLimiter::for('escalated-sso-login', fn ($request) => AccessFeatures::sso()
+            ? Limit::perMinute(120)->by('escalated-sso-login:'.ClientAddress::key($request->ip()))
+            : Limit::none());
+        foreach (['tickets' => 10, 'replies' => 30] as $purpose => $default) {
+            RateLimiter::for('escalated-customer-'.$purpose, fn ($request) => config('escalated.customer_rate_limits.enabled', true)
+                ? Limit::perMinute(max(1, (int) config("escalated.customer_rate_limits.{$purpose}_per_minute", $default)))
+                    ->by("escalated-customer-{$purpose}:".($request->user()?->getAuthIdentifier() ?? ClientAddress::key($request->ip())))
+                : Limit::none());
+        }
         $this->flushSettingsBetweenOperations();
         Queue::createPayloadUsing(static fn () => app(TenantQueueContext::class)->payload());
         $this->callAfterResolving(Kernel::class, function ($kernel) {
@@ -698,10 +709,15 @@ class EscalatedServiceProvider extends ServiceProvider
             }
 
             // The agent panel's live chats: the agent's own and the queue.
-            if ($user && $data['is_agent'] && ($data['chat_enabled'] ?? false)) {
+            // Like the chat routes: not before the second factor, nor without
+            // ticket.view. The two-factor pages carry these props too.
+            if ($user && $data['is_agent'] && ($data['chat_enabled'] ?? false)
+                && array_intersect(['*', 'ticket.view'], $data['permissions']) !== []) {
                 try {
-                    $data['active_chats'] = AgentChats::active($user);
-                    $data['chat_queue'] = AgentChats::waiting();
+                    if (RequireTwoFactor::pending(request(), $user) === null) {
+                        $data['active_chats'] = AgentChats::active($user);
+                        $data['chat_queue'] = AgentChats::waiting($user);
+                    }
                 } catch (\Throwable) {
                     // The chat sessions table may not exist yet
                 }

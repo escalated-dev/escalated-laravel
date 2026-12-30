@@ -2,14 +2,14 @@
 
 namespace Escalated\Laravel\Services\Newsletter;
 
-use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Mail\NewsletterMail;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Tenancy\TenantContext;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 class NewsletterDispatcherService
@@ -31,43 +31,28 @@ class NewsletterDispatcherService
         // minute (a cache counter keyed by the current minute), independent of
         // batch size / cron frequency.
         $rateLimit = (int) config('escalated.newsletters.rate_limit_per_minute', 60);
-        $minuteKey = app(TenantContext::class)->cacheKey('escalated:newsletters:sent:'.now()->format('YmdHi'));
-        $sentThisMinute = (int) Cache::get($minuteKey, 0);
-        $allowance = max(0, $rateLimit - $sentThisMinute);
+        $minute = fn () => app(TenantContext::class)->cacheKey('escalated:newsletters:sent:'.now()->format('YmdHi'));
+        $allowance = RateLimiter::remaining($minute(), $rateLimit);
 
         if ($allowance > 0) {
-            $claimLimit = min($batchSize, $allowance);
-
-            $ids = Escalated::db()->transaction(function () use ($claimLimit) {
-                $rowIds = NewsletterDelivery::query()
-                    ->where('status', 'pending')
-                    ->where(function ($q) {
-                        $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
-                    })
-                    ->orderBy('id')
-                    ->limit($claimLimit)
-                    ->lockForUpdate()
-                    ->pluck('id');
-
-                if ($rowIds->isEmpty()) {
-                    return collect();
-                }
-
-                NewsletterDelivery::whereIn('id', $rowIds)
-                    ->update(['status' => 'queued', 'claimed_at' => now()]);
-
-                return $rowIds;
-            });
-
-            if ($ids->isNotEmpty()) {
-                Cache::put($minuteKey, $sentThisMinute + $ids->count(), now()->addMinutes(2));
-            }
+            $ids = $this->dueDeliveries()->orderBy('id')->limit(min($batchSize, $allowance))->pluck('id');
 
             foreach ($ids as $id) {
-                $delivery = NewsletterDelivery::find($id);
-                if ($delivery) {
-                    $this->dispatchOne($delivery);
+                // Taken one at a time, right before its mail: another run may
+                // have sent it, or the newsletter may have been paused, since
+                // the list was read.
+                $claimed = $this->dueDeliveries()->whereKey($id)->update(['status' => 'queued', 'claimed_at' => now()]);
+                if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
+                    continue;
                 }
+                // Overlapping runs share the rate of the current minute.
+                if (RateLimiter::increment($minute(), 120) > $rateLimit) {
+                    $delivery->update(['status' => 'pending', 'claimed_at' => null]);
+
+                    break;
+                }
+
+                $this->dispatchOne($delivery);
             }
         }
 
@@ -75,17 +60,21 @@ class NewsletterDispatcherService
         $this->checkAutoPauseAcrossActiveNewsletters();
     }
 
+    /** Deliveries to mail now. A paused newsletter keeps its remaining ones. */
+    private function dueDeliveries(): Builder
+    {
+        return NewsletterDelivery::query()
+            ->where('status', 'pending')
+            ->whereIn('newsletter_id', Newsletter::query()->where('status', 'sending')->select('id'))
+            ->where(function ($q) {
+                $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
+            });
+    }
+
     private function dispatchOne(NewsletterDelivery $delivery): void
     {
         try {
             Mail::send(new NewsletterMail($delivery));
-            $delivery->update([
-                'status' => 'sent',
-                'sent_at' => now(),
-                'claimed_at' => null,
-                'next_attempt_at' => null,
-            ]);
-            Newsletter::where('id', $delivery->newsletter_id)->increment('summary_sent');
         } catch (Throwable $e) {
             Log::warning('Newsletter delivery failed', [
                 'delivery_id' => $delivery->id,
@@ -111,7 +100,19 @@ class NewsletterDispatcherService
                     'next_attempt_at' => now()->addMinutes(self::BACKOFF_MINUTES[$next - 1]),
                 ]);
             }
+
+            return;
         }
+
+        // Outside the try: a mail that went out is not sent again because
+        // saving failed.
+        $delivery->update([
+            'status' => 'sent',
+            'sent_at' => now(),
+            'claimed_at' => null,
+            'next_attempt_at' => null,
+        ]);
+        Newsletter::where('id', $delivery->newsletter_id)->increment('summary_sent');
     }
 
     private function reclaimStuckRows(): void

@@ -34,7 +34,8 @@ class PluginController extends Controller
 
         return $this->renderer->render('Escalated/Admin/Plugins/Index', [
             'plugins' => $plugins,
-            'can_upload' => true,
+            // Uploads carry no signature to check against a configured key.
+            'can_upload' => ! config('escalated.marketplace.public_key_path'),
         ]);
     }
 

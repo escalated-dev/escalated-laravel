@@ -20,7 +20,7 @@ Route::middleware([
     ->group(function () {
         Route::get('/', [TicketController::class, 'index'])->name('escalated.customer.tickets.index');
         Route::get('/create', [TicketController::class, 'create'])->name('escalated.customer.tickets.create');
-        Route::post('/', [TicketController::class, 'store'])->name('escalated.customer.tickets.store');
+        Route::post('/', [TicketController::class, 'store'])->middleware('throttle:escalated-customer-tickets')->name('escalated.customer.tickets.store');
 
         // Knowledge Base
         Route::get('/kb', [KnowledgeBaseController::class, 'index'])->name('escalated.customer.kb.index');
@@ -34,7 +34,7 @@ Route::middleware([
             ->where(['ticket' => '[A-Za-z0-9]+-[0-9]+|[0-9]+'])
             ->group(function () {
                 Route::get('/{ticket}', [TicketController::class, 'show'])->name('escalated.customer.tickets.show');
-                Route::post('/{ticket}/reply', [TicketController::class, 'reply'])->name('escalated.customer.tickets.reply');
+                Route::post('/{ticket}/reply', [TicketController::class, 'reply'])->middleware('throttle:escalated-customer-replies')->name('escalated.customer.tickets.reply');
                 Route::post('/{ticket}/close', [TicketController::class, 'close'])->name('escalated.customer.tickets.close');
                 Route::post('/{ticket}/reopen', [TicketController::class, 'reopen'])->name('escalated.customer.tickets.reopen');
                 Route::post('/{ticket}/rate', [SatisfactionRatingController::class, 'store'])->name('escalated.customer.tickets.rate');

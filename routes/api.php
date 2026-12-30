@@ -11,6 +11,7 @@ use Escalated\Laravel\Http\Controllers\Api\TicketSubjectController;
 use Escalated\Laravel\Http\Middleware\ApiRateLimit;
 use Escalated\Laravel\Http\Middleware\AuthenticateApiToken;
 use Escalated\Laravel\Http\Middleware\EnforceRoutePermissions;
+use Escalated\Laravel\Http\Middleware\LimitRefusedTokens;
 use Escalated\Laravel\Http\Middleware\ResolveTicketByReference;
 use Illuminate\Support\Facades\Route;
 
@@ -31,14 +32,14 @@ Route::middleware('throttle:10,1,escalated-auth-exchange:')
     });
 
 // Any valid token may revoke itself, whatever its abilities.
-Route::middleware([AuthenticateApiToken::class, ApiRateLimit::class])
+Route::middleware([LimitRefusedTokens::class, AuthenticateApiToken::class, ApiRateLimit::class])
     ->prefix(config('escalated.api.prefix', 'support/api/v1'))
     ->group(function () {
         Route::post('/auth/revoke', [AuthController::class, 'revoke'])->name('escalated.api.auth.revoke');
     });
 
 // Agent-level routes (require 'agent' ability)
-Route::middleware([AuthenticateApiToken::class.':agent', ApiRateLimit::class, EnforceRoutePermissions::class])
+Route::middleware([LimitRefusedTokens::class, AuthenticateApiToken::class.':agent', ApiRateLimit::class, EnforceRoutePermissions::class])
     ->prefix(config('escalated.api.prefix', 'support/api/v1'))
     ->group(function () {
         Route::post('/auth/validate', [AuthController::class, 'validate'])->name('escalated.api.auth.validate');
@@ -72,7 +73,7 @@ Route::middleware([AuthenticateApiToken::class.':agent', ApiRateLimit::class, En
     });
 
 // Admin-level routes (require 'admin' ability)
-Route::middleware([AuthenticateApiToken::class.':admin', ApiRateLimit::class, EnforceRoutePermissions::class])
+Route::middleware([LimitRefusedTokens::class, AuthenticateApiToken::class.':admin', ApiRateLimit::class, EnforceRoutePermissions::class])
     ->prefix(config('escalated.api.prefix', 'support/api/v1'))
     ->group(function () {
         Route::middleware(ResolveTicketByReference::class)->group(function () {

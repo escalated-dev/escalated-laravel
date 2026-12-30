@@ -235,12 +235,16 @@ class PluginUIService
      * usePluginExtensions() reads (domain-model/plugin-contract.md), built
      * from what active native plugins registered and from the SDK plugins'
      * manifests. Items whose permission or capability the viewer lacks are
-     * left out, and admin menu items go to admins only. Empty when there is
+     * left out, admin items go to admins only and agent items to staff only. Empty when there is
      * nothing to show.
      */
     public function sharedExtensions(mixed $user): array
     {
         $isAdmin = $user ? StaffAccess::isAdmin($user) : false;
+        $isStaff = $user ? StaffAccess::isStaff($user) : false;
+        $reaches = fn (string $section) => match ($section) {
+            'admin' => $isAdmin, 'agent' => $isStaff, default => true,
+        };
         $allows = fn (?string $ability) => $ability === null || $ability === '' || ($user && $user->can($ability));
 
         $menuItems = [];
@@ -249,7 +253,7 @@ class PluginUIService
 
         foreach ($this->getMenuItems() as $item) {
             $section = $item['section'] ?? ($item['target'] ?? 'admin');
-            if (($section === 'admin' && ! $isAdmin) || ! $allows($item['permission'] ?? null)) {
+            if (! $reaches($section) || ! $allows($item['permission'] ?? null)) {
                 continue;
             }
             $menuItems[] = [
@@ -265,7 +269,7 @@ class PluginUIService
         }
 
         foreach ($this->getDashboardWidgets() as $widget) {
-            if ((($widget['section'] ?? $widget['target'] ?? 'agent') === 'admin' && ! $isAdmin) || ! $allows($widget['permission'] ?? null)) {
+            if (! $reaches($widget['section'] ?? $widget['target'] ?? 'agent') || ! $allows($widget['permission'] ?? null)) {
                 continue;
             }
             $dashboardWidgets[] = [
@@ -310,7 +314,7 @@ class PluginUIService
                     continue;
                 }
                 $section = $menu['section'] ?? 'admin';
-                if (($section === 'admin' && ! $isAdmin) || ! $allows($page['capability'] ?? null)) {
+                if (! $reaches($section) || ! $allows($page['capability'] ?? null)) {
                     continue;
                 }
                 $menuItems[] = [
@@ -325,7 +329,7 @@ class PluginUIService
             }
 
             foreach ((array) ($manifest['widgets'] ?? []) as $widget) {
-                if (empty($widget['component']) || ! $allows($widget['capability'] ?? null)) {
+                if (empty($widget['component']) || ! $reaches($widget['section'] ?? $widget['target'] ?? 'agent') || ! $allows($widget['capability'] ?? null)) {
                     continue;
                 }
                 $dashboardWidgets[] = [

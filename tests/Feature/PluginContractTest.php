@@ -5,6 +5,7 @@ use Escalated\Laravel\Bridge\PluginBridge;
 use Escalated\Laravel\Facades\Hook;
 use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\PluginUIService;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
 use Mockery\MockInterface;
@@ -98,6 +99,18 @@ it('shares SDK plugin manifest menus, widgets and slots keyed by slug', function
     ]])->and($plugins['pageComponents'])->toBe(['ticket.show.sidebar' => [[
         'plugin' => 'acme--plugin-crm', 'component' => 'CrmPanel', 'data' => ['x' => 1], 'position' => 4,
     ]]]);
+});
+
+it('shows an SDK widget to the audience its manifest names, and to staff by default', function () {
+    activateSdkPlugins('@acme/plugin-crm');
+    fakeSdkBridge(['@acme/plugin-crm' => ['widgets' => [
+        ['component' => 'StaffWidget'],
+        ['component' => 'CustomerWidget', 'section' => 'customer'],
+    ]]]);
+
+    $widgets = app(PluginUIService::class)->sharedExtensions($this->createTestUser())['dashboardWidgets'];
+
+    expect(array_column($widgets, 'component'))->toBe(['CustomerWidget']);
 });
 
 // ---------------------------------------------------------------------------

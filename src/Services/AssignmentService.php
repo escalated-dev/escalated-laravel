@@ -113,8 +113,8 @@ class AssignmentService
      */
     public function departmentAgents(Ticket $ticket): Collection
     {
-        return $this->departmentMembers($ticket)
-            ->filter(fn ($agent) => $this->canTake($agent, $ticket))
+        return AssignableAgents::viewers($this->departmentMembers($ticket), $ticket)
+            ->filter(fn ($agent) => StaffDirectory::includes($agent))
             ->values();
     }
 
@@ -137,8 +137,10 @@ class AssignmentService
             return $this->departmentAgents($ticket);
         }
 
-        $staff = StaffDirectory::staff(Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName()))
-            ->filter(fn ($agent) => AssignableAgents::canView($agent, $ticket));
+        $staff = AssignableAgents::viewers(
+            StaffDirectory::staff(Escalated::userQuery()->orderBy(Escalated::newUserModel()->getKeyName())),
+            $ticket,
+        );
 
         return new Collection($staff->values()->all());
     }

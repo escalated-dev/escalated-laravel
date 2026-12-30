@@ -3,13 +3,13 @@
 ## Requirements
 
 - PHP 8.2+
-- Laravel 11.x or 12.x
+- Laravel 11.x, 12.x or 13.x
 - MySQL / PostgreSQL / SQLite
 
 ## Install via Composer
 
 ```bash
-composer require escalated/escalated-laravel
+composer require escalated-dev/escalated-laravel
 ```
 
 The package uses Laravel's auto-discovery, so the service provider is registered automatically.

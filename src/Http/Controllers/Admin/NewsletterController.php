@@ -4,7 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
-use Escalated\Laravel\Http\Middleware\CheckPermission;
+use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
@@ -21,20 +21,9 @@ use Illuminate\Validation\Rule;
 
 class NewsletterController extends Controller
 {
-    public function __construct(protected EscalatedUiRenderer $ui) {}
+    use GuardsNewsletterSending;
 
-    /**
-     * Gate send-class actions behind the newsletters.send permission.
-     * (newsletters.manage is enforced on the whole admin route group.)
-     */
-    private function requireSendPermission(): void
-    {
-        abort_unless(
-            CheckPermission::allows(Auth::id(), 'newsletters.send'),
-            403,
-            'You do not have the required permission: newsletters.send'
-        );
-    }
+    public function __construct(protected EscalatedUiRenderer $ui) {}
 
     private function requireEditable(Newsletter $newsletter): void
     {
@@ -72,13 +61,14 @@ class NewsletterController extends Controller
         // Saved and planned together: a newsletter seen as sending without its
         // deliveries would be marked as sent.
         $n = Escalated::db()->transaction(function () use ($data, $planner) {
+            $this->lockNewsletterSources($data['target_list_id'] ?? null, $data['template_id'] ?? null);
             $n = Newsletter::create($data + ['created_by' => Auth::id()]);
             if (($data['status'] ?? null) === 'sending') {
                 $planner->plan($n);
             }
 
             return $n;
-        });
+        }, 3);
 
         return redirect("/admin/newsletters/{$n->id}");
     }
@@ -117,6 +107,9 @@ class NewsletterController extends Controller
         // started sending since it was loaded.
         $newsletter = Escalated::db()->transaction(function () use ($newsletter, $data, $planner) {
             $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            // Before anything is read: on MySQL the first plain read fixes what the
+            // transaction sees, and the list may be changing until it is locked.
+            $this->lockNewsletterSources($data['target_list_id'] ?? $newsletter->target_list_id, $data['template_id'] ?? $newsletter->template_id);
             $this->requireEditable($newsletter);
             // A scheduled newsletter goes out as it stands, so changing one is
             // as good as sending it.
@@ -129,15 +122,19 @@ class NewsletterController extends Controller
             }
 
             return $newsletter;
-        });
+        }, 3);
 
         return redirect("/admin/newsletters/{$newsletter->id}");
     }
 
     public function destroy(Newsletter $newsletter): mixed
     {
-        abort_unless($newsletter->status === 'draft', 422, 'Only drafts can be deleted');
-        $newsletter->delete();
+        // Read again and locked: it may have started sending since it was loaded.
+        Escalated::db()->transaction(function () use ($newsletter) {
+            $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($newsletter->status === 'draft', 422, 'Only drafts can be deleted');
+            $newsletter->delete();
+        }, 3);
 
         return redirect('/admin/newsletters');
     }

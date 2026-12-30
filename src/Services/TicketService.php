@@ -191,6 +191,8 @@ class TicketService
         app(TenantContext::class)->assertOwns($source);
         app(TenantContext::class)->assertOwns($reply);
         abort_unless((string) $reply->ticket_id === (string) $source->getKey(), 403);
+        // The text becomes the new ticket's description, which the customer reads.
+        abort_if($reply->is_internal_note, 422, 'An internal note cannot be split into a ticket.');
 
         return Escalated::db()->transaction(function () use ($source, $reply, $data) {
             $subject = $data['subject'] ?? 'Split from '.$source->reference.': '.$source->subject;

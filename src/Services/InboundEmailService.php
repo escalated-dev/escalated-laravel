@@ -7,6 +7,7 @@ use Escalated\Laravel\Enums\TicketPriority;
 use Escalated\Laravel\Enums\TicketStatus;
 use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Events;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Mail\HtmlSanitizer;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
@@ -349,7 +350,9 @@ class InboundEmailService
      *      authserv-id configured)                   authentication_not_configured
      *   8. text is left after cutting quoted history empty_body
      *
-     * A first line of exactly "#note" makes it an internal note.
+     * A first line of exactly "#note" makes it an internal note. With roles
+     * and permissions on, a reply needs reply.create and a note
+     * reply.create_internal (no_access without it).
      */
     protected function processAgentReply(InboundMessage $message, string $address, InboundEmail $inboundEmail): void
     {
@@ -382,7 +385,11 @@ class InboundEmailService
             return;
         }
 
-        if (! StaffAccess::isStaff($agent) || ! Gate::forUser($agent)->allows('reply', $ticket)) {
+        [$body, $isNote] = $this->agentReplyBody($message);
+
+        // The policy does not read role permissions; the panel's routes do.
+        if (! StaffAccess::isStaff($agent) || ! Gate::forUser($agent)->allows('reply', $ticket)
+            || ! CheckPermission::allows($agent->getKey(), $isNote ? 'reply.create_internal' : 'reply.create')) {
             $this->rejectAgentReply($inboundEmail, self::REJECT_NO_ACCESS, $agent, $ticket);
 
             return;
@@ -406,7 +413,6 @@ class InboundEmailService
             }
         }
 
-        [$body, $isNote] = $this->agentReplyBody($message);
         if (trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '') {
             $this->rejectAgentReply($inboundEmail, self::REJECT_EMPTY_BODY, $agent, $ticket);
 

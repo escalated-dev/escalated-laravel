@@ -7,6 +7,7 @@ use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 
 beforeEach(function () {
     Mail::fake();
@@ -37,6 +38,32 @@ it('claims pending rows, sends mail, and marks them sent', function () {
     expect($delivery->fresh()->sent_at)->not->toBeNull();
 });
 
+it('does not queue a mail again that went out before an error', function () {
+    $delivery = makePendingDelivery();
+    NewsletterDelivery::updated(function (NewsletterDelivery $saved) {
+        if ($saved->status === 'sent') {
+            throw new RuntimeException('Saving failed.');
+        }
+    });
+
+    expect(fn () => $this->dispatcher->dispatchBatch())->toThrow(RuntimeException::class);
+
+    Mail::assertSent(NewsletterMail::class, 1);
+    expect($delivery->fresh()->status)->toBe('sent');
+});
+
+it('gives a delivery back when another run used up the rate', function () {
+    config(['escalated.newsletters.rate_limit_per_minute' => 1]);
+    $delivery = makePendingDelivery();
+    RateLimiter::shouldReceive('remaining')->andReturn(1);
+    RateLimiter::shouldReceive('increment')->once()->andReturn(2);
+
+    $this->dispatcher->dispatchBatch();
+
+    Mail::assertNothingSent();
+    expect($delivery->fresh())->status->toBe('pending')->claimed_at->toBeNull();
+});
+
 it('respects the batch size config', function () {
     config(['escalated.newsletters.batch_size' => 2]);
     for ($i = 0; $i < 5; $i++) {
@@ -50,6 +77,30 @@ it('flips the parent newsletter to sent once all deliveries are terminal', funct
     $delivery = makePendingDelivery();
     $this->dispatcher->dispatchBatch();
     expect($delivery->newsletter->fresh()->status)->toBe('sent');
+});
+
+it('stops in the middle of a run when the newsletter is paused', function () {
+    $first = makePendingDelivery();
+    $second = $first->replicate();
+    $second->forceFill(['tracking_token' => 'second-delivery', 'email_at_send' => 'second@example.com'])->save();
+    NewsletterDelivery::updated(function (NewsletterDelivery $delivery) {
+        if ($delivery->status === 'sent') {
+            $delivery->newsletter()->update(['status' => 'paused']);
+        }
+    });
+
+    $this->dispatcher->dispatchBatch();
+
+    expect($first->fresh()->status)->toBe('sent')
+        ->and($second->fresh()->status)->toBe('pending');
+});
+
+it('leaves the deliveries of a paused newsletter alone', function () {
+    $delivery = makePendingDelivery();
+    $delivery->newsletter->update(['status' => 'paused']);
+    $this->dispatcher->dispatchBatch();
+    Mail::assertNothingSent();
+    expect($delivery->fresh()->status)->toBe('pending');
 });
 
 it('does nothing when the feature flag is off', function () {

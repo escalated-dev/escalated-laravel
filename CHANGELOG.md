@@ -4,6 +4,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- With roles and permissions on, a staff reply sent by email needs `reply.create`, and a `#note` needs `reply.create_internal`, as in the panel.
+- Live chats in the shared page data, and the ticket and chat broadcast channels, are only for staff with `ticket.view`. The page data also waits for the second factor.
+- Changing the template or list of a scheduled newsletter needs `newsletters.send`.
+- An internal note can no longer be split into a ticket.
+- Admin chat actions and the `chat.{id}` channel honor host ticket policies.
+- Plugin menu items and widgets meant for agents are sent to staff only. A dashboard widget without a `section` or `target` counts as one for agents.
+- With a marketplace public key configured, plugin uploads in the admin panel and `escalated:plugin install` are refused, because neither checks a signature. Use `escalated:plugin:install`.
+- An uploaded plugin ZIP must contain a single folder.
+- The customer portal is limited to 10 new tickets and 30 replies a minute per user (`escalated.customer_rate_limits`), sign-in with SSO to 120 starts a minute per address, and refused tokens on the staff API and MCP endpoint are limited per address.
+- With roles & permissions on, tickets and chats are assigned only to staff who have `ticket.view`, and an agent's chat lists leave out tickets the host's policy keeps from them.
+
+### Fixed
+
+- A newsletter paused because too many addresses bounced stops sending. Its remaining mail went out before. Two overlapping runs no longer mail the same person twice.
+- Mail received through Amazon SES without a parsed sender takes it from the `From` header, never from the envelope address.
+- Importing a newsletter list finds an existing contact whatever the letter case, so an opt-out is kept.
+- Plugin uploads work when the default disk is not `storage/app`, and leave no file behind when they fail.
+
 ## [1.9.27] - 2026-12-29
 
 ### Security

@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Models\Newsletter\NewsletterTemplate;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -10,6 +11,8 @@ use Illuminate\Support\Facades\Auth;
 
 class NewsletterTemplateController extends Controller
 {
+    use GuardsNewsletterSending;
+
     public function __construct(protected EscalatedUiRenderer $ui) {}
 
     public function index(): mixed
@@ -44,14 +47,14 @@ class NewsletterTemplateController extends Controller
     public function update(NewsletterTemplate $template, Request $request): mixed
     {
         $data = $this->validateForm($request);
-        $template->update($data);
+        $this->changeTemplate($template, fn (NewsletterTemplate $template) => $template->update($data));
 
         return redirect("/admin/newsletters/templates/{$template->id}");
     }
 
     public function destroy(NewsletterTemplate $template): mixed
     {
-        $template->delete();
+        $this->changeTemplate($template, fn (NewsletterTemplate $template) => $template->delete());
 
         return redirect('/admin/newsletters/templates');
     }

@@ -25,6 +25,8 @@ class GuardMcpEndpoint
 
         $origin = $request->headers->get('Origin');
         if ($origin !== null && ! $this->originAllowed($origin, $request)) {
+            $request->attributes->set(LimitRefusedTokens::NOT_A_TOKEN_REFUSAL, true);
+
             return response()->json(['message' => 'This origin may not use the MCP endpoint.'], 403);
         }
 
