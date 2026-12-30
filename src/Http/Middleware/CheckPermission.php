@@ -38,7 +38,7 @@ class CheckPermission
     }
 
     /**
-     * Those of the users who may do what the permission covers, in one query.
+     * Those of the users who may do what the permission covers, a query per 500 users.
      *
      * @template TUsers of Collection
      *
@@ -52,9 +52,11 @@ class CheckPermission
         }
 
         $userColumn = Escalated::table('role_user').'.user_id';
-        $holders = self::permissionsOfUsers()
-            ->where(Escalated::table('permissions').'.slug', $permissionSlug)
-            ->distinct()->pluck($userColumn)
+        $holders = $users->map(fn ($user) => $user->getKey())->chunk(500)
+            ->flatMap(fn ($ids) => self::permissionsOfUsers()
+                ->where(Escalated::table('permissions').'.slug', $permissionSlug)
+                ->whereIn($userColumn, $ids->values()->all())
+                ->distinct()->pluck($userColumn))
             ->mapWithKeys(fn ($id) => [(string) $id => true]);
 
         return $users->filter(fn ($user) => $holders->has((string) $user->getKey()));

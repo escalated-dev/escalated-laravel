@@ -198,6 +198,10 @@ it('fills the chat queue past the chats the policy hides', function () {
 
     expect(array_column(AgentChats::waiting($agent, 1), 'id'))->toBe([$sessions[1]->id])
         ->and(array_column(AgentChats::waiting($agent, 2), 'id'))->toBe([$sessions[1]->id, $sessions[2]->id]);
+
+    // A shared start time neither repeats nor drops a chat between batches.
+    ChatSession::query()->update(['started_at' => now()]);
+    expect(array_column(AgentChats::waiting($agent, 2), 'id'))->toBe([$sessions[1]->id, $sessions[2]->id]);
 });
 
 it('gives chats and tickets only to staff who may see tickets', function () {

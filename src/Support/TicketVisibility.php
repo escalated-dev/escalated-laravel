@@ -13,6 +13,32 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 /** Additional staff restrictions within the current tenant. */
 final class TicketVisibility
 {
+    /** @var array{0: string, 1: list<string>}|null a user and their departments, while a list is checked */
+    private static ?array $departmentsOf = null;
+
+    /**
+     * Run a check of many tickets for one user with their departments read once.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $callback
+     * @return T
+     */
+    public static function forMany(mixed $user, \Closure $callback): mixed
+    {
+        if (config('escalated.visibility', 'all') !== 'department') {
+            return $callback();
+        }
+        $previous = self::$departmentsOf;
+        self::$departmentsOf = [(string) $user->getKey(), self::departments($user)->pluck('department_id')->map(fn ($id) => (string) $id)->all()];
+
+        try {
+            return $callback();
+        } finally {
+            self::$departmentsOf = $previous;
+        }
+    }
+
     public static function actor(): mixed
     {
         return request()->user() ?? auth()->user();
@@ -53,7 +79,7 @@ final class TicketVisibility
             return true;
         }
         if (config('escalated.visibility', 'all') === 'department'
-            && ($ticket->department_id === null || ! self::departments($user)->where('department_id', $ticket->department_id)->exists())) {
+            && ($ticket->department_id === null || ! self::isMember($user, $ticket->department_id))) {
             return false;
         }
         if (config('escalated.accounts.scope_agents', false)) {
@@ -64,6 +90,15 @@ final class TicketVisibility
         }
 
         return true;
+    }
+
+    private static function isMember(mixed $user, int|string $departmentId): bool
+    {
+        if (self::$departmentsOf !== null && self::$departmentsOf[0] === (string) $user->getKey()) {
+            return in_array((string) $departmentId, self::$departmentsOf[1], true);
+        }
+
+        return self::departments($user)->where('department_id', $departmentId)->exists();
     }
 
     private static function departments(mixed $user): QueryBuilder
