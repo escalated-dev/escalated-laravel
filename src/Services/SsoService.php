@@ -365,6 +365,10 @@ class SsoService
      */
     public function samlRequestId(string $samlResponse): ?string
     {
+        if (! $this->samlAvailable()) {
+            throw new SsoException(self::SAML_INSTALL);
+        }
+
         return $this->samlInResponseTo((string) base64_decode($samlResponse, true));
     }
 
