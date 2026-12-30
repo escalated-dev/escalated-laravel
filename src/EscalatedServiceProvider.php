@@ -710,11 +710,12 @@ class EscalatedServiceProvider extends ServiceProvider
             // Like the chat routes: not before the second factor, nor without
             // ticket.view. The two-factor pages carry these props too.
             if ($user && $data['is_agent'] && ($data['chat_enabled'] ?? false)
-                && RequireTwoFactor::pending(request(), $user) === null
-                && CheckPermission::allows($user->getKey(), 'ticket.view')) {
+                && array_intersect(['*', 'ticket.view'], $data['permissions']) !== []) {
                 try {
-                    $data['active_chats'] = AgentChats::active($user);
-                    $data['chat_queue'] = AgentChats::waiting();
+                    if (RequireTwoFactor::pending(request(), $user) === null) {
+                        $data['active_chats'] = AgentChats::active($user);
+                        $data['chat_queue'] = AgentChats::waiting();
+                    }
                 } catch (\Throwable) {
                     // The chat sessions table may not exist yet
                 }

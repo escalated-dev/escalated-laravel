@@ -101,6 +101,20 @@ it('keeps an opt-out when a list is imported in another letter case', function (
         ->and(NewsletterListMember::where('list_id', $list->id)->pluck('contact_id')->all())->toBe([$contact->id]);
 });
 
+it('finds an opted-out contact stored in mixed case', function () {
+    config(['escalated.enable_newsletters' => true]);
+    (fn () => $this->registerNewsletterRoutes())->call(app()->getProvider(EscalatedServiceProvider::class));
+    $stored = Contact::create(['email' => 'Jane@Example.com', 'marketing_opt_out_at' => now(), 'metadata' => []]);
+    $list = NewsletterList::create(['name' => 'L', 'kind' => 'static']);
+
+    $this->actingAs($this->createAdmin())->post("/admin/newsletters/lists/{$list->id}/import", [
+        'file' => UploadedFile::fake()->createWithContent('list.csv', "Jane@Example.com\njane@example.com\n"),
+    ])->assertRedirect();
+
+    expect(Contact::pluck('id')->all())->toBe([$stored->id])
+        ->and(NewsletterListMember::pluck('contact_id')->all())->toBe([$stored->id]);
+});
+
 it('needs the send permission to change what a scheduled newsletter reads', function (array $permissions, int $status) {
     config(['escalated.enable_newsletters' => true]);
     (fn () => $this->registerNewsletterRoutes())->call(app()->getProvider(EscalatedServiceProvider::class));

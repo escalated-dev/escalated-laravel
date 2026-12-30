@@ -51,7 +51,7 @@ foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $pre
     $register('agents.{agentId}', fn ($user, $agentId) => ! $isPresence() && $isUser($user, $agentId));
     // Exact match must precede the session wildcard ("queue" is not a session ID).
     $register('chat.queue', fn ($user) => ! $isPresence() && $mayViewTickets($user) && ! TicketVisibility::restricted($user));
-    $register('chat.{sessionId}', static function ($user, $sessionId) use ($isPresence, $isUser, $mayViewTickets) {
+    $register('chat.{sessionId}', static function ($user, $sessionId) use ($isPresence, $isAgent, $isUser, $mayViewTickets) {
         if ($isPresence() || ! ctype_digit((string) $sessionId) || ! ($session = ChatSession::find($sessionId))) {
             return false;
         }
@@ -60,7 +60,7 @@ foreach (['escalated' => false, 'escalated.tenants.{namespace}' => true] as $pre
             return false;
         }
 
-        if ($session->ticket && ! Gate::forUser($user)->allows('view', $session->ticket)) {
+        if ($isAgent($user) && $session->ticket && ! Gate::forUser($user)->allows('view', $session->ticket)) {
             return false;
         }
 

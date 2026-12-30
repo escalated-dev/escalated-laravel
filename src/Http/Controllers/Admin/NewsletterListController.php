@@ -127,8 +127,12 @@ class NewsletterListController extends Controller
             if (! $email) {
                 continue;
             }
-            // Finds the contact whatever the letter case, and with it any opt-out.
-            $contact = Contact::findOrCreateByEmail($email);
+            // An older contact may be stored in another letter case. One that
+            // opted out comes first, so the import never mails around it.
+            $contact = Contact::whereRaw('LOWER(email) = ?', [strtolower($email)])
+                ->orderByRaw('CASE WHEN marketing_opt_out_at IS NULL THEN 1 ELSE 0 END')
+                ->orderBy('id')
+                ->first() ?? Contact::findOrCreateByEmail($email);
             NewsletterListMember::firstOrCreate(
                 ['list_id' => $list->id, 'contact_id' => $contact->id],
                 ['added_by' => Auth::id()],
