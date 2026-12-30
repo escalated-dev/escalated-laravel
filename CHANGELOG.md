@@ -91,7 +91,7 @@ All notable changes to this project will be documented in this file.
 - Accounts whose emails differ only in letter case must be merged before those users can use SSO.
 - Mobile clients must send their token to read a private knowledge base.
 - Update `@escalated-dev/escalated` to 0.12.16 and republish its assets together with this version. Older ones do not ask for the code that turning two-factor off now needs.
-- Rebuild the route cache if you use one (`php artisan route:cache`).
+- Run the migrations (one new index on the attachments table), and rebuild the route cache if you use one (`php artisan route:cache`).
 - `escalated:poll-imap` needs a cache store with locks, and servers that poll the same mailbox must share it. It can now exit with a failure, and `--limit` must be at least 1.
 - Mobile registration and email changes need a cache store with locks.
 - Admins who are admitted only by the host's login must be in `agent_scope` to be assigned tickets and chats.
