@@ -79,6 +79,22 @@ it('checks the status the newsletter has when it is saved', function (string $st
     expect($newsletter->fresh()->subject)->toBe('Before')->and($newsletter->fresh()->status)->toBe($status);
 })->with([['scheduled', 403], ['sending', 422]]);
 
+it('does not delete a draft that starts sending meanwhile', function () {
+    $newsletter = ($this->newsletter)('draft');
+    $user = ($this->editor)('newsletters.manage');
+    $loaded = false;
+    Newsletter::retrieved(function (Newsletter $model) use (&$loaded) {
+        if (! $loaded) {
+            $loaded = true;
+            Newsletter::whereKey($model->id)->update(['status' => 'sending']);
+        }
+    });
+
+    $this->actingAs($user)->delete("/admin/newsletters/{$newsletter->id}")->assertUnprocessable();
+
+    expect($newsletter->fresh()?->status)->toBe('sending');
+});
+
 it('does not send a scheduled newsletter that was turned back into a draft', function () {
     $newsletter = ($this->newsletter)('scheduled');
     Newsletter::whereKey($newsletter->id)->update(['scheduled_at' => now()->subMinute()]);

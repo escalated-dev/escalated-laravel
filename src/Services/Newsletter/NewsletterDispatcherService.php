@@ -42,12 +42,18 @@ class NewsletterDispatcherService
                 // Taken one at a time, right before its mail: another run may
                 // have sent it, or the newsletter may have been paused, since
                 // the list was read.
+                // Overlapping runs share the rate, so its slot is taken first.
+                Cache::add($minuteKey, 0, now()->addMinutes(2));
+                if (Cache::increment($minuteKey) > $rateLimit) {
+                    break;
+                }
                 $claimed = $this->dueDeliveries()->whereKey($id)->update(['status' => 'queued', 'claimed_at' => now()]);
                 if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
+                    Cache::decrement($minuteKey);
+
                     continue;
                 }
 
-                Cache::put($minuteKey, ++$sentThisMinute, now()->addMinutes(2));
                 $this->dispatchOne($delivery);
             }
         }

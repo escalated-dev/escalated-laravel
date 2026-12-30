@@ -129,8 +129,12 @@ class NewsletterController extends Controller
 
     public function destroy(Newsletter $newsletter): mixed
     {
-        abort_unless($newsletter->status === 'draft', 422, 'Only drafts can be deleted');
-        $newsletter->delete();
+        // Read again and locked: it may have started sending since it was loaded.
+        Escalated::db()->transaction(function () use ($newsletter) {
+            $newsletter = Newsletter::whereKey($newsletter->getKey())->lockForUpdate()->firstOrFail();
+            abort_unless($newsletter->status === 'draft', 422, 'Only drafts can be deleted');
+            $newsletter->delete();
+        }, 3);
 
         return redirect('/admin/newsletters');
     }
