@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.28] - 2026-12-30
+
 ### Security
 
 - With roles and permissions on, a staff reply sent by email needs `reply.create`, and a `#note` needs `reply.create_internal`, as in the panel.
