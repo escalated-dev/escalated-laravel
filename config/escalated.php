@@ -419,6 +419,14 @@ return [
         'replies_per_minute' => 30,
     ],
 
+    // Per-user limits on the signed-in customer portal: new tickets, and
+    // replies. Over the limit: 429 with Retry-After.
+    'customer_rate_limits' => [
+        'enabled' => (bool) env('ESCALATED_CUSTOMER_RATE_LIMITS_ENABLED', true),
+        'tickets_per_minute' => 10,
+        'replies_per_minute' => 30,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Storage (Attachments)
@@ -623,7 +631,9 @@ return [
     |
     | `public_key_path` is the key `escalated:plugin:install` verifies artifact
     | signatures with. When it is set, an artifact without a valid signature is
-    | refused. Without one, verification is skipped with a warning.
+    | refused, and so are uploads in the admin panel and `escalated:plugin
+    | install`, which carry no signature. Without one, verification is
+    | skipped with a warning.
     |
     | `version` is sent as the `X-Escalated-Version` header. `null` sends the
     | built-in default.

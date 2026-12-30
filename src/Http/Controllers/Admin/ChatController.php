@@ -30,7 +30,9 @@ class ChatController extends Controller
             ->forAgent($request->user()->id)
             ->with(['ticket', 'agent'])
             ->latest('started_at')
-            ->get();
+            ->get()
+            ->filter(fn (ChatSession $session) => ! $session->ticket || $this->canViewTicket($session->ticket))
+            ->values();
 
         return response()->json(['sessions' => $sessions]);
     }
@@ -43,7 +45,9 @@ class ChatController extends Controller
         $sessions = ChatSession::waiting()
             ->with(['ticket'])
             ->oldest('started_at')
-            ->get();
+            ->get()
+            ->filter(fn (ChatSession $session) => ! $session->ticket || $this->canViewTicket($session->ticket))
+            ->values();
 
         return response()->json(['sessions' => $sessions]);
     }
@@ -53,6 +57,8 @@ class ChatController extends Controller
      */
     public function accept(ChatSession $session, Request $request): JsonResponse
     {
+        $this->authorizeChat($session);
+
         if (! $this->chatSessionService->acceptChat($session, $request->user()->id)) {
             return response()->json(['message' => 'Chat is not in the queue.'], 422);
         }
@@ -65,6 +71,8 @@ class ChatController extends Controller
      */
     public function end(ChatSession $session, Request $request): JsonResponse
     {
+        $this->authorizeChat($session);
+
         if ($session->status === ChatSessionStatus::Ended) {
             return response()->json(['message' => 'Chat is already ended.'], 422);
         }
@@ -79,6 +87,8 @@ class ChatController extends Controller
      */
     public function transfer(ChatSession $session, Request $request): JsonResponse
     {
+        $this->authorizeChat($session);
+
         $validated = $request->validate([
             'agent_id' => ['nullable', 'integer'],
             'department_id' => ['nullable', 'integer'],
@@ -147,6 +157,14 @@ class ChatController extends Controller
         return response()->json(['message' => 'Message sent.', 'reply_id' => $reply->id]);
     }
 
+    /** Running a chat needs the same ability as answering its ticket. */
+    protected function authorizeChat(ChatSession $session): void
+    {
+        if ($session->ticket) {
+            $this->authorizeTicket('reply', $session->ticket);
+        }
+    }
+
     /** The ticket ability a chat message needs: a note's or a reply's. */
     protected function messageAbility(Request $request): string
     {
@@ -158,6 +176,7 @@ class ChatController extends Controller
      */
     public function typing(ChatSession $session, Request $request): JsonResponse
     {
+        $this->authorizeChat($session);
         $this->chatSessionService->updateTyping($session, true, $request->user()?->name);
 
         return response()->json(['message' => 'Typing updated.']);

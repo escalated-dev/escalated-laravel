@@ -14,7 +14,7 @@ use Illuminate\Support\Facades\Route;
 Route::middleware([KeepBrowserSession::class, 'web', EnsureFeatureEnabled::class.':sso'])
     ->prefix(config('escalated.routes.prefix', 'support').'/sso')
     ->group(function () {
-        Route::get('/login', [SsoController::class, 'login'])->name('escalated.sso.login');
+        Route::get('/login', [SsoController::class, 'login'])->middleware('throttle:escalated-sso-login')->name('escalated.sso.login');
         Route::get('/saml/metadata', [SsoController::class, 'metadata'])->name('escalated.sso.saml.metadata');
 
         // The IdP posts here cross-site, so there is no CSRF token to check;

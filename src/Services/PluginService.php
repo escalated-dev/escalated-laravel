@@ -10,7 +10,6 @@ use Escalated\Laravel\Models\Plugin;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use ZipArchive;
 
 class PluginService
@@ -390,13 +389,14 @@ class PluginService
     public function uploadPlugin($file): array
     {
         app(TenantContext::class)->assertPlatformAdmin(request()->user());
+        // An uploaded archive carries no signature to check.
+        if (config('escalated.marketplace.public_key_path')) {
+            throw new \RuntimeException('Plugin uploads are off while a marketplace public key is configured. Use php artisan escalated:plugin:install.');
+        }
+
         $zip = new ZipArchive;
-        $tempPath = storage_path('app/temp/'.$file->getClientOriginalName());
 
-        // Save uploaded file temporarily
-        $file->storeAs('temp', $file->getClientOriginalName());
-
-        if ($zip->open($tempPath) !== true) {
+        if ($zip->open($file->getRealPath()) !== true) {
             throw new \Exception('Failed to open ZIP file');
         }
 
@@ -424,6 +424,11 @@ class PluginService
                 $zip->close();
                 throw new \RuntimeException('Plugin ZIP contains unsafe path: '.$entryName);
             }
+            // Another folder would land in, or overwrite, another plugin.
+            if (! str_starts_with($entryName, $rootFolder.'/')) {
+                $zip->close();
+                throw new \RuntimeException('Plugin ZIP must contain a single folder; found: '.$entryName);
+            }
         }
 
         // Extract to plugins directory
@@ -436,9 +441,6 @@ class PluginService
 
         $zip->extractTo($this->pluginsPath);
         $zip->close();
-
-        // Clean up temp file
-        Storage::delete('temp/'.$file->getClientOriginalName());
 
         // Validate plugin.json exists
         $manifestPath = $extractPath.'/plugin.json';

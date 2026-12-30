@@ -71,7 +71,7 @@ address shape is handled here and never opens a ticket. In order:
 | The user it names exists | `unknown_user` | no |
 | The ticket it names exists | `ticket_not_found` | yes |
 | `From` equals the user's stored email (case-insensitive) | `sender_mismatch` | yes |
-| The user passes the agent or admin gate and may reply to the ticket (department visibility and account scoping apply) | `no_access` | yes |
+| The user passes the agent or admin gate and may reply to the ticket (department visibility and account scoping apply; with roles and permissions on, a reply needs `reply.create` and a `#note` needs `reply.create_internal`) | `no_access` | yes |
 | The `From` domain is in `allowed_domains`, when the list is set | `domain_not_allowed` | yes |
 | Sender authentication passes, when `require_authentication` is on | `not_authenticated`, or `authentication_not_configured` for header results with no trusted authserv-id set | yes |
 | Text is left after the quoted history is cut | `empty_body` | yes |

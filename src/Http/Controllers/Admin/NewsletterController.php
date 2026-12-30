@@ -4,7 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
-use Escalated\Laravel\Http\Middleware\CheckPermission;
+use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
@@ -21,20 +21,9 @@ use Illuminate\Validation\Rule;
 
 class NewsletterController extends Controller
 {
-    public function __construct(protected EscalatedUiRenderer $ui) {}
+    use GuardsNewsletterSending;
 
-    /**
-     * Gate send-class actions behind the newsletters.send permission.
-     * (newsletters.manage is enforced on the whole admin route group.)
-     */
-    private function requireSendPermission(): void
-    {
-        abort_unless(
-            CheckPermission::allows(Auth::id(), 'newsletters.send'),
-            403,
-            'You do not have the required permission: newsletters.send'
-        );
-    }
+    public function __construct(protected EscalatedUiRenderer $ui) {}
 
     private function requireEditable(Newsletter $newsletter): void
     {

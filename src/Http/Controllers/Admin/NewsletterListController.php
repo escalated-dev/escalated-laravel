@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Models\Newsletter\NewsletterListMember;
@@ -15,6 +16,8 @@ use Illuminate\Validation\Rule;
 
 class NewsletterListController extends Controller
 {
+    use GuardsNewsletterSending;
+
     public function __construct(protected EscalatedUiRenderer $ui) {}
 
     public function index(): mixed
@@ -74,6 +77,9 @@ class NewsletterListController extends Controller
             'description' => 'nullable|string',
             'filter_json' => 'nullable|array',
         ]);
+        if (array_key_exists('filter_json', $data)) {
+            $this->authorizeListChange($list);
+        }
         $list->update($data);
 
         return redirect("/admin/newsletters/lists/{$list->id}");
@@ -81,6 +87,7 @@ class NewsletterListController extends Controller
 
     public function destroy(NewsletterList $list): mixed
     {
+        $this->authorizeListChange($list);
         $list->delete();
 
         return redirect('/admin/newsletters/lists');
@@ -89,6 +96,7 @@ class NewsletterListController extends Controller
     public function addMember(NewsletterList $list, Request $request): mixed
     {
         abort_unless($list->kind === 'static', 422, 'Dynamic lists are filter-driven');
+        $this->authorizeListChange($list);
         $data = $request->validate(['contact_id' => ['required', 'integer', Rule::exists(Contact::class, 'id')]]);
         NewsletterListMember::firstOrCreate(
             ['list_id' => $list->id, 'contact_id' => $data['contact_id']],
@@ -101,6 +109,7 @@ class NewsletterListController extends Controller
     public function removeMember(NewsletterList $list, int $contactId): mixed
     {
         abort_unless($list->kind === 'static', 422, 'Dynamic lists are filter-driven');
+        $this->authorizeListChange($list);
         NewsletterListMember::where(['list_id' => $list->id, 'contact_id' => $contactId])->delete();
 
         return redirect("/admin/newsletters/lists/{$list->id}");
@@ -109,6 +118,7 @@ class NewsletterListController extends Controller
     public function importCsv(NewsletterList $list, Request $request): mixed
     {
         abort_unless($list->kind === 'static', 422);
+        $this->authorizeListChange($list);
         $request->validate(['file' => 'required|file|mimes:csv,txt']);
         $handle = fopen($request->file('file')->getRealPath(), 'r');
         $imported = 0;
@@ -117,7 +127,8 @@ class NewsletterListController extends Controller
             if (! $email) {
                 continue;
             }
-            $contact = Contact::firstOrCreate(['email' => $email]);
+            // Finds the contact whatever the letter case, and with it any opt-out.
+            $contact = Contact::findOrCreateByEmail($email);
             NewsletterListMember::firstOrCreate(
                 ['list_id' => $list->id, 'contact_id' => $contact->id],
                 ['added_by' => Auth::id()],
