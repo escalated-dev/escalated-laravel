@@ -32,15 +32,16 @@ trait GuardsNewsletterSending
     /**
      * Change a list. A scheduled newsletter's recipients are read from its list
      * when it is due. The row lock keeps one from being scheduled in between
-     * (see lockNewsletterSources).
+     * (see lockNewsletterSources). The change gets the list as read under the
+     * lock, anew on each try.
      */
     protected function changeList(NewsletterList $list, Closure $change): mixed
     {
         return Escalated::db()->transaction(function () use ($list, $change) {
-            NewsletterList::whereKey($list->getKey())->lockForUpdate()->firstOrFail();
-            $this->authorizeListChange($list);
+            $locked = NewsletterList::whereKey($list->getKey())->lockForUpdate()->firstOrFail();
+            $this->authorizeListChange($locked);
 
-            return $change();
+            return $change($locked);
         }, self::ATTEMPTS);
     }
 
@@ -48,10 +49,10 @@ trait GuardsNewsletterSending
     protected function changeTemplate(NewsletterTemplate $template, Closure $change): mixed
     {
         return Escalated::db()->transaction(function () use ($template, $change) {
-            NewsletterTemplate::whereKey($template->getKey())->lockForUpdate()->firstOrFail();
-            $this->authorizeTemplateChange($template);
+            $locked = NewsletterTemplate::whereKey($template->getKey())->lockForUpdate()->firstOrFail();
+            $this->authorizeTemplateChange($locked);
 
-            return $change();
+            return $change($locked);
         }, self::ATTEMPTS);
     }
 

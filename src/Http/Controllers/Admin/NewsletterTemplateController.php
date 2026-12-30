@@ -47,14 +47,14 @@ class NewsletterTemplateController extends Controller
     public function update(NewsletterTemplate $template, Request $request): mixed
     {
         $data = $this->validateForm($request);
-        $this->changeTemplate($template, fn () => $template->update($data));
+        $this->changeTemplate($template, fn (NewsletterTemplate $template) => $template->update($data));
 
         return redirect("/admin/newsletters/templates/{$template->id}");
     }
 
     public function destroy(NewsletterTemplate $template): mixed
     {
-        $this->changeTemplate($template, fn () => $template->delete());
+        $this->changeTemplate($template, fn (NewsletterTemplate $template) => $template->delete());
 
         return redirect('/admin/newsletters/templates');
     }

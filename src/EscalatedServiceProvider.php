@@ -200,8 +200,10 @@ class EscalatedServiceProvider extends ServiceProvider
         RateLimiter::for('escalated-two-factor', fn ($request) => Limit::perMinute(5)
             ->by('escalated-two-factor:'.($request->user()?->getAuthIdentifier() ?? ClientAddress::key($request->ip()))));
         // Starting a SAML sign-in stores a row; generous for an office behind one address.
-        RateLimiter::for('escalated-sso-login', fn ($request) => Limit::perMinute(120)
-            ->by('escalated-sso-login:'.ClientAddress::key($request->ip())));
+        // It runs before the feature check, so off means no limit and a plain 404.
+        RateLimiter::for('escalated-sso-login', fn ($request) => AccessFeatures::sso()
+            ? Limit::perMinute(120)->by('escalated-sso-login:'.ClientAddress::key($request->ip()))
+            : Limit::none());
         foreach (['tickets' => 10, 'replies' => 30] as $purpose => $default) {
             RateLimiter::for('escalated-customer-'.$purpose, fn ($request) => config('escalated.customer_rate_limits.enabled', true)
                 ? Limit::perMinute(max(1, (int) config("escalated.customer_rate_limits.{$purpose}_per_minute", $default)))

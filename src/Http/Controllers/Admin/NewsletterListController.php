@@ -11,13 +11,16 @@ use Escalated\Laravel\Models\Newsletter\NewsletterListMember;
 use Escalated\Laravel\Services\Newsletter\ContactSegmentResolver;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class NewsletterListController extends Controller
 {
     use GuardsNewsletterSending;
+
+    /** What an import reads of the contacts it matches. */
+    private const MATCHED = ['id', 'email', 'marketing_opt_out_at'];
 
     public function __construct(protected EscalatedUiRenderer $ui) {}
 
@@ -79,7 +82,7 @@ class NewsletterListController extends Controller
             'filter_json' => 'nullable|array',
         ]);
         array_key_exists('filter_json', $data)
-            ? $this->changeList($list, fn () => $list->update($data))
+            ? $this->changeList($list, fn (NewsletterList $list) => $list->update($data))
             : $list->update($data);
 
         return redirect("/admin/newsletters/lists/{$list->id}");
@@ -87,7 +90,7 @@ class NewsletterListController extends Controller
 
     public function destroy(NewsletterList $list): mixed
     {
-        $this->changeList($list, fn () => $list->delete());
+        $this->changeList($list, fn (NewsletterList $list) => $list->delete());
 
         return redirect('/admin/newsletters/lists');
     }
@@ -122,6 +125,10 @@ class NewsletterListController extends Controller
             rewind($handle); // it may be a retry
             $imported = 0;
             $batch = [];
+            // Contacts not stored in lower case, from before addresses were
+            // normalised. Read once, as no index serves it.
+            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->get(self::MATCHED)->toBase()
+                ->groupBy(fn (Contact $contact) => strtolower($contact->email));
             while (($row = fgetcsv($handle)) !== false) {
                 $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
                 if (! $email) {
@@ -130,12 +137,12 @@ class NewsletterListController extends Controller
                 $imported++;
                 $batch[strtolower($email)] = true;
                 if (count($batch) === 500) {
-                    $this->addByEmail($list, array_map(strval(...), array_keys($batch)));
+                    $this->addByEmail($list, array_map(strval(...), array_keys($batch)), $mixedCase);
                     $batch = [];
                 }
             }
             if ($batch) {
-                $this->addByEmail($list, array_map(strval(...), array_keys($batch)));
+                $this->addByEmail($list, array_map(strval(...), array_keys($batch)), $mixedCase);
             }
 
             return $imported;
@@ -145,14 +152,18 @@ class NewsletterListController extends Controller
         return redirect("/admin/newsletters/lists/{$list->id}")->with('status', "Imported {$imported} contacts");
     }
 
-    /** @param  list<string>  $emails  in lower case */
-    private function addByEmail(NewsletterList $list, array $emails): void
+    /**
+     * @param  list<string>  $emails  in lower case
+     * @param  Collection<string, Collection<int, Contact>>  $mixedCase  other contacts, by address in lower case
+     */
+    private function addByEmail(NewsletterList $list, array $emails, Collection $mixedCase): void
     {
         // An older contact may be stored in another letter case, or several may
         // share an address that way. One that opted out wins, so an import
         // never mails around it; then one already on the list, so nobody is
         // mailed twice; then the oldest.
-        $found = Contact::whereIn(DB::raw('LOWER(email)'), $emails)->orderBy('id')->get(['id', 'email', 'marketing_opt_out_at']);
+        $found = Contact::whereIn('email', $emails)->get(self::MATCHED)
+            ->concat($mixedCase->only($emails)->flatten(1))->unique('id')->sortBy('id');
         $members = NewsletterListMember::where('list_id', $list->id)
             ->whereIn('contact_id', $found->modelKeys())->pluck('contact_id')->flip();
         $contacts = $found

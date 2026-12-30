@@ -7,6 +7,7 @@
  */
 
 use Escalated\Laravel\EscalatedServiceProvider;
+use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
 use Escalated\Laravel\Models\ChatSession;
@@ -320,4 +321,30 @@ describe('plugin uploads', function () {
         $this->get(route('escalated.admin.plugins.index'))->assertInertia(fn ($page) => $page->where('can_upload', false));
         $this->artisan('escalated:plugin', ['action' => 'install', 'query' => 'demo'])->assertFailed();
     });
+});
+
+it('answers 404 on the single sign-on route, however often it is asked, while the feature is off', function () {
+    config(['escalated.access.sso' => false]);
+
+    $statuses = collect(range(1, 125))->map(fn () => $this->get('/support/sso/login')->getStatusCode())->unique()->values()->all();
+
+    expect($statuses)->toBe([404]);
+});
+
+it('changes a newsletter list as read under the lock, not as loaded before', function () {
+    $this->actingAs($this->createAdmin());
+    $list = NewsletterList::create(['name' => 'Before', 'kind' => 'static']);
+    $guard = new class
+    {
+        use GuardsNewsletterSending {
+            changeList as public;
+        }
+    };
+    // As after a try whose commit failed: the model believes it is saved.
+    $list->name = 'After';
+    $list->syncOriginal();
+
+    $guard->changeList($list, fn (NewsletterList $locked) => $locked->update(['name' => 'After']));
+
+    expect($list->fresh()->name)->toBe('After');
 });

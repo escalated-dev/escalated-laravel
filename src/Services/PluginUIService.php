@@ -329,7 +329,7 @@ class PluginUIService
             }
 
             foreach ((array) ($manifest['widgets'] ?? []) as $widget) {
-                if (empty($widget['component']) || ! $isStaff || ! $allows($widget['capability'] ?? null)) {
+                if (empty($widget['component']) || ! $reaches($widget['section'] ?? $widget['target'] ?? 'agent') || ! $allows($widget['capability'] ?? null)) {
                     continue;
                 }
                 $dashboardWidgets[] = [
