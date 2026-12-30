@@ -157,8 +157,8 @@ Check with `composer show onelogin/php-saml` and restart long-running workers
 after deploying.
 
 The toolkit requires phpseclib 3 through its XML library. An application that
-requires phpseclib 4, or runs PHP 8.2, uses 1.9.26.1 instead: the same code as
-1.9.27 with the toolkit optional. `composer why-not
+requires phpseclib 4, or runs PHP 8.2, uses 1.9.27.1 instead: the same code as
+1.9.28 with the toolkit optional. `composer why-not
 escalated-dev/escalated-laravel` shows the conflict.
 
 If the toolkit is missing, SAML sign-in and callbacks are refused and metadata
