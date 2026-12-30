@@ -520,3 +520,18 @@ it('does not take a failure while updating a setting for another request creatin
         ->toThrow(UniqueConstraintViolationException::class)
         ->and(EscalatedSettings::query()->where('key', 'imap_mailbox')->value('value'))->toBe('Old');
 });
+
+it('keeps secrets out of the session on every page that takes them', function (string $route, array $input, string $secret) {
+    config(['escalated.access.sso' => true]);
+
+    $this->actingAs($this->admin)->post(route($route), $input)->assertSessionHasErrors();
+
+    expect(session('_old_input'))->toHaveKey(array_key_first($input))
+        ->and(json_encode(session()->all()))->not->toContain($secret);
+})->with([
+    'JWT secret' => ['escalated.admin.settings.sso.update', ['sso_provider' => 'jwt', 'sso_url' => 'no-url', 'sso_jwt_secret' => 'typed-secret'], 'typed-secret'],
+    'OAuth secret' => ['escalated.admin.settings.sso.update', ['sso_provider' => 'oauth', 'sso_oauth_client_secret' => 'typed-secret'], 'typed-secret'],
+    'AI key' => ['escalated.admin.settings.ai.connections.store', ['name' => 'A', 'driver' => 'none', 'api_key' => 'typed-secret'], 'typed-secret'],
+    'AI test' => ['escalated.admin.settings.ai.test', ['driver' => 'none', 'api_key' => 'typed-secret'], 'typed-secret'],
+    'webhook secret' => ['escalated.admin.webhooks.store', ['url' => 'no-url', 'secret' => 'typed-secret'], 'typed-secret'],
+]);

@@ -802,15 +802,22 @@ class WorkflowEngine
                 'status' => $this->systemActions()->changeStatus($ticket, $actionValue, $context),
                 'priority' => $this->systemActions()->changePriority($ticket, $actionValue, $context),
                 'assign' => $this->systemActions()->assign($ticket, $actionValue, $context),
-                'tags' => $ticket->tags()->syncWithoutDetaching(
-                    Tag::whereIn('name', (array) $actionValue)->pluck('id')->toArray()
-                ),
+                'tags' => $ticket->tags()->syncWithoutDetaching($this->macroTagIds((array) $actionValue)),
                 'department' => $this->systemActions()->changeDepartment($ticket, $actionValue, $context),
                 default => null,
             };
 
             $ticket->refresh();
         }
+    }
+
+    /** The macro form stores tag ids. Macros made for workflows may hold tag names, also numeric ones. */
+    private function macroTagIds(array $values): array
+    {
+        $values = collect($values)->map(fn ($value) => (string) $value);
+        $ids = Tag::whereKey($values->filter(fn ($value) => (string) (int) $value === $value)->values()->all())->pluck('id');
+
+        return $ids->merge(Tag::whereIn('name', $values->diff($ids)->values()->all())->pluck('id'))->all();
     }
 
     protected function actionCloseTicket(Ticket $ticket): void

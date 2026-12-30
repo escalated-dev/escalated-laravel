@@ -33,8 +33,14 @@ class TicketMergeController extends Controller
                 ->orWhere('subject', 'like', "%{$term}%");
         })
             ->whereNull('merged_into_id')
-            ->limit(10)
-            ->get(['id', 'reference', 'subject', 'status', 'created_at']);
+            ->lazyByIdDesc(100)
+            // Looks past tickets the user may not view, but not without end.
+            ->take(2000)
+            ->filter(fn (Ticket $ticket) => $this->canViewTicket($ticket))
+            ->take(10)
+            ->map(fn (Ticket $ticket) => $ticket->setAppends([])->only(['id', 'reference', 'subject', 'status', 'created_at']))
+            ->values()
+            ->all();
 
         return response()->json(['tickets' => $tickets]);
     }
@@ -51,6 +57,7 @@ class TicketMergeController extends Controller
         $target = Ticket::where('reference', $request->input('target_reference'))
             ->whereNull('merged_into_id')
             ->firstOrFail();
+        abort_unless($this->canViewTicket($target), 404);
 
         if ($target->id === $ticket->id) {
             return back()->with('error', 'Cannot merge a ticket into itself.');

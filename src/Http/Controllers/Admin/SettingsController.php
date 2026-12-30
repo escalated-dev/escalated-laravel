@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Controllers\Concerns\KeepsSecretsOutOfSession;
 use Escalated\Laravel\Models\EscalatedSettings;
 use Escalated\Laravel\Support\InboundEmailSettings;
 use Escalated\Laravel\Support\RecurringCommands;
@@ -16,6 +17,8 @@ use Illuminate\Validation\ValidationException;
 
 class SettingsController extends Controller
 {
+    use KeepsSecretsOutOfSession;
+
     /** Settings shown masked, never sent back or kept in the session. */
     private const SENSITIVE_KEYS = ['mailgun_signing_key', 'postmark_inbound_token', 'imap_password'];
 
@@ -144,18 +147,7 @@ class SettingsController extends Controller
 
     public function update(Request $request)
     {
-        try {
-            return $this->save($request);
-        } catch (ValidationException $e) {
-            // Refused input is kept in the session to fill the form in again.
-            // Secrets must not be.
-            foreach (self::SENSITIVE_KEYS as $key) {
-                $request->query->remove($key);
-                $request->offsetUnset($key);
-            }
-
-            throw $e;
-        }
+        return $this->withoutKeeping(self::SENSITIVE_KEYS, $request, fn () => $this->save($request));
     }
 
     protected function save(Request $request)

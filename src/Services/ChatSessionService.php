@@ -235,6 +235,9 @@ class ChatSessionService
         [$ticket, $ticketChanged, $fromAgentId] = Escalated::db()->transaction(function () use ($session, $ticketUpdates, $sessionUpdates, $toAgentId, $toDepartmentId) {
             [$ticket, $current] = $session->lockWithTicket();
             $this->ensureSaved($ticket && $current);
+            if ($current->status === ChatSessionStatus::Ended) {
+                throw ValidationException::withMessages(['session' => 'Chat has ended.']);
+            }
             $fromAgentId = $current->agent_id;
 
             if ($toAgentId) {

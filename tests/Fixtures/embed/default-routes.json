@@ -2944,7 +2944,8 @@
             "auth",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureFeatureEnabled:two_factor",
             "Escalated\\Laravel\\Http\\Middleware\\EnsureIsStaff",
-            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor"
+            "Escalated\\Laravel\\Http\\Middleware\\RequireTwoFactor",
+            "throttle:escalated-two-factor"
         ]
     },
     "escalated.admin.two-factor.index": {

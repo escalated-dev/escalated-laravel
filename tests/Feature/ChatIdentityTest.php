@@ -128,3 +128,18 @@ it('records the opening message as the requester\'s under guest_policy_mode gues
         ->and($messages[0]['author']['name'])->toBe('Vera')
         ->and($ticket->chat_messages[0]['is_agent'])->toBeFalse();
 });
+
+it('does not show automated lines as the visitor\'s', function () {
+    Event::fake([ChatMessage::class]);
+    [$ticket, $session] = chatWithRequester($this->createTestUser(['email' => 'customer@example.com']), ['guest_name' => 'Casey']);
+    $token = $this->guestToken($ticket, 'chat');
+    $session->update(['customer_session_id' => hash('sha256', $token)]);
+
+    Reply::create(['ticket_id' => $ticket->id, 'body' => 'Typed by the visitor']);
+    Reply::create(['ticket_id' => $ticket->id, 'body' => 'Sent by a workflow', 'metadata' => ['workflow_id' => 1]]);
+
+    $messages = collect($this->getJson("/support/widget/chat/{$token}/messages")->assertOk()->json('messages'))->keyBy('body');
+
+    expect($messages['Typed by the visitor'])->toMatchArray(['is_agent' => false, 'author' => ['name' => 'Casey']])
+        ->and($messages['Sent by a workflow'])->toMatchArray(['is_agent' => true, 'author' => ['name' => 'Support']]);
+});

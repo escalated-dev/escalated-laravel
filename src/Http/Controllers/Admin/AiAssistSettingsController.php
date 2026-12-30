@@ -4,6 +4,7 @@ namespace Escalated\Laravel\Http\Controllers\Admin;
 
 use Escalated\Laravel\Contracts\EscalatedUiRenderer;
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Controllers\Concerns\KeepsSecretsOutOfSession;
 use Escalated\Laravel\Models\AiConnection;
 use Escalated\Laravel\Models\AiRequest;
 use Escalated\Laravel\Services\Ai\AiDrivers;
@@ -26,6 +27,8 @@ use Illuminate\Validation\ValidationException;
  */
 class AiAssistSettingsController extends Controller
 {
+    use KeepsSecretsOutOfSession;
+
     public const USAGE_LIMIT = 100;
 
     protected const KEY_AGAIN = 'Enter the API key again when you change the server it is sent to.';
@@ -90,7 +93,7 @@ class AiAssistSettingsController extends Controller
 
     public function storeConnection(Request $request): RedirectResponse
     {
-        $data = $this->validateConnection($request);
+        $data = $this->withoutKeeping(['api_key'], $request, fn () => $this->validateConnection($request));
         $connection = new AiConnection($data);
         $connection->api_key = $this->keyFrom($request) ?: null;
         $connection->save();
@@ -99,6 +102,11 @@ class AiAssistSettingsController extends Controller
     }
 
     public function updateConnection(AiConnection $connection, Request $request): RedirectResponse
+    {
+        return $this->withoutKeeping(['api_key'], $request, fn () => $this->saveConnection($connection, $request));
+    }
+
+    protected function saveConnection(AiConnection $connection, Request $request): RedirectResponse
     {
         $savedBaseUrl = $connection->base_url;
         $connection->fill($this->validateConnection($request));
@@ -133,7 +141,7 @@ class AiAssistSettingsController extends Controller
      */
     public function test(Request $request): JsonResponse
     {
-        $connection = $this->connectionFromRequest($request, requireModel: true);
+        $connection = $this->withoutKeeping(['api_key'], $request, fn () => $this->connectionFromRequest($request, requireModel: true));
         $started = hrtime(true);
 
         try {
@@ -158,7 +166,7 @@ class AiAssistSettingsController extends Controller
     /** GET {base}/models, for the "Fetch models" button. */
     public function models(Request $request): JsonResponse
     {
-        $connection = $this->connectionFromRequest($request, requireModel: false);
+        $connection = $this->withoutKeeping(['api_key'], $request, fn () => $this->connectionFromRequest($request, requireModel: false));
 
         try {
             return response()->json(['models' => $this->drivers->for($connection)->models($connection)]);

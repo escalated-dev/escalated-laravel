@@ -11,9 +11,12 @@ use Escalated\Laravel\Events\ChatTransferred;
 use Escalated\Laravel\Events\ChatTyping;
 use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\Department;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Services\ChatSessionService;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Validation\ValidationException;
 
 beforeEach(function () {
     Event::fake([
@@ -134,4 +137,26 @@ it('transfers a chat only to staff', function () {
         ->assertJsonValidationErrors('agent_id');
 
     expect($ticket->fresh()->assigned_to)->toBeNull();
+});
+
+it('does not transfer a chat that has ended', function () {
+    $admin = $this->createAdmin(['is_agent' => true]);
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Resolved, 'channel' => 'chat']);
+    $session = ChatSession::factory()->create(['ticket_id' => $ticket->id, 'status' => ChatSessionStatus::Ended]);
+
+    $this->actingAs($admin)->postJson("/support/admin/chat/{$session->id}/transfer", ['agent_id' => $admin->id])
+        ->assertUnprocessable()->assertJsonPath('message', 'Chat has ended.');
+
+    Event::assertNotDispatched(ChatTransferred::class);
+});
+
+it('does not transfer a chat that ends after it was read', function () {
+    $ticket = Ticket::factory()->create(['status' => TicketStatus::Live, 'channel' => 'chat']);
+    $stale = ChatSession::factory()->waiting()->create(['ticket_id' => $ticket->id]);
+    ChatSession::findOrFail($stale->id)->update(['status' => ChatSessionStatus::Ended]);
+
+    expect(fn () => app(ChatSessionService::class)->transferChat($stale, null, Department::factory()->create()->id))
+        ->toThrow(ValidationException::class, 'Chat has ended.')
+        ->and($stale->fresh()->status)->toBe(ChatSessionStatus::Ended);
+    Event::assertNotDispatched(ChatTransferred::class);
 });

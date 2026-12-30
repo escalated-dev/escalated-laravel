@@ -173,7 +173,7 @@ class WidgetChatController extends Controller
                 return [
                     'id' => $reply->id, 'body' => $reply->body,
                     'is_agent' => $isAgent,
-                    'author' => ['name' => $isAgent ? $reply->author?->name : ($session->ticket->guest_name ?? $reply->author?->name)],
+                    'author' => ['name' => $isAgent ? ($reply->author?->name ?? 'Support') : ($session->ticket->guest_name ?? $reply->author?->name)],
                     'created_at' => $reply->created_at->toIso8601String(),
                 ];
             });

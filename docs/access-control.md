@@ -105,7 +105,9 @@ With `ESCALATED_TWO_FACTOR=true`:
 - **Enrolment.** Every staff user (agents too, not only admins) can set up
   TOTP at `{prefix}/admin/settings/two-factor` (`Admin/Settings/TwoFactor`):
   `setup` issues a 160-bit secret, an `otpauth://` URI and eight recovery
-  codes; `confirm` takes a 6-digit code; `disable` removes the enrolment.
+  codes; `confirm` takes a 6-digit code; `disable` takes a `code` or
+  `recovery_code` and removes the enrolment. An unfinished setup is removed
+  without one.
   Secrets and recovery codes are stored encrypted. TOTP is RFC 6238 (SHA-1,
   6 digits, 30 s) via `pragmarx/google2fa`, accepting one step of clock drift.
 - **Challenge.** Escalated does not own your login form. After the host signs
@@ -123,7 +125,7 @@ With `ESCALATED_TWO_FACTOR=true`:
   mark, so each new login is challenged. The mark is tied to the user ID.
 - A code works once, also for requests at the same moment: its time step is recorded and that step or any earlier
   one is refused. Recovery codes are removed when used.
-- The challenge is throttled to 5 attempts a minute per user.
+- The challenge and `disable` share a limit of 5 attempts a minute per user.
 - **Required.** `ESCALATED_TWO_FACTOR_REQUIRED=true`, or the
   `two_factor_required` setting (Admin > Settings; the setting wins once
   saved), sends staff without an enrolment to the enrolment page, and they can
