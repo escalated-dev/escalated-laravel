@@ -127,24 +127,38 @@ class NewsletterListController extends Controller
                     $imported++;
                     $emails[strtolower($email)] = true;
                 }
+                if (count($emails) === 20000) {
+                    $this->addAddresses($list, $emails);
+                    $emails = [];
+                }
             }
-
-            // Contacts stored before addresses were put in lower case, read
-            // once: no index serves a lookup that ignores the letter case.
-            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->select(['id', 'email'])->lazyById(1000)
-                ->map(fn (Contact $contact) => $contact->email)
-                ->filter(fn (string $email) => isset($emails[strtolower($email)]))
-                ->collect()
-                ->groupBy(fn (string $email) => strtolower($email));
-            foreach (array_chunk(array_map(strval(...), array_keys($emails)), 500) as $batch) {
-                $this->addByEmail($list, $batch, $mixedCase);
-            }
+            $this->addAddresses($list, $emails);
 
             return $imported;
         });
         fclose($handle);
 
         return redirect("/admin/newsletters/lists/{$list->id}")->with('status', "Imported {$imported} contacts");
+    }
+
+    /** @param  array<string, true>  $emails  by address in lower case */
+    private function addAddresses(NewsletterList $list, array $emails): void
+    {
+        if ($emails === []) {
+            return;
+        }
+
+        // Contacts stored before addresses were put in lower case. Read for
+        // many addresses at once: no index serves a lookup that ignores
+        // the letter case.
+        $mixedCase = Contact::whereRaw('email <> LOWER(email)')->select(['id', 'email'])->lazyById(1000)
+            ->map(fn (Contact $contact) => $contact->email)
+            ->filter(fn (string $email) => isset($emails[strtolower($email)]))
+            ->collect()
+            ->groupBy(fn (string $email) => strtolower($email));
+        foreach (array_chunk(array_map(strval(...), array_keys($emails)), 500) as $batch) {
+            $this->addByEmail($list, $batch, $mixedCase);
+        }
     }
 
     /**

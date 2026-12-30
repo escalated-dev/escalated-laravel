@@ -7,9 +7,9 @@ use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\RateLimiter;
 use Throwable;
 
 class NewsletterDispatcherService
@@ -32,8 +32,7 @@ class NewsletterDispatcherService
         // batch size / cron frequency.
         $rateLimit = (int) config('escalated.newsletters.rate_limit_per_minute', 60);
         $minuteKey = app(TenantContext::class)->cacheKey('escalated:newsletters:sent:'.now()->format('YmdHi'));
-        $sentThisMinute = (int) Cache::get($minuteKey, 0);
-        $allowance = max(0, $rateLimit - $sentThisMinute);
+        $allowance = RateLimiter::remaining($minuteKey, $rateLimit);
 
         if ($allowance > 0) {
             $ids = $this->dueDeliveries()->orderBy('id')->limit(min($batchSize, $allowance))->pluck('id');
@@ -43,13 +42,14 @@ class NewsletterDispatcherService
                 // have sent it, or the newsletter may have been paused, since
                 // the list was read.
                 // Overlapping runs share the rate, so its slot is taken first.
-                Cache::add($minuteKey, 0, now()->addMinutes(2));
-                if (Cache::increment($minuteKey) > $rateLimit) {
+                if (RateLimiter::increment($minuteKey, 120) > $rateLimit) {
+                    RateLimiter::decrement($minuteKey, 120);
+
                     break;
                 }
                 $claimed = $this->dueDeliveries()->whereKey($id)->update(['status' => 'queued', 'claimed_at' => now()]);
                 if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
-                    Cache::decrement($minuteKey);
+                    RateLimiter::decrement($minuteKey, 120);
 
                     continue;
                 }
