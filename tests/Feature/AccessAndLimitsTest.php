@@ -10,6 +10,7 @@ use Escalated\Laravel\EscalatedServiceProvider;
 use Escalated\Laravel\Http\Controllers\Concerns\GuardsNewsletterSending;
 use Escalated\Laravel\Mail\InboundMessage;
 use Escalated\Laravel\Mail\MessageIdUtil;
+use Escalated\Laravel\Models\AgentProfile;
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\EscalatedSettings;
@@ -23,10 +24,12 @@ use Escalated\Laravel\Models\Reply;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TwoFactor;
+use Escalated\Laravel\Services\ChatRoutingService;
 use Escalated\Laravel\Services\InboundEmailService;
 use Escalated\Laravel\Services\PluginService;
 use Escalated\Laravel\Services\PluginUIService;
 use Escalated\Laravel\Services\TicketService;
+use Escalated\Laravel\Support\AssignableAgents;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Broadcast;
 use Illuminate\Support\Facades\DB;
@@ -172,6 +175,28 @@ it('shares live chats only with staff who may see tickets', function () {
 
     ($this->withRole)($agent, 'ticket.view');
     expect(($this->shared)($agent)['chat_queue'])->toHaveCount(1);
+});
+
+it('leaves out chats the host policy keeps from the agent', function () {
+    EscalatedSettings::set('chat_enabled', '1');
+    ($this->waitingChat)();
+    Gate::before(fn ($user, $ability) => $ability === 'view' ? false : null);
+
+    expect(($this->shared)($this->createAgent())['chat_queue'])->toBe([]);
+});
+
+it('gives chats and tickets only to staff who may see tickets', function () {
+    $agent = $this->createAgent();
+    AgentProfile::forUser($agent->id)->update(['chat_status' => 'online']);
+    $ticket = Ticket::factory()->create();
+    $found = fn () => app(ChatRoutingService::class)->findAvailableAgent(null, $ticket)?->getKey();
+
+    ($this->withRole)($agent, 'kb.view');
+    expect($found())->toBeNull()
+        ->and(array_column(AssignableAgents::for($ticket), 'id'))->not->toContain($agent->id);
+
+    ($this->withRole)($agent, 'ticket.view');
+    expect($found())->toBe($agent->id);
 });
 
 it('does not send live chats with the page that asks for the second factor', function () {

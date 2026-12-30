@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Support;
 
 use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Policies\TicketPolicy;
 use Illuminate\Support\Str;
 
 /**
@@ -10,6 +11,7 @@ use Illuminate\Support\Str;
  * the chats waiting in the queue. Shared with every agent page as
  * `escalated.active_chats` / `escalated.chat_queue` while live chat is on, and
  * answered by the agent chat routes (escalated.agent.chat.active / .queue).
+ * Leaves out tickets the host's policy keeps from the agent.
  */
 final class AgentChats
 {
@@ -25,13 +27,14 @@ final class AgentChats
             ->latest('started_at')
             ->limit($limit)
             ->get()
+            ->filter(fn (ChatSession $session) => TicketPolicy::viewableByStaff($agent, $session->ticket))
             ->map(fn (ChatSession $session) => self::present($session))
             ->values()
             ->all();
     }
 
     /** @return list<array<string, mixed>> */
-    public static function waiting(int $limit = self::LIMIT): array
+    public static function waiting(mixed $agent, int $limit = self::LIMIT): array
     {
         return ChatSession::waiting()
             ->whereHas('ticket')
@@ -39,6 +42,7 @@ final class AgentChats
             ->oldest('started_at')
             ->limit($limit)
             ->get()
+            ->filter(fn (ChatSession $session) => TicketPolicy::viewableByStaff($agent, $session->ticket))
             ->map(fn (ChatSession $session) => self::present($session))
             ->values()
             ->all();

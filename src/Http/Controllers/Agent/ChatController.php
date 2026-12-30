@@ -36,7 +36,7 @@ class ChatController extends AdminChatController
      */
     public function queue(): JsonResponse
     {
-        return response()->json(['sessions' => AgentChats::waiting()]);
+        return response()->json(['sessions' => AgentChats::waiting(request()->user())]);
     }
 
     public function accept(ChatSession $session, Request $request): JsonResponse

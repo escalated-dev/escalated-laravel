@@ -180,7 +180,7 @@ it('limits a light agent to viewing and notes', function () {
 it('lets a full agent assign and change status', function () {
     rpEnforce();
     $agent = rpUser('agent', 'agent');
-    $other = rpUser('agent');
+    $other = rpUser('agent', 'agent');
     $ticket = Ticket::factory()->create();
 
     $this->actingAs($agent)

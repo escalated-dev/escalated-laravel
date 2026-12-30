@@ -15,6 +15,7 @@ All notable changes to this project will be documented in this file.
 - With a marketplace public key configured, plugin uploads in the admin panel and `escalated:plugin install` are refused, because neither checks a signature. Use `escalated:plugin:install`.
 - An uploaded plugin ZIP must contain a single folder.
 - The customer portal is limited to 10 new tickets and 30 replies a minute per user (`escalated.customer_rate_limits`), sign-in with SSO to 120 starts a minute per address, and refused tokens on the staff API and MCP endpoint are limited per address.
+- With roles & permissions on, tickets and chats are assigned only to staff who have `ticket.view`, and an agent's chat lists leave out tickets the host's policy keeps from them.
 
 ### Fixed
 

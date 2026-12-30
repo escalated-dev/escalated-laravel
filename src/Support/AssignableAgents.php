@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Support;
 
 use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Http\Middleware\CheckPermission;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Policies\TicketPolicy;
 use Escalated\Laravel\Tenancy\TenantContext;
@@ -37,12 +38,13 @@ final class AssignableAgents
     }
 
     /**
-     * Whether a staff member can see the ticket: the visibility rules, then
-     * the ticket policy's `view`. Callers pass users the host counts as staff.
+     * Whether a staff member can see the ticket: the visibility rules, the
+     * ticket policy's `view`, then the `ticket.view` permission. Callers pass users the host counts as staff.
      */
     public static function canView(Model $agent, Ticket $ticket): bool
     {
         return TicketVisibility::agentCanAccess($agent, $ticket)
-            && TicketPolicy::viewableByStaff($agent, $ticket);
+            && TicketPolicy::viewableByStaff($agent, $ticket)
+            && CheckPermission::allows($agent->getKey(), 'ticket.view');
     }
 }

@@ -716,7 +716,7 @@ class EscalatedServiceProvider extends ServiceProvider
                 try {
                     if (RequireTwoFactor::pending(request(), $user) === null) {
                         $data['active_chats'] = AgentChats::active($user);
-                        $data['chat_queue'] = AgentChats::waiting();
+                        $data['chat_queue'] = AgentChats::waiting($user);
                     }
                 } catch (\Throwable) {
                     // The chat sessions table may not exist yet
