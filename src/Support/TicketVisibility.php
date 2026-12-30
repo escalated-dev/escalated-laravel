@@ -16,6 +16,33 @@ final class TicketVisibility
     /** @var array{0: string, 1: list<string>}|null a user and their departments, while a list is checked */
     private static ?array $departmentsOf = null;
 
+    /** @var array{0: string, 1: array<string, true>}|null a department and its agents, while a list is checked */
+    private static ?array $agentsOf = null;
+
+    /**
+     * Run a check of one ticket for many users with its department's agents read once.
+     *
+     * @template T
+     *
+     * @param  \Closure(): T  $callback
+     * @return T
+     */
+    public static function forTicket(Ticket $ticket, \Closure $callback): mixed
+    {
+        if (config('escalated.visibility', 'all') !== 'department' || $ticket->department_id === null) {
+            return $callback();
+        }
+        $previous = self::$agentsOf;
+        self::$agentsOf = [(string) $ticket->department_id, (new Department)->agents()->newPivotStatement()
+            ->where('department_id', $ticket->department_id)->pluck('agent_id')->mapWithKeys(fn ($id) => [(string) $id => true])->all()];
+
+        try {
+            return $callback();
+        } finally {
+            self::$agentsOf = $previous;
+        }
+    }
+
     /**
      * Run a check of many tickets for one user with their departments read once.
      *
@@ -96,6 +123,9 @@ final class TicketVisibility
     {
         if (self::$departmentsOf !== null && self::$departmentsOf[0] === (string) $user->getKey()) {
             return in_array((string) $departmentId, self::$departmentsOf[1], true);
+        }
+        if (self::$agentsOf !== null && self::$agentsOf[0] === (string) $departmentId) {
+            return isset(self::$agentsOf[1][(string) $user->getKey()]);
         }
 
         return self::departments($user)->where('department_id', $departmentId)->exists();

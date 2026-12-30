@@ -52,6 +52,14 @@ it('flips the parent newsletter to sent once all deliveries are terminal', funct
     expect($delivery->newsletter->fresh()->status)->toBe('sent');
 });
 
+it('leaves the deliveries of a paused newsletter alone', function () {
+    $delivery = makePendingDelivery();
+    $delivery->newsletter->update(['status' => 'paused']);
+    $this->dispatcher->dispatchBatch();
+    Mail::assertNothingSent();
+    expect($delivery->fresh()->status)->toBe('pending');
+});
+
 it('does nothing when the feature flag is off', function () {
     config(['escalated.enable_newsletters' => false]);
     $delivery = makePendingDelivery();

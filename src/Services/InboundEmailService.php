@@ -385,7 +385,11 @@ class InboundEmailService
             return;
         }
 
-        if (! StaffAccess::isStaff($agent) || ! Gate::forUser($agent)->allows('reply', $ticket)) {
+        [$body, $isNote] = $this->agentReplyBody($message);
+
+        // The policy does not read role permissions; the panel's routes do.
+        if (! StaffAccess::isStaff($agent) || ! Gate::forUser($agent)->allows('reply', $ticket)
+            || ! CheckPermission::allows($agent->getKey(), $isNote ? 'reply.create_internal' : 'reply.create')) {
             $this->rejectAgentReply($inboundEmail, self::REJECT_NO_ACCESS, $agent, $ticket);
 
             return;
@@ -409,16 +413,8 @@ class InboundEmailService
             }
         }
 
-        [$body, $isNote] = $this->agentReplyBody($message);
         if (trim(html_entity_decode(strip_tags($body), ENT_QUOTES | ENT_HTML5, 'UTF-8')) === '') {
             $this->rejectAgentReply($inboundEmail, self::REJECT_EMPTY_BODY, $agent, $ticket);
-
-            return;
-        }
-
-        // The policy does not read role permissions; the panel's routes do.
-        if (! CheckPermission::allows($agent->getKey(), $isNote ? 'reply.create_internal' : 'reply.create')) {
-            $this->rejectAgentReply($inboundEmail, self::REJECT_NO_ACCESS, $agent, $ticket);
 
             return;
         }

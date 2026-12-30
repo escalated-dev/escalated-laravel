@@ -31,14 +31,14 @@ final class AgentChats
     }
 
     /**
-     * The first chats of the query the agent may see. The ids are read once,
-     * so a chat accepted meanwhile cannot shift the batches.
+     * The first chats of the query the agent may see, among the first thousand.
+     * The ids are read once, so a chat accepted meanwhile cannot shift the batches.
      *
      * @return list<array<string, mixed>>
      */
     private static function visible(mixed $agent, Builder $sessions, int $limit): array
     {
-        $ids = (clone $sessions)->whereHas('ticket')->pluck('id');
+        $ids = (clone $sessions)->whereHas('ticket')->limit(1000)->pluck('id');
         if ($ids->isEmpty()) {
             return [];
         }

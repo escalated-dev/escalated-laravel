@@ -41,6 +41,8 @@ class NewsletterDispatcherService
             $ids = Escalated::db()->transaction(function () use ($claimLimit) {
                 $rowIds = NewsletterDelivery::query()
                     ->where('status', 'pending')
+                    // A paused newsletter keeps its remaining deliveries.
+                    ->whereIn('newsletter_id', Newsletter::query()->where('status', 'sending')->select('id'))
                     ->where(function ($q) {
                         $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
                     })

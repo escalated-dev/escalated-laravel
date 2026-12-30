@@ -49,8 +49,8 @@ final class AssignableAgents
     /** Those of the staff who can see the ticket, with one query for the permission. */
     public static function viewers(Collection $staff, Ticket $ticket): Collection
     {
-        return CheckPermission::holders($staff, 'ticket.view')
-            ->filter(fn (Model $agent) => self::isVisibleTo($agent, $ticket));
+        return TicketVisibility::forTicket($ticket, fn () => CheckPermission::holders($staff, 'ticket.view')
+            ->filter(fn (Model $agent) => self::isVisibleTo($agent, $ticket)));
     }
 
     private static function isVisibleTo(Model $agent, Ticket $ticket): bool

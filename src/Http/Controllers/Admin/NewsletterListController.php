@@ -11,8 +11,8 @@ use Escalated\Laravel\Models\Newsletter\NewsletterListMember;
 use Escalated\Laravel\Services\Newsletter\ContactSegmentResolver;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class NewsletterListController extends Controller
@@ -122,9 +122,10 @@ class NewsletterListController extends Controller
             rewind($handle); // it may be a retry
             $imported = 0;
             $batch = [];
-            // Contacts stored before addresses were put in lower case. Only
-            // then is the slower lookup needed that no index serves.
-            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->exists();
+            // Contacts stored before addresses were put in lower case, read
+            // once: no index serves a lookup that ignores the letter case.
+            $mixedCase = Contact::whereRaw('email <> LOWER(email)')->toBase()->pluck('email')
+                ->groupBy(fn ($email) => strtolower($email));
             while (($row = fgetcsv($handle)) !== false) {
                 $email = filter_var(trim($row[0] ?? ''), FILTER_VALIDATE_EMAIL);
                 if (! $email) {
@@ -150,18 +151,19 @@ class NewsletterListController extends Controller
 
     /**
      * @param  list<string>  $emails  in lower case
-     * @param  bool  $mixedCase  whether some contacts are stored in another letter case
+     * @param  Collection<string, Collection<int, string>>  $mixedCase  addresses as stored, by their lower case
      */
-    private function addByEmail(NewsletterList $list, array $emails, bool $mixedCase): void
+    private function addByEmail(NewsletterList $list, array $emails, Collection $mixedCase): void
     {
         // An older contact may be stored in another letter case, or several may
         // share an address that way. One that opted out wins, so an import
         // never mails around it; then one already on the list, so nobody is
         // mailed twice; then the oldest.
-        $found = Contact::whereIn($mixedCase ? DB::raw('LOWER(email)') : 'email', $emails)
-            ->orderBy('id')->get(['id', 'email', 'marketing_opt_out_at']);
+        $found = collect([...$emails, ...$mixedCase->only($emails)->flatten()])->chunk(500)
+            ->flatMap(fn ($stored) => Contact::whereIn('email', $stored->values()->all())->get(['id', 'email', 'marketing_opt_out_at']))
+            ->unique('id')->sortBy('id')->values();
         $members = NewsletterListMember::where('list_id', $list->id)
-            ->whereIn('contact_id', $found->modelKeys())->pluck('contact_id')->flip();
+            ->whereIn('contact_id', $found->pluck('id'))->pluck('contact_id')->flip();
         $contacts = $found
             ->groupBy(fn (Contact $contact) => strtolower($contact->email))
             ->map(fn ($same) => $same->first(fn ($contact) => $contact->marketing_opt_out_at !== null)
@@ -171,7 +173,7 @@ class NewsletterListController extends Controller
         // Whoever shares an opted-out address leaves the list with it.
         $optedOut = $found->filter(fn (Contact $contact) => $contacts[strtolower($contact->email)]->marketing_opt_out_at !== null
             && ! $contact->is($contacts[strtolower($contact->email)]) && $members->has($contact->id));
-        NewsletterListMember::where('list_id', $list->id)->whereIn('contact_id', $optedOut->modelKeys())->delete();
+        NewsletterListMember::where('list_id', $list->id)->whereIn('contact_id', $optedOut->pluck('id'))->delete();
 
         foreach ($emails as $email) {
             $contact = $contacts->get($email) ?? Contact::findOrCreateByEmail($email);
