@@ -9,6 +9,7 @@ use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Services\ChatSessionService;
 use Escalated\Laravel\Services\TicketService;
 use Escalated\Laravel\Support\AgentStatus;
+use Escalated\Laravel\Support\PageUsers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
@@ -34,7 +35,7 @@ class ChatController extends Controller
             ->filter(fn (ChatSession $session) => ! $session->ticket || $this->canViewTicket($session->ticket))
             ->values();
 
-        return response()->json(['sessions' => $sessions]);
+        return response()->json(['sessions' => PageUsers::limit($sessions)]);
     }
 
     /**

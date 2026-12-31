@@ -1,0 +1,76 @@
+<?php
+
+namespace Escalated\Laravel\Support;
+
+use Escalated\Laravel\Contracts\Ticketable;
+use Escalated\Laravel\Escalated;
+use Escalated\Laravel\Models\Ticket;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Pagination\AbstractCursorPaginator;
+use Illuminate\Pagination\AbstractPaginator;
+use Illuminate\Support\Collection;
+
+/**
+ * Limits the host's user records in page data to the fields the screens show
+ * (`escalated.page_user_fields`). A user model serializes every column it does
+ * not hide, and the host's table may hold far more than a ticket page needs.
+ *
+ * Works on copies: the models passed in keep all their fields.
+ */
+final class PageUsers
+{
+    /** @var array<int, Model> Copies by the original's object ID, which also ends cycles. */
+    private array $copies = [];
+
+    /** @param  list<string>  $fields */
+    private function __construct(private readonly string $userModel, private readonly array $fields) {}
+
+    public static function limit(mixed $data): mixed
+    {
+        $fields = [
+            Escalated::newUserModel()->getKeyName(),
+            (string) config('escalated.user_display_column', 'name'),
+            ...(array) config('escalated.page_user_fields', ['name', 'email', 'avatar']),
+        ];
+
+        return (new self(Escalated::userModel(), array_values(array_unique($fields))))->walk($data);
+    }
+
+    private function walk(mixed $data): mixed
+    {
+        return match (true) {
+            is_array($data) => array_map($this->walk(...), $data),
+            $data instanceof Model => $this->model($data),
+            $data instanceof Collection => $data->map($this->walk(...)),
+            $data instanceof AbstractPaginator, $data instanceof AbstractCursorPaginator => (clone $data)
+                ->setCollection($data->getCollection()->map($this->walk(...))),
+            default => $data,
+        };
+    }
+
+    private function model(Model $model): Model
+    {
+        if (isset($this->copies[spl_object_id($model)])) {
+            return $this->copies[spl_object_id($model)];
+        }
+
+        $copy = $this->copies[spl_object_id($model)] = clone $model;
+        // A ticket's requester may be another of the host's models.
+        if ($model instanceof $this->userModel || $model instanceof Ticketable) {
+            return $copy->setVisible($this->fields);
+        }
+
+        // Serializing a ticket reads these, which loads the users behind them.
+        // Read now, those are limited too.
+        if ($copy instanceof Ticket && $copy->hasAppended('requester_name')) {
+            $copy->requester_name;
+            $copy->last_reply_author;
+        }
+
+        foreach ($copy->getRelations() as $name => $related) {
+            $copy->setRelation($name, $this->walk($related));
+        }
+
+        return $copy;
+    }
+}
