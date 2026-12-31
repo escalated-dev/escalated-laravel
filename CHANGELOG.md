@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - SAML and JWT sign-in work in tenant mode. Every attempt was refused.
+- A contact who unsubscribes, or whose address bounces or complains, while a newsletter is being sent no longer receives it. The delivery is marked suppressed.
 
 ## [1.9.28] - 2026-12-30
 

@@ -59,6 +59,12 @@ after the mail was sent counts as changed.
 Previews, test mails and the "view in browser" page have direct links, so clicks
 there are not counted.
 
+## Opt-outs
+
+Contacts who opted out, and addresses that bounced or complained, are left out
+when a newsletter is planned and checked again right before each mail. One that
+was planned but not mailed for that reason has the delivery status `suppressed`.
+
 ## Editing
 
 Drafts and scheduled newsletters can be edited. Changing a scheduled one needs
