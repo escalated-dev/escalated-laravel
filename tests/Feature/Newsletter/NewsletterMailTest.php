@@ -22,6 +22,7 @@ it('sends a newsletter through a real mailer with the ID the bounce webhooks loo
     expect($delivery->fresh())->failure_reason->toBeNull()->status->toBe('sent');
     $headers = Mail::mailer('array')->getSymfonyTransport()->messages()->sole()->getOriginalMessage()->getHeaders();
     expect($headers->get('Message-ID')->getBodyAsString())->toBe("<n-{$newsletter->id}-tokABC123@support.example.com>")
+        ->and($headers->get('X-Metadata-newsletter_token')->getBodyAsString())->toBe('tokABC123')
         ->and($headers->get('List-Unsubscribe')->getBodyAsString())->toContain('/escalated/n/u/tokABC123')
         ->and($headers->get('List-Unsubscribe-Post')->getBodyAsString())->toBe('List-Unsubscribe=One-Click');
 });

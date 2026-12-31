@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - SAML and JWT sign-in work in tenant mode. Every attempt was refused.
 - A contact who unsubscribes, or whose address bounces or complains, while a newsletter is being sent no longer receives it. The delivery is marked suppressed.
 - SendGrid bounces are recorded as permanent and temporary the right way round. Addresses that do not exist kept receiving newsletters, and ones blocked for a moment stopped.
+- Postmark and Amazon SES bounces, complaints, opens and clicks are matched to their newsletter mail. They were looked up by the provider's own message ID, which never matched.
 
 ## [1.9.28] - 2026-12-30
 

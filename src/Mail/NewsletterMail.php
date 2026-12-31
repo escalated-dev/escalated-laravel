@@ -15,6 +15,9 @@ class NewsletterMail extends Mailable
 {
     use Queueable, SerializesModels;
 
+    /** Metadata key of the tracking token, for providers whose webhooks do not return our Message-ID. */
+    public const TOKEN_METADATA = 'newsletter_token';
+
     public function __construct(public readonly NewsletterDelivery $delivery) {}
 
     public function envelope(): Envelope
@@ -25,6 +28,7 @@ class NewsletterMail extends Mailable
             from: new Address($n->from_email, $n->from_name ?? null),
             replyTo: $n->reply_to ? [new Address($n->reply_to)] : [],
             subject: $this->resolveSubject(),
+            metadata: [self::TOKEN_METADATA => $this->delivery->tracking_token],
         );
     }
 
