@@ -376,13 +376,14 @@ class SesAdapter implements InboundAdapter
      */
     protected function buildSnsSigningString(array $payload): string
     {
-        $type = $payload['Type'] ?? '';
-
-        if ($type === 'Notification') {
-            $keys = ['Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type'];
-        } else {
-            $keys = ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type'];
-        }
+        // The signed text joins names and values with line breaks. Only a
+        // known Type keeps a message of another topic, whose text holds such
+        // names, from being cut into the fields of this topic.
+        $keys = match ($payload['Type'] ?? null) {
+            'Notification' => ['Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type'],
+            'SubscriptionConfirmation', 'UnsubscribeConfirmation' => ['Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type'],
+            default => throw new \UnexpectedValueException('Unknown SNS message type.'),
+        };
 
         $stringToSign = '';
         foreach ($keys as $key) {
