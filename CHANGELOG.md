@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - Changing a password on the user model signs the user out of the mobile API, as a password reset already did.
 
+### Fixed
+
+- SAML and JWT sign-in work in tenant mode. Every attempt was refused.
+
 ## [1.9.28] - 2026-12-30
 
 ### Security

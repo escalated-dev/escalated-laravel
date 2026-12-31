@@ -359,6 +359,34 @@ it('does not take a sign-in started for one provider or tenant for another', fun
     $tenants->run('b', fn () => expect(fn () => $handoff->open($browser, 'jwt', $handoff->seal('jwt', 'two', $identity)))->toThrow(SsoException::class, 'did not start'));
 });
 
+it('signs in with SAML and JWT in tenant mode, with message IDs of each tenant kept apart', function () {
+    $idp = new SamlIdp;
+    $a = ssoUser();
+    $b = ssoUser('other@example.com');
+    $resolver = new TestTenantResolver;
+    $resolver->members = ['a' => [$a->id], 'b' => [$b->id]];
+    app()->instance(TenantResolver::class, $resolver);
+    config(['escalated.tenancy.enabled' => true]);
+    $tenants = app(TenantContext::class);
+
+    $resolver->selected = 'a';
+    $tenants->run('a', fn () => samlOn($idp));
+    $id = samlStart($this);
+    ssoComplete($this, samlPost($this, $idp->response(route('escalated.sso.saml.acs'), route('escalated.sso.saml.metadata'), ['in_response_to' => $id])))->assertRedirect();
+    $this->assertAuthenticatedAs($a);
+    auth()->logout();
+
+    foreach (['a' => $a, 'b' => $b] as $tenant => $user) {
+        $resolver->selected = $tenant;
+        $tenants->run($tenant, fn () => jwtOn());
+        $token = jwtToken(['email' => $user->email, 'jti' => 'same']);
+        $this->get(route('escalated.sso.jwt.callback', ['jwt' => $token]))->assertRedirect();
+        $this->assertAuthenticatedAs($user);
+        auth()->logout();
+        $this->get(route('escalated.sso.jwt.callback', ['jwt' => $token]))->assertForbidden();
+    }
+});
+
 it('works with a sign-in link the host made itself', function () {
     $idp = new SamlIdp;
     samlOn($idp);
