@@ -34,11 +34,11 @@ class NewsletterMail extends Mailable
         $unsub = url("/escalated/n/u/{$delivery->tracking_token}");
         $host = parse_url(config('app.url'), PHP_URL_HOST) ?? 'localhost';
 
-        return new Headers(text: [
+        // Not a text header: the mailer refuses this one as text.
+        return new Headers(messageId: 'n-'.$delivery->newsletter_id.'-'.$delivery->tracking_token.'@'.$host, text: [
             'List-Unsubscribe' => "<{$unsub}>",
             'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
             'X-Escalated-Newsletter-Id' => (string) $delivery->newsletter_id,
-            'Message-ID' => '<n-'.$delivery->newsletter_id.'-'.$delivery->tracking_token.'@'.$host.'>',
         ]);
     }
 
