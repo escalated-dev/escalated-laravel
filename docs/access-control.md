@@ -230,7 +230,9 @@ recommended wherever the IdP supports it.
 - The email is matched to a host user case-insensitively. One that matches
   several users, in different letter case, is refused. An unknown email is
   refused unless `escalated.sso.create_users` is on, which creates the user
-  with an unusable random password.
+  with an unusable random password. In tenant mode the new user is kept only if
+  your application gives it access to the tenant while it is saved (in a model
+  observer, for example); otherwise the sign-in is refused.
 - With roles & permissions on and `escalated.sso.sync_roles` on, a role value
   naming an Escalated role slug replaces the user's roles; unknown values
   change nothing. SSO never changes the host's admin or agent gates.

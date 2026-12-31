@@ -922,6 +922,28 @@ it('refuses an unknown email unless user creation is on', function () {
     $this->assertAuthenticatedAs($created);
 });
 
+it('creates a user in tenant mode only when the host gives it access', function () {
+    $elsewhere = ssoUser('elsewhere@example.com');
+    $resolver = new TestTenantResolver;
+    $resolver->selected = 'a';
+    $resolver->members = ['a' => [], 'b' => [$elsewhere->id]];
+    app()->instance(TenantResolver::class, $resolver);
+    config(['escalated.tenancy.enabled' => true, 'escalated.sso.create_users' => true]);
+    app(TenantContext::class)->run('a', fn () => jwtOn());
+    $signIn = fn (string $email) => $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken(['email' => $email])]));
+
+    $signIn('elsewhere@example.com')->assertForbidden();
+    $signIn('new@example.com')->assertForbidden();
+    $this->assertGuest();
+    expect(TestUser::where('email', 'new@example.com')->exists())->toBeFalse();
+
+    TestUser::created(function (TestUser $user) use ($resolver) {
+        $resolver->members['a'][] = $user->id;
+    });
+    $signIn('new@example.com')->assertRedirect();
+    $this->assertAuthenticatedAs(TestUser::where('email', 'new@example.com')->sole());
+});
+
 it('maps the role claim only with roles on and role sync on', function () {
     (new PermissionSeeder)->run();
     jwtOn();

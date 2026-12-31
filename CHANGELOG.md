@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 - Newsletters are sent. Every mail failed on its `Message-ID` header and was retried until it was marked failed.
 - SAML and JWT sign-in work in tenant mode. Every attempt was refused.
+- In tenant mode, SSO with `create_users` on refuses a new user the host gives no access to the tenant. It created an account that could open nothing, and failed with a server error when the email belonged to another tenant's user.
 - A contact who unsubscribes, or whose address bounces or complains, while a newsletter is being sent no longer receives it. The delivery is marked suppressed.
 - SendGrid bounces are recorded as permanent and temporary the right way round. Addresses that do not exist kept receiving newsletters, and ones blocked for a moment stopped.
 - Postmark and Amazon SES bounces, complaints, opens and clicks are matched to their newsletter mail. They were looked up by the provider's own message ID, which never matched.
