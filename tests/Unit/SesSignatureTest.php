@@ -100,3 +100,23 @@ it('never confirms a subscription at a URL that is not plain https on Amazon SNS
 
     Http::assertNothingSent();
 });
+
+it('rejects a signature for another topic whose text is cut into other fields', function () {
+    // The owner of another topic can publish text that holds field names of
+    // the signed string. Amazon's signature then also fits these fields.
+    $signed = sesSignedRequest($this->privateKey, '2', [
+        'TopicArn' => 'arn:aws:sns:us-east-1:999999999999:other',
+        'Message' => "{}\nMessageId\nm\nTimestamp\nt\nTopicArn\n".SES_TEST_TOPIC."\nType\nz",
+    ])->json()->all();
+    $payload = array_merge($signed, [
+        'Message' => '{}',
+        'MessageId' => 'm',
+        'Timestamp' => 't',
+        'TopicArn' => SES_TEST_TOPIC,
+        'Type' => "z\nMessageId\n{$signed['MessageId']}\nSubject\n{$signed['Subject']}\nTimestamp\n{$signed['Timestamp']}"
+            ."\nTopicArn\n{$signed['TopicArn']}\nType\nNotification",
+    ]);
+    $request = Request::create('/support/inbound/ses', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($payload));
+
+    expect((new SesAdapter)->verifyRequest($request))->toBeFalse();
+});
