@@ -7,7 +7,8 @@ use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Signs a user out of the mobile API when their password is reset. Mobile
+ * Signs a user out of the mobile API when their password is reset or changed
+ * on the user model. Mobile
  * sign-in tokens are the ones whose only ability is `customer`; extension,
  * MCP and staff tokens stay until they are revoked.
  */
@@ -15,11 +16,24 @@ class DeleteMobileTokens
 {
     public function handle(PasswordReset $event): void
     {
-        $user = $event->user;
-        if (! $user instanceof Model) {
-            return;
+        if ($event->user instanceof Model) {
+            $this->signOut($event->user);
         }
+    }
 
+    /**
+     * The user model was saved. Signing in on the web may replace a hash made
+     * with older settings, which looks the same as a new password from here.
+     */
+    public function userUpdated(Model $user): void
+    {
+        if ($user->wasChanged('password')) {
+            $this->signOut($user);
+        }
+    }
+
+    private function signOut(Model $user): void
+    {
         // At once, even if the reset may still be rolled back: signing in again
         // is a smaller harm than a session that outlives the old password.
         $this->deleteTokens($user);
