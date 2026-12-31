@@ -205,14 +205,17 @@ IdP-initiated responses answer no request, so they are not tied to a browser.
 
 **OAuth 2 / OIDC** (`league/oauth2-client`). Authorization-code flow with a
 single-use `state` in the session and PKCE `S256`. The code is exchanged at
-the token URL server to server and the profile read from the userinfo URL. A
-profile with `email_verified: false` is refused.
+the token URL server to server and the profile read from the userinfo URL.
 
 **JWT** (`firebase/php-jwt`). The IdP sends the user back to the callback with
 `jwt`. The algorithm is pinned to `sso_jwt_algorithm` (HS* with the secret,
 RS* with the public key in the same field), so `alg: none` and algorithm
 switching fail. `exp`, `aud` (= `escalated.sso.jwt_audience`, default
 `app.url`) and `jti` are required; a `jti` works once.
+
+OAuth profiles and JWTs whose `email_verified` is anything but true are refused.
+Many providers do not send it, and then the email is taken as it is: only use a
+provider that lets nobody enter an address that is not theirs.
 
 Set `ESCALATED_SSO_JWT_REQUIRE_STATE=true` to sign in only in the browser that
 opened `sso/login`, as SAML does. `return_to` then carries a `state` parameter,

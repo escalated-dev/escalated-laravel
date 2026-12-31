@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Security
 
 - Changing a password on the user model signs the user out of the mobile API, as a password reset already did.
+- A JWT with `email_verified: false` is refused, as an OAuth profile already was. For both, any value but true now counts as not verified.
 
 ### Fixed
 

@@ -875,6 +875,23 @@ it('refuses JWTs that fail any check', function (string $token) {
     'no jti' => fn () => JWT::encode(['email' => 'person@example.com', 'aud' => 'http://localhost', 'exp' => time() + 60], SSO_JWT_SECRET, 'HS256'),
 ]);
 
+it('refuses an email the provider does not call verified', function (mixed $verified, bool $accepted) {
+    $user = ssoUser();
+
+    jwtOn();
+    $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken(['email_verified' => $verified])]))->assertStatus($accepted ? 302 : 403);
+    $accepted ? $this->assertAuthenticatedAs($user) : $this->assertGuest();
+    auth()->logout();
+
+    $history = [];
+    $replies = oauthReplies();
+    $replies[1] = new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode(['email' => $user->email, 'email_verified' => $verified]));
+    oauthOn($replies, $history);
+    parse_str((string) parse_url($this->get(route('escalated.sso.login'))->headers->get('Location'), PHP_URL_QUERY), $query);
+    $this->get(route('escalated.sso.oauth.callback', ['code' => 'auth-code', 'state' => $query['state']]))->assertStatus($accepted ? 302 : 403);
+    $accepted ? $this->assertAuthenticatedAs($user) : $this->assertGuest();
+})->with([[false, false], ['False', false], [null, false], [[], false], [true, true], ['true', true], [1, true]]);
+
 it('refuses a JWT the second time', function () {
     jwtOn();
     ssoUser();
