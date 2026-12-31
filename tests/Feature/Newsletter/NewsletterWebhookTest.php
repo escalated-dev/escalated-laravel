@@ -97,6 +97,20 @@ it('takes SendGrid events only with a valid signature over the body', function (
     expect($this->delivery->fresh()->status)->toBe('complained');
 });
 
+it('records a SendGrid bounce as permanent unless the mail was only blocked', function (string $type, string $status) {
+    [$private, $public] = sendgridKeyPair();
+    config(['escalated.newsletters.webhooks.sendgrid_public_key' => $public]);
+    $body = json_encode([['event' => 'bounce', 'type' => $type, 'reason' => 'r', 'smtp-id' => "<{$this->messageId}>"]]);
+    openssl_sign('1700000000'.$body, $signature, $private, OPENSSL_ALGO_SHA256);
+
+    ($this->send)('sendgrid', $body, [
+        'HTTP_X_TWILIO_EMAIL_EVENT_WEBHOOK_SIGNATURE' => base64_encode($signature),
+        'HTTP_X_TWILIO_EMAIL_EVENT_WEBHOOK_TIMESTAMP' => '1700000000',
+    ])->assertOk();
+
+    expect($this->delivery->fresh()->status)->toBe($status);
+})->with([['bounce', 'bounced'], ['blocked', 'sent']]);
+
 it('takes SES events and confirms the subscription only for the configured topic', function () {
     config(['escalated.newsletters.webhooks.ses_topic_arn' => NEWSLETTER_TOPIC]);
     [$private, $certificate] = SamlIdp::keyPair();

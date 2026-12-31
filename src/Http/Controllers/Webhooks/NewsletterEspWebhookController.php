@@ -112,7 +112,8 @@ class NewsletterEspWebhookController extends Controller
                 'click' => $this->tracker->recordClick($token, $event['url'] ?? ''),
                 'bounce' => $this->tracker->recordBounce(
                     $token,
-                    ($event['type'] ?? '') === 'blocked' ? 'hard' : 'soft',
+                    // "blocked" is a refusal for now; every other bounce is permanent.
+                    ($event['type'] ?? '') === 'blocked' ? 'soft' : 'hard',
                     $event['reason'] ?? null,
                 ),
                 'dropped' => $this->tracker->recordBounce($token, 'hard', $event['reason'] ?? null),
