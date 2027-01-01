@@ -45,8 +45,11 @@ jobs:
           if [ "$MODE" = explicit ]; then
             composer require --no-update 'onelogin/php-saml:^4.3'
           fi
+          # The old release has known advisories, so Composer refuses it by default.
+          composer config audit.block-insecure false
           composer update --no-dev --no-interaction --prefer-dist
           composer show onelogin/php-saml || true
+          composer config --unset audit.block-insecure
           composer config repositories.local path "$GITHUB_WORKSPACE"
           composer require --no-update 'escalated-dev/escalated-laravel:@dev'
           composer update --no-dev --no-interaction --prefer-dist
