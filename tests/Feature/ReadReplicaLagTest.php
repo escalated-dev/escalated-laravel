@@ -86,7 +86,8 @@ it('does not accept a password that was just reset for an email change', functio
     $user = replicaUser();
     $token = ApiToken::createToken($user, 'Mobile Login', ['customer'])['plainTextToken'];
     replicate($this->files);
-    $user->forceFill(['password' => bcrypt('new-password')])->save();
+    // Not through the model, which would sign the user out.
+    TestUser::whereKey($user->getKey())->update(['password' => bcrypt('new-password')]);
     $change = fn (string $password) => $this->putJson('/support/api/v1/mobile/auth/profile', [
         'email' => 'changed@example.com', 'current_password' => $password,
     ], ['Authorization' => 'Bearer '.$token]);
