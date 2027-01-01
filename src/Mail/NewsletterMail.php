@@ -43,7 +43,21 @@ class NewsletterMail extends Mailable
             'List-Unsubscribe' => "<{$unsub}>",
             'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
             'X-Escalated-Newsletter-Id' => (string) $delivery->newsletter_id,
+            ...$this->smtpMetadata(),
         ]);
+    }
+
+    /**
+     * Postmark's SMTP server reads metadata from headers of its own. Its API
+     * transport sends the envelope's metadata itself.
+     *
+     * @return array<string, string>
+     */
+    private function smtpMetadata(): array
+    {
+        return config('mail.mailers.'.config('mail.default').'.transport') === 'smtp'
+            ? ['X-PM-Metadata-'.self::TOKEN_METADATA => $this->delivery->tracking_token]
+            : [];
     }
 
     public function build(): self
