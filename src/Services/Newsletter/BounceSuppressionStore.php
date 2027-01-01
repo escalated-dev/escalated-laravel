@@ -50,7 +50,7 @@ class BounceSuppressionStore
     /** @return array<string> */
     private function load(): array
     {
-        $row = EscalatedSettings::where('key', self::KEY)->first();
+        $row = EscalatedSettings::query()->useWritePdo()->where('key', self::KEY)->first();
         if (! $row || ! $row->value) {
             return [];
         }
