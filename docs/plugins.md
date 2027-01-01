@@ -254,13 +254,22 @@ escalated_register_menu_item([
 
 ### Custom Pages
 
+Register the route yourself, with the middleware of the people it is for.
+`auth` alone lets every signed-in user in, customers included:
+
 ```php
-escalated_register_page(
-    'admin/billing',                    // Route path
-    'Escalated/Admin/Billing',          // Inertia component
-    ['middleware' => ['auth']]           // Options
-);
+use Escalated\Laravel\Contracts\EscalatedUiRenderer;
+use Escalated\Laravel\Http\Middleware\EnsureIsAdmin;   // or EnsureIsAgent
+use Escalated\Laravel\Http\Middleware\RequireTwoFactor;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware(['web', 'auth', EnsureIsAdmin::class, RequireTwoFactor::class])
+    ->get('/support/admin/billing', fn (EscalatedUiRenderer $ui) => $ui->render('Escalated/Admin/Billing'));
 ```
+
+`escalated_register_page()` only adds a page to the list that
+`PluginUIService::getCustomPages()` returns. It registers no route and enforces
+none of its options.
 
 ### Dashboard Widgets
 
