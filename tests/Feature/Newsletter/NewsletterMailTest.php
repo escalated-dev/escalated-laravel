@@ -1,5 +1,6 @@
 <?php
 
+use Escalated\Laravel\Mail\NewsletterMail;
 use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
@@ -26,3 +27,13 @@ it('sends a newsletter through a real mailer with the ID the bounce webhooks loo
         ->and($headers->get('List-Unsubscribe')->getBodyAsString())->toContain('/escalated/n/u/tokABC123')
         ->and($headers->get('List-Unsubscribe-Post')->getBodyAsString())->toBe('List-Unsubscribe=One-Click');
 });
+
+it('adds the metadata header Postmark reads when mail goes out over SMTP', function (string $transport, array $expected) {
+    config(['mail.default' => 'outgoing', 'mail.mailers.outgoing' => ['transport' => $transport]]);
+    $mail = new NewsletterMail(new NewsletterDelivery(['newsletter_id' => 1, 'tracking_token' => 'tokABC123']));
+
+    expect(array_intersect_key($mail->headers()->text, ['X-PM-Metadata-newsletter_token' => true]))->toBe($expected);
+})->with([
+    ['smtp', ['X-PM-Metadata-newsletter_token' => 'tokABC123']],
+    ['postmark', []],
+]);
