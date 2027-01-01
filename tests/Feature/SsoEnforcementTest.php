@@ -923,6 +923,16 @@ it('refuses an unknown email unless user creation is on', function () {
     $this->assertAuthenticatedAs($created);
 });
 
+it('keeps message IDs apart when a tenant or an ID contains a separator', function () {
+    config(['escalated.tenancy.enabled' => true]);
+    app()->instance(TenantResolver::class, new TestTenantResolver);
+    $claim = fn (string $tenant, string $id) => app(TenantContext::class)->run($tenant, fn () => app(SsoMessageIds::class)->claim('jwt', $id, time() + 60));
+
+    expect($claim('a|b', 'c'))->toBeTrue()
+        ->and($claim('a', 'b|c'))->toBeTrue()
+        ->and($claim('a', 'b|c'))->toBeFalse();
+});
+
 it('creates a user in tenant mode only when the host gives it access', function () {
     $elsewhere = ssoUser('elsewhere@example.com');
     $resolver = new TestTenantResolver;
