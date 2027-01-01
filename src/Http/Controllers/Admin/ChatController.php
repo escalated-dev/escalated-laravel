@@ -50,7 +50,7 @@ class ChatController extends Controller
             ->filter(fn (ChatSession $session) => ! $session->ticket || $this->canViewTicket($session->ticket))
             ->values();
 
-        return response()->json(['sessions' => $sessions]);
+        return response()->json(['sessions' => PageUsers::limit($sessions)]);
     }
 
     /**
