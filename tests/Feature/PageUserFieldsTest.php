@@ -5,6 +5,7 @@ use Escalated\Laravel\Models\SideConversation;
 use Escalated\Laravel\Models\Ticket;
 use Escalated\Laravel\Models\TicketLink;
 use Escalated\Laravel\Support\PageUsers;
+use Escalated\Laravel\Tests\Fixtures\TestUser;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
@@ -73,3 +74,16 @@ it('sends no field the host\'s model leaves out itself', function (array $visibl
     [['name', 'billing_reference'], ['name' => 'Test User']],
     [['billing_reference'], []],
 ]);
+
+it('keeps the key of a requester with a key of its own', function () {
+    $requester = new class(['customer_uuid' => 'c-1', 'name' => 'Customer', 'billing_reference' => 'cus_private']) extends TestUser
+    {
+        protected $primaryKey = 'customer_uuid';
+
+        protected $keyType = 'string';
+
+        public $incrementing = false;
+    };
+
+    expect(PageUsers::limit($requester)->toArray())->toBe(['customer_uuid' => 'c-1', 'name' => 'Customer']);
+});
