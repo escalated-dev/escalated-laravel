@@ -62,8 +62,10 @@ return [
 
     // The fields of a user (requester, author, assignee, ...) that Escalated's
     // pages send to the browser, besides the key and the display column. Add
-    // the ones your own versions of the pages read.
-    'page_user_fields' => ['name', 'email', 'avatar'],
+    // the ones your own versions of the pages read. These are all the ones the
+    // standard pages read; a requester's organization goes out by name, as
+    // the ticket's `organization`.
+    'page_user_fields' => ['name', 'email', 'avatar', 'is_online'],
 
     /*
     |--------------------------------------------------------------------------
