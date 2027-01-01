@@ -68,6 +68,13 @@ class SsoMessageIds
 
     protected function key(string $id): string
     {
-        return $this->tenants->enabled() ? hash('sha256', $this->tenants->id().'|'.$id) : $id;
+        if (! $this->tenants->enabled()) {
+            return $id;
+        }
+
+        // With the length first, as both parts may contain any separator.
+        $tenant = $this->tenants->id();
+
+        return hash('sha256', strlen($tenant).'|'.$tenant.'|'.$id);
     }
 }
