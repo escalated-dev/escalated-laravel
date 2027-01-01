@@ -20,6 +20,7 @@ use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
 use GuzzleHttp\Psr7\Response as PsrResponse;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Cookie;
@@ -942,6 +943,32 @@ it('creates a user in tenant mode only when the host gives it access', function 
     });
     $signIn('new@example.com')->assertRedirect();
     $this->assertAuthenticatedAs(TestUser::where('email', 'new@example.com')->sole());
+});
+
+it('refuses an existing user whose access to the tenant ended', function () {
+    $user = ssoUser();
+    $resolver = new class extends TestTenantResolver
+    {
+        public bool $active = false;
+
+        public function canAccess(Model $user, string $tenantId): bool
+        {
+            return $this->active && parent::canAccess($user, $tenantId);
+        }
+    };
+    $resolver->selected = 'a';
+    $resolver->members = ['a' => [$user->id]];
+    app()->instance(TenantResolver::class, $resolver);
+    config(['escalated.tenancy.enabled' => true]);
+    app(TenantContext::class)->run('a', fn () => jwtOn());
+    $signIn = fn () => $this->get(route('escalated.sso.jwt.callback', ['jwt' => jwtToken(['email' => $user->email])]));
+
+    $signIn()->assertForbidden();
+    $this->assertGuest();
+
+    $resolver->active = true;
+    $signIn()->assertRedirect();
+    $this->assertAuthenticatedAs($user);
 });
 
 it('maps the role claim only with roles on and role sync on', function () {
