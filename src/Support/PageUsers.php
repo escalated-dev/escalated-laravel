@@ -28,7 +28,6 @@ final class PageUsers
     public static function limit(mixed $data): mixed
     {
         $fields = [
-            Escalated::newUserModel()->getKeyName(),
             (string) config('escalated.user_display_column', 'name'),
             ...(array) config('escalated.page_user_fields', ['name', 'email', 'avatar']),
         ];
@@ -51,12 +50,13 @@ final class PageUsers
     /** @return list<string> */
     private function visible(Model $user): array
     {
+        $fields = [$user->getKeyName(), ...$this->fields];
         if ($user->getVisible() === []) {
-            return $this->fields;
+            return $fields;
         }
 
         // The host's model lists what it shows. An empty list would show all.
-        return array_values(array_intersect($this->fields, $user->getVisible())) ?: [''];
+        return array_values(array_intersect($fields, $user->getVisible())) ?: [''];
     }
 
     private function model(Model $model): Model
