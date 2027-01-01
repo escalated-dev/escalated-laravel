@@ -107,7 +107,7 @@ class PluginUIService
     }
 
     /**
-     * Register a custom page route.
+     * List a custom page. The plugin registers its route itself.
      *
      * @param  string  $route  Route name
      * @param  string  $component  Inertia component name
