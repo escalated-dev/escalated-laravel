@@ -2,9 +2,16 @@
 
 use Escalated\Laravel\Contracts\TenantResolver;
 use Escalated\Laravel\Database\Seeders\PermissionSeeder;
+use Escalated\Laravel\Mail\NewsletterMail;
 use Escalated\Laravel\Models\ApiToken;
+use Escalated\Laravel\Models\Contact;
+use Escalated\Laravel\Models\Newsletter\Newsletter;
+use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
+use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Models\Permission;
 use Escalated\Laravel\Models\Role;
+use Escalated\Laravel\Services\Newsletter\BounceSuppressionStore;
+use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
 use Escalated\Laravel\Services\SsoUserResolver;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Escalated\Laravel\Tests\Fixtures\TestTenantResolver;
@@ -13,6 +20,7 @@ use Illuminate\Auth\Events\PasswordReset;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Mail;
 
 /*
  * Runs on a connection with separate read and write databases, whatever the
@@ -203,6 +211,25 @@ it('gives no API token to a user the tenant can no longer see', function () {
     $this->actingAs($creator)
         ->patch('/support/admin/api-tokens/'.$token->id, ['abilities' => ['*']])
         ->assertSessionHasErrors('abilities');
+});
+
+it('sends no newsletter to somebody who opted out or bounced a moment ago', function () {
+    Mail::fake();
+    config(['escalated.enable_newsletters' => true]);
+    $list = NewsletterList::create(['name' => 'L', 'kind' => 'static']);
+    $newsletter = Newsletter::create(['subject' => 'Hi', 'from_email' => 'f@example.com', 'target_list_id' => $list->id, 'body_markdown' => 'hello', 'status' => 'sending']);
+    foreach (['left', 'bounced', 'kept'] as $name) {
+        $contact = Contact::create(['email' => $name.'@example.com']);
+        NewsletterDelivery::create(['newsletter_id' => $newsletter->id, 'contact_id' => $contact->id, 'email_at_send' => $contact->email, 'status' => 'pending', 'tracking_token' => $name]);
+    }
+    replicate($this->files);
+    Contact::where('email', 'left@example.com')->update(['marketing_opt_out_at' => now()]);
+    app(BounceSuppressionStore::class)->markBounced('bounced@example.com');
+
+    app(NewsletterDispatcherService::class)->dispatchBatch();
+
+    expect(NewsletterDelivery::query()->useWritePdo()->orderBy('id')->pluck('status')->all())->toBe(['suppressed', 'suppressed', 'sent']);
+    Mail::assertSent(NewsletterMail::class, 1);
 });
 
 it('goes by the mobile tokens as they are now', function (bool $tenancy) {
