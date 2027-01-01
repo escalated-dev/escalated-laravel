@@ -49,6 +49,8 @@ class SsoUserResolver
             }
 
             $user = $this->create($identity);
+        } elseif (! $this->tenants->canAccess($user)) {
+            throw new SsoException("SSO refused: [{$email}] has no access to this tenant.");
         }
 
         $this->syncRole($user, $identity['role']);
