@@ -48,6 +48,17 @@ final class PageUsers
         };
     }
 
+    /** @return list<string> */
+    private function visible(Model $user): array
+    {
+        if ($user->getVisible() === []) {
+            return $this->fields;
+        }
+
+        // The host's model lists what it shows. An empty list would show all.
+        return array_values(array_intersect($this->fields, $user->getVisible())) ?: [''];
+    }
+
     private function model(Model $model): Model
     {
         if (isset($this->copies[spl_object_id($model)])) {
@@ -57,7 +68,7 @@ final class PageUsers
         $copy = $this->copies[spl_object_id($model)] = clone $model;
         // A ticket's requester may be another of the host's models.
         if ($model instanceof $this->userModel || $model instanceof Ticketable) {
-            return $copy->setVisible($this->fields);
+            return $copy->setVisible($this->visible($model));
         }
 
         // Serializing a ticket reads these, which loads the users behind them.
