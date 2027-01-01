@@ -3,6 +3,7 @@
 use Escalated\Laravel\Models\ChatSession;
 use Escalated\Laravel\Models\SideConversation;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Models\TicketLink;
 use Escalated\Laravel\Support\PageUsers;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Gate;
@@ -22,12 +23,17 @@ beforeEach(function () {
 });
 
 it('sends only the user fields the screens show', function (string $route) {
+    $linked = Ticket::factory()->create();
+    $linked->addReply($this->customer, 'Hello');
+    TicketLink::create(['parent_ticket_id' => $this->ticket->id, 'child_ticket_id' => $linked->id, 'link_type' => 'related']);
+
     $response = $this->actingAs($this->admin)->withHeaders(['X-Inertia' => 'true'])->get(route($route, $this->ticket->reference))->assertOk();
 
     expect($response->getContent())->not->toContain('cus_private')->not->toContain('"email_verified_at"');
     $response->assertJsonPath('props.ticket.requester', ['id' => $this->customer->id, 'name' => 'Test User', 'email' => 'customer@example.com'])
         ->assertJsonPath('props.ticket.assignee.name', 'Admin')
-        ->assertJsonPath('props.ticket.replies.0.author.name', 'Test User');
+        ->assertJsonPath('props.ticket.replies.0.author.name', 'Test User')
+        ->assertJsonPath('props.ticket.related_tickets', [['id' => $linked->id, 'reference' => $linked->reference, 'subject' => $linked->subject, 'status' => 'open']]);
 })->with(['escalated.agent.tickets.show', 'escalated.admin.tickets.show']);
 
 it('limits users in ticket lists and in the panel\'s JSON', function () {

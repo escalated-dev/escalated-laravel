@@ -707,6 +707,9 @@ class Ticket extends Model
 
         return self::whereIn('id', $parentIds->merge($childIds))
             ->get(['id', 'reference', 'subject', 'status'])
+            // The appended attributes need columns that are not read here, and
+            // load full user records.
+            ->each->setAppends([])
             ->toArray();
     }
 
