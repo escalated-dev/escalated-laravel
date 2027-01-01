@@ -62,3 +62,12 @@ it('sends the fields the host adds, and leaves the models it was given alone', f
         ->and($page['n'])->toBe(1)
         ->and($ticket->toArray()['requester'])->toHaveKey('email');
 });
+
+it('sends no field the host\'s model leaves out itself', function (array $visible, array $sent) {
+    $user = $this->customer->setVisible($visible);
+
+    expect(PageUsers::limit($user)->toArray())->toBe($sent);
+})->with([
+    [['name', 'billing_reference'], ['name' => 'Test User']],
+    [['billing_reference'], []],
+]);
