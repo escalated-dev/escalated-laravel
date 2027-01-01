@@ -83,6 +83,9 @@ class NewsletterDispatcherService
     /** Whether the contact has opted out, or the address bounced or complained, since planning. */
     private function mustNotMail(NewsletterDelivery $delivery): bool
     {
+        // From the write connection, so an opt-out of a moment ago is seen.
+        $delivery->setRelation('contact', $delivery->contact()->useWritePdo()->first());
+
         return $delivery->contact?->marketing_opt_out_at !== null || $this->bounces->isBounced($delivery->email_at_send);
     }
 
