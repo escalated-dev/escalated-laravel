@@ -176,7 +176,8 @@ if (! function_exists('escalated_register_menu_item')) {
 
 if (! function_exists('escalated_register_page')) {
     /**
-     * Register a custom page route.
+     * List a custom page (PluginUIService::getCustomPages()). This registers no
+     * route: the plugin does that itself, with its own middleware.
      *
      * @param  string  $route  Route name
      * @param  string  $component  Inertia component name
