@@ -8,7 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - Changing a password on the user model signs the user out of the mobile API, as a password reset already did.
 - A JWT with `email_verified: false` is refused, as an OAuth profile already was. For both, any value but true now counts as not verified.
-- Agent and admin pages receive only the key, name, email and avatar of users, not every column of the host's user table. If your own versions of the pages read more, add the fields to `escalated.page_user_fields`.
+- Agent and admin pages receive only the key, name, email, avatar and online state of users, and the name of a requester's organization, not every column of the host's user table. If your own versions of the pages read more, add the fields to `escalated.page_user_fields`.
 
 ### Fixed
 
