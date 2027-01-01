@@ -87,3 +87,24 @@ it('keeps the key of a requester with a key of its own', function () {
 
     expect(PageUsers::limit($requester)->toArray())->toBe(['customer_uuid' => 'c-1', 'name' => 'Customer']);
 });
+
+it('gives every ticket its own users when they are loaded on the way', function () {
+    // PHP gives the ID of a freed object to a new one. Enough tickets of
+    // different kinds for that to happen.
+    mt_srand(3);
+    $users = collect(range(1, 20))->map(fn (int $n) => TestUser::create(['name' => "Customer {$n}", 'email' => "customer{$n}@example.com", 'password' => 'x']));
+    foreach (range(1, 120) as $n) {
+        $user = $users[mt_rand(0, 19)];
+        $ticket = Ticket::factory()->create(mt_rand(0, 3) > 0
+            ? ['requester_type' => $user->getMorphClass(), 'requester_id' => $user->id]
+            : ['requester_type' => null, 'requester_id' => null, 'guest_name' => 'Guest', 'guest_token' => "token-{$n}"]);
+        if (mt_rand(0, 1) === 1) {
+            $ticket->addReply($users[mt_rand(0, 19)], 'Hello');
+        }
+    }
+    $names = fn ($tickets) => $tickets->map(fn (Ticket $ticket) => [$ticket->id, $ticket->requester_name, $ticket->last_reply_author])->all();
+
+    foreach (range(1, 5) as $ignored) {
+        expect($names(PageUsers::limit(Ticket::all())))->toBe($names(Ticket::all()));
+    }
+});
