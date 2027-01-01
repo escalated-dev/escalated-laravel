@@ -40,14 +40,16 @@ it('limits users in ticket lists and in the panel\'s JSON', function () {
     $conversation = SideConversation::create(['ticket_id' => $this->ticket->id, 'subject' => 'S', 'channel' => 'internal', 'created_by' => $this->admin->id]);
     $conversation->replies()->create(['body' => 'B', 'author_id' => $this->admin->id]);
     ChatSession::create(['ticket_id' => $this->ticket->id, 'customer_session_id' => 'c1', 'agent_id' => $this->admin->id, 'status' => 'active', 'started_at' => now()]);
+    ChatSession::create(['ticket_id' => $this->ticket->id, 'customer_session_id' => 'c2', 'status' => 'waiting', 'started_at' => now()]);
     $this->actingAs($this->admin);
 
     $list = $this->withHeaders(['X-Inertia' => 'true'])->get(route('escalated.agent.tickets.index'))->assertOk();
     $conversations = $this->getJson(route('escalated.admin.tickets.side-conversations.index', $this->ticket->reference))->assertOk()
         ->assertJsonPath('conversations.0.creator.name', 'Admin');
     $chats = $this->getJson(route('escalated.admin.chat.active'))->assertOk()->assertJsonPath('sessions.0.agent.name', 'Admin');
+    $queue = $this->getJson(route('escalated.admin.chat.queue'))->assertOk()->assertJsonPath('sessions.0.ticket.requester.name', 'Test User');
 
-    foreach ([$list, $conversations, $chats] as $response) {
+    foreach ([$list, $conversations, $chats, $queue] as $response) {
         expect($response->getContent())->not->toContain('cus_private');
     }
 });
