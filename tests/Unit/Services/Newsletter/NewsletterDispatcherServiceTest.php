@@ -7,6 +7,7 @@ use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
 use Escalated\Laravel\Services\Newsletter\BounceSuppressionStore;
 use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 
@@ -186,3 +187,15 @@ it('auto-pauses a campaign whose first-N deliveries exceed the bounce rate', fun
 
     expect($newsletter->fresh()->status)->toBe('paused');
 });
+
+it('does not mail an address that opted out as another contact, in another letter case', function () {
+    $planned = makePendingDelivery();
+    Contact::create(['email' => strtoupper($planned->email_at_send), 'marketing_opt_out_at' => now()]);
+    $other = makePendingDelivery();
+    Contact::create(['email' => strtoupper($other->email_at_send)]);
+
+    $this->dispatcher->dispatchBatch();
+
+    expect($planned->fresh()->status)->toBe('suppressed')
+        ->and($other->fresh()->status)->toBe('sent');
+})->skip(fn () => in_array(DB::getDriverName(), ['mysql', 'mariadb'], true), 'MySQL and MariaDB keep such addresses unique');
