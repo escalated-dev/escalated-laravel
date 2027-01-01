@@ -34,7 +34,7 @@ final class PageUsers
     {
         $fields = [
             (string) config('escalated.user_display_column', 'name'),
-            ...(array) config('escalated.page_user_fields', ['name', 'email', 'avatar']),
+            ...(array) config('escalated.page_user_fields', ['name', 'email', 'avatar', 'is_online']),
         ];
 
         return (new self(Escalated::userModel(), array_values(array_unique($fields))))->walk($data);
@@ -64,6 +64,23 @@ final class PageUsers
         return array_values(array_intersect($fields, $user->getVisible())) ?: [''];
     }
 
+    /** The name of the `organization` or `company` the host's model serializes, if any. */
+    private function organization(Model $user): ?string
+    {
+        foreach (['organization', 'company'] as $key) {
+            $shown = ! in_array($key, $user->getHidden(), true)
+                && ($user->getVisible() === [] || in_array($key, $user->getVisible(), true))
+                && (array_key_exists($key, $user->getAttributes()) || $user->relationLoaded($key) || $user->hasAppended($key));
+            $value = $shown ? $user->getAttribute($key) : null;
+            $name = is_string($value) ? $value : data_get($value, 'name');
+            if (is_string($name) && $name !== '') {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
     private function model(Model $model): Model
     {
         if (isset($this->copies[$model])) {
@@ -81,6 +98,12 @@ final class PageUsers
         if ($copy instanceof Ticket && $copy->hasAppended('requester_name')) {
             $copy->requester_name;
             $copy->last_reply_author;
+        }
+
+        // The ticket page shows the requester's organization, by name only.
+        $requester = $copy instanceof Ticket && $copy->relationLoaded('requester') ? $copy->getRelation('requester') : null;
+        if ($requester instanceof Model && ! isset($copy->organization) && ($name = $this->organization($requester)) !== null) {
+            $copy->setAttribute('organization', $name);
         }
 
         foreach ($copy->getRelations() as $name => $related) {

@@ -108,3 +108,27 @@ it('gives every ticket its own users when they are loaded on the way', function 
         expect($names(PageUsers::limit(Ticket::all())))->toBe($names(Ticket::all()));
     }
 });
+
+it('sends the name of the requester\'s organization, never the record', function (Closure $prepare, ?string $expected) {
+    $requester = $prepare($this->customer);
+    $page = PageUsers::limit(['ticket' => $this->ticket->setRelation('requester', $requester)])['ticket']->toArray();
+
+    expect($page['organization'] ?? null)->toBe($expected)
+        ->and($page['requester'])->not->toHaveKeys(['organization', 'company'])
+        ->and(json_encode($page))->not->toContain('cus_private');
+})->with(function () {
+    $record = fn () => (new TestUser)->forceFill(['name' => 'Acme', 'billing_reference' => 'cus_private']);
+
+    return [
+        'a column' => [fn (TestUser $user) => $user->forceFill(['company' => 'Acme']), 'Acme'],
+        'a loaded relation' => [fn (TestUser $user) => $user->setRelation('organization', $record()), 'Acme'],
+        'the organization first' => [fn (TestUser $user) => $user->forceFill(['company' => 'Other'])->setRelation('organization', $record()), 'Acme'],
+        'a hidden one' => [fn (TestUser $user) => $user->forceFill(['company' => 'Acme'])->makeHidden('company'), null],
+        'not in the visible list' => [fn (TestUser $user) => $user->forceFill(['company' => 'Acme'])->setVisible(['id', 'name']), null],
+        'none' => [fn (TestUser $user) => $user, null],
+    ];
+});
+
+it('sends whether the requester is online when the host sets it', function () {
+    expect(PageUsers::limit($this->customer->forceFill(['is_online' => true]))->toArray())->toHaveKey('is_online', true);
+});
