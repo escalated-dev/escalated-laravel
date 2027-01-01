@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Pagination\AbstractCursorPaginator;
 use Illuminate\Pagination\AbstractPaginator;
 use Illuminate\Support\Collection;
+use SplObjectStorage;
 
 /**
  * Limits the host's user records in page data to the fields the screens show
@@ -19,11 +20,15 @@ use Illuminate\Support\Collection;
  */
 final class PageUsers
 {
-    /** @var array<int, Model> Copies by the original's object ID, which also ends cycles. */
-    private array $copies = [];
+    /** @var SplObjectStorage<Model, Model> Copies by their original, which also ends cycles. */
+    private SplObjectStorage $copies;
 
     /** @param  list<string>  $fields */
-    private function __construct(private readonly string $userModel, private readonly array $fields) {}
+    private function __construct(private readonly string $userModel, private readonly array $fields)
+    {
+        // Not by object ID: PHP gives the ID of a freed original to another model.
+        $this->copies = new SplObjectStorage;
+    }
 
     public static function limit(mixed $data): mixed
     {
@@ -61,11 +66,11 @@ final class PageUsers
 
     private function model(Model $model): Model
     {
-        if (isset($this->copies[spl_object_id($model)])) {
-            return $this->copies[spl_object_id($model)];
+        if (isset($this->copies[$model])) {
+            return $this->copies[$model];
         }
 
-        $copy = $this->copies[spl_object_id($model)] = clone $model;
+        $copy = $this->copies[$model] = clone $model;
         // A ticket's requester may be another of the host's models.
         if ($model instanceof $this->userModel || $model instanceof Ticketable) {
             return $copy->setVisible($this->visible($model));
