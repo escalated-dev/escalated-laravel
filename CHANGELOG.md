@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.29] - 2027-01-01
+
+### Security
+
+- Amazon SES webhooks, for inbound mail and for newsletter events, accept only the three message types Amazon SNS sends. Any other type is refused. Sites that receive mail or newsletter events through Amazon SES should update. Found and fixed by @iefken.
+
 ## [1.9.28] - 2026-12-30
 
 ### Security
