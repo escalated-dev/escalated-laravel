@@ -3,6 +3,7 @@
 namespace Escalated\Laravel\Services\Newsletter;
 
 use Escalated\Laravel\Mail\NewsletterMail;
+use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Tenancy\TenantContext;
@@ -10,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Throwable;
 
 class NewsletterDispatcherService
@@ -83,10 +85,13 @@ class NewsletterDispatcherService
     /** Whether the contact has opted out, or the address bounced or complained, since planning. */
     private function mustNotMail(NewsletterDelivery $delivery): bool
     {
-        // From the write connection, so an opt-out of a moment ago is seen.
-        $delivery->setRelation('contact', $delivery->contact()->useWritePdo()->first());
-
-        return $delivery->contact?->marketing_opt_out_at !== null || $this->bounces->isBounced($delivery->email_at_send);
+        // From the write connection, so an opt-out of a moment ago is seen. By
+        // address too: older contacts may share one in other letter cases.
+        return Contact::query()->useWritePdo()
+            ->whereNotNull('marketing_opt_out_at')
+            ->where(fn (Builder $query) => $query->whereKey($delivery->contact_id)
+                ->orWhereRaw('LOWER(email) = ?', [Str::lower($delivery->email_at_send)]))
+            ->exists() || $this->bounces->isBounced($delivery->email_at_send);
     }
 
     private function dispatchOne(NewsletterDelivery $delivery): void
