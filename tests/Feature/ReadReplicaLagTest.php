@@ -228,7 +228,8 @@ it('sends no newsletter to somebody who opted out or bounced a moment ago', func
 
     app(NewsletterDispatcherService::class)->dispatchBatch();
 
-    expect(NewsletterDelivery::query()->useWritePdo()->orderBy('id')->pluck('status')->all())->toBe(['suppressed', 'suppressed', 'sent']);
+    expect(NewsletterDelivery::query()->useWritePdo()->orderBy('id')->pluck('status')->all())->toBe(['suppressed', 'suppressed', 'sent'])
+        ->and(NewsletterDelivery::query()->useWritePdo()->whereNotNull('claimed_at')->count())->toBe(0);
     Mail::assertSent(NewsletterMail::class, 1);
 });
 
