@@ -125,6 +125,8 @@ it('sends the name of the requester\'s organization, never the record', function
         'the organization first' => [fn (TestUser $user) => $user->forceFill(['company' => 'Other'])->setRelation('organization', $record()), 'Acme'],
         'a hidden one' => [fn (TestUser $user) => $user->forceFill(['company' => 'Acme'])->makeHidden('company'), null],
         'not in the visible list' => [fn (TestUser $user) => $user->forceFill(['company' => 'Acme'])->setVisible(['id', 'name']), null],
+        'a record that hides its name' => [fn (TestUser $user) => $user->setRelation('organization', $record()->makeHidden('name')), null],
+        'a record that does not list its name' => [fn (TestUser $user) => $user->setRelation('organization', $record()->setVisible(['id'])), null],
         'none' => [fn (TestUser $user) => $user, null],
     ];
 });
