@@ -8,6 +8,7 @@ use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
@@ -40,6 +41,7 @@ class NewsletterDispatcherService
 
         if ($allowance > 0) {
             $ids = $this->dueDeliveries()->orderBy('id')->limit(min($batchSize, $allowance))->pluck('id');
+            $optedOut = $this->optedOutAddresses($ids);
 
             foreach ($ids as $id) {
                 // Taken one at a time, right before its mail: another run may
@@ -51,7 +53,7 @@ class NewsletterDispatcherService
                 }
                 // Deliveries are planned for the whole list at once, and the
                 // last may go out much later.
-                if ($this->mustNotMail($delivery)) {
+                if (isset($optedOut[Str::lower($delivery->email_at_send)]) || $this->mustNotMail($delivery)) {
                     $delivery->update(['status' => 'suppressed', 'claimed_at' => null, 'next_attempt_at' => null]);
 
                     continue;
@@ -82,16 +84,35 @@ class NewsletterDispatcherService
             });
     }
 
+    /**
+     * The addresses of these deliveries that opted out, in lower case, as keys.
+     * Older contacts may share an address in other letter cases, and only one of
+     * them may have opted out. No index helps here, so this runs once per batch.
+     *
+     * @param  Collection<int, mixed>  $ids
+     * @return array<string, int>
+     */
+    private function optedOutAddresses(Collection $ids): array
+    {
+        $emails = NewsletterDelivery::query()->whereKey($ids->all())->pluck('email_at_send')
+            ->map(fn (string $email) => Str::lower($email))->unique()->values();
+        if ($emails->isEmpty()) {
+            return [];
+        }
+
+        return Contact::query()->useWritePdo()
+            ->whereNotNull('marketing_opt_out_at')
+            ->whereRaw('LOWER(email) IN ('.$emails->map(fn () => '?')->implode(', ').')', $emails->all())
+            ->pluck('email')
+            ->map(fn (string $email) => Str::lower($email))->flip()->all();
+    }
+
     /** Whether the contact has opted out, or the address bounced or complained, since planning. */
     private function mustNotMail(NewsletterDelivery $delivery): bool
     {
-        // From the write connection, so an opt-out of a moment ago is seen. By
-        // address too: older contacts may share one in other letter cases.
-        return Contact::query()->useWritePdo()
-            ->whereNotNull('marketing_opt_out_at')
-            ->where(fn (Builder $query) => $query->whereKey($delivery->contact_id)
-                ->orWhereRaw('LOWER(email) = ?', [Str::lower($delivery->email_at_send)]))
-            ->exists() || $this->bounces->isBounced($delivery->email_at_send);
+        // From the write connection, so an opt-out of a moment ago is seen.
+        return Contact::query()->useWritePdo()->whereKey($delivery->contact_id)->whereNotNull('marketing_opt_out_at')->exists()
+            || $this->bounces->isBounced($delivery->email_at_send);
     }
 
     private function dispatchOne(NewsletterDelivery $delivery): void
