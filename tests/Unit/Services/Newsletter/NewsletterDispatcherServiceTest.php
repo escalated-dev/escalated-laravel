@@ -5,6 +5,7 @@ use Escalated\Laravel\Models\Contact;
 use Escalated\Laravel\Models\Newsletter\Newsletter;
 use Escalated\Laravel\Models\Newsletter\NewsletterDelivery;
 use Escalated\Laravel\Models\Newsletter\NewsletterList;
+use Escalated\Laravel\Services\Newsletter\BounceSuppressionStore;
 use Escalated\Laravel\Services\Newsletter\NewsletterDispatcherService;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
@@ -36,6 +37,22 @@ it('claims pending rows, sends mail, and marks them sent', function () {
     Mail::assertSent(NewsletterMail::class, 1);
     expect($delivery->fresh()->status)->toBe('sent');
     expect($delivery->fresh()->sent_at)->not->toBeNull();
+});
+
+it('does not mail a contact who opted out or whose address bounced after planning', function () {
+    $optedOut = makePendingDelivery();
+    $optedOut->contact->update(['marketing_opt_out_at' => now()]);
+    $bounced = makePendingDelivery();
+    app(BounceSuppressionStore::class)->markBounced($bounced->email_at_send);
+    $other = makePendingDelivery();
+
+    $this->dispatcher->dispatchBatch();
+
+    Mail::assertSent(NewsletterMail::class, 1);
+    expect($optedOut->fresh())->status->toBe('suppressed')->claimed_at->toBeNull()
+        ->and($bounced->fresh()->status)->toBe('suppressed')
+        ->and($other->fresh()->status)->toBe('sent')
+        ->and($optedOut->newsletter->fresh())->status->toBe('sent')->summary_sent->toBe(0);
 });
 
 it('does not queue a mail again that went out before an error', function () {

@@ -97,6 +97,30 @@ it('takes SendGrid events only with a valid signature over the body', function (
     expect($this->delivery->fresh()->status)->toBe('complained');
 });
 
+it('records a SendGrid bounce as permanent unless the mail was only blocked', function (string $type, string $status) {
+    [$private, $public] = sendgridKeyPair();
+    config(['escalated.newsletters.webhooks.sendgrid_public_key' => $public]);
+    $body = json_encode([['event' => 'bounce', 'type' => $type, 'reason' => 'r', 'smtp-id' => "<{$this->messageId}>"]]);
+    openssl_sign('1700000000'.$body, $signature, $private, OPENSSL_ALGO_SHA256);
+
+    ($this->send)('sendgrid', $body, [
+        'HTTP_X_TWILIO_EMAIL_EVENT_WEBHOOK_SIGNATURE' => base64_encode($signature),
+        'HTTP_X_TWILIO_EMAIL_EVENT_WEBHOOK_TIMESTAMP' => '1700000000',
+    ])->assertOk();
+
+    expect($this->delivery->fresh()->status)->toBe($status);
+})->with([['bounce', 'bounced'], ['blocked', 'sent']]);
+
+it('finds the mail of a Postmark event by its metadata', function () {
+    config(['escalated.inbound_email.postmark.token' => 'postmark-secret']);
+    $event = fn (mixed $token) => json_encode(['RecordType' => 'Bounce', 'Type' => 'HardBounce', 'MessageID' => '883953f4-6105-42a2-a16a-77a8eac79483', 'Metadata' => ['newsletter_token' => $token]]);
+
+    ($this->send)('postmark', $event(['tokABC123']), ['HTTP_X_POSTMARK_TOKEN' => 'postmark-secret'])->assertOk();
+    expect($this->delivery->fresh()->status)->toBe('sent');
+    ($this->send)('postmark', $event('tokABC123'), ['HTTP_X_POSTMARK_TOKEN' => 'postmark-secret'])->assertOk();
+    expect($this->delivery->fresh()->status)->toBe('bounced');
+});
+
 it('takes SES events and confirms the subscription only for the configured topic', function () {
     config(['escalated.newsletters.webhooks.ses_topic_arn' => NEWSLETTER_TOPIC]);
     [$private, $certificate] = SamlIdp::keyPair();
@@ -111,7 +135,9 @@ it('takes SES events and confirms the subscription only for the configured topic
 
         return json_encode($payload + ['Signature' => base64_encode($signature)]);
     };
-    $complaint = ['Type' => 'Notification', 'Message' => json_encode(['eventType' => 'Complaint', 'mail' => ['messageId' => $this->messageId]])];
+    $complaint = ['Type' => 'Notification', 'Message' => json_encode(['eventType' => 'Complaint', 'mail' => [
+        'messageId' => '0100017a-ses-own-id', 'headers' => [['name' => 'Subject', 'value' => 'X'], ['name' => 'Message-ID', 'value' => "<{$this->messageId}>"]],
+    ]])];
     // SNS sends its JSON as text/plain.
     $plain = ['CONTENT_TYPE' => 'text/plain; charset=UTF-8'];
 

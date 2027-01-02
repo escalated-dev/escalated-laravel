@@ -6,7 +6,9 @@ use Escalated\Laravel\Escalated;
 use Escalated\Laravel\Exceptions\SsoException;
 use Escalated\Laravel\Models\Role;
 use Escalated\Laravel\Support\AccessFeatures;
+use Escalated\Laravel\Tenancy\TenantContext;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 
@@ -20,6 +22,8 @@ use Illuminate\Support\Str;
  */
 class SsoUserResolver
 {
+    public function __construct(protected TenantContext $tenants) {}
+
     /**
      * @param  array{email: string, name: string, role: string}  $identity
      *
@@ -44,16 +48,46 @@ class SsoUserResolver
                 throw new SsoException("SSO refused: no user has the email [{$email}] and escalated.sso.create_users is off.");
             }
 
-            $class = Escalated::userModel();
-            $user = new $class;
-            $user->forceFill([
-                'name' => $identity['name'] !== '' ? $identity['name'] : Str::before($email, '@'),
-                'email' => $email,
-                'password' => Hash::make(Str::random(64)),
-            ])->save();
+            $user = $this->create($identity);
         }
 
         $this->syncRole($user, $identity['role']);
+
+        return $user;
+    }
+
+    /**
+     * In tenant mode the account stays only if the host gave it access to the
+     * tenant while it was saved; Escalated cannot establish membership.
+     *
+     * @throws SsoException
+     */
+    protected function create(array $identity): Model
+    {
+        $email = $identity['email'];
+        $user = Escalated::newUserModel();
+        $user->forceFill([
+            'name' => $identity['name'] !== '' ? $identity['name'] : Str::before($email, '@'),
+            'email' => $email,
+            'password' => Hash::make(Str::random(64)),
+        ]);
+
+        if (! $this->tenants->enabled()) {
+            $user->save();
+
+            return $user;
+        }
+
+        try {
+            $user->getConnection()->transaction(function () use ($user, $email) {
+                $user->save();
+                if (! $this->tenants->canAccess($user)) {
+                    throw new SsoException("SSO refused: the host gave the new user [{$email}] no access to this tenant.");
+                }
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            throw new SsoException("SSO refused: [{$email}] has an account without access to this tenant.", 0, $e);
+        }
 
         return $user;
     }

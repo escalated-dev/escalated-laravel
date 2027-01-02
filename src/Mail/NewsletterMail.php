@@ -15,6 +15,9 @@ class NewsletterMail extends Mailable
 {
     use Queueable, SerializesModels;
 
+    /** Metadata key of the tracking token, for providers whose webhooks do not return our Message-ID. */
+    public const TOKEN_METADATA = 'newsletter_token';
+
     public function __construct(public readonly NewsletterDelivery $delivery) {}
 
     public function envelope(): Envelope
@@ -25,6 +28,7 @@ class NewsletterMail extends Mailable
             from: new Address($n->from_email, $n->from_name ?? null),
             replyTo: $n->reply_to ? [new Address($n->reply_to)] : [],
             subject: $this->resolveSubject(),
+            metadata: [self::TOKEN_METADATA => $this->delivery->tracking_token],
         );
     }
 
@@ -34,11 +38,11 @@ class NewsletterMail extends Mailable
         $unsub = url("/escalated/n/u/{$delivery->tracking_token}");
         $host = parse_url(config('app.url'), PHP_URL_HOST) ?? 'localhost';
 
-        return new Headers(text: [
+        // Not a text header: the mailer refuses this one as text.
+        return new Headers(messageId: 'n-'.$delivery->newsletter_id.'-'.$delivery->tracking_token.'@'.$host, text: [
             'List-Unsubscribe' => "<{$unsub}>",
             'List-Unsubscribe-Post' => 'List-Unsubscribe=One-Click',
             'X-Escalated-Newsletter-Id' => (string) $delivery->newsletter_id,
-            'Message-ID' => '<n-'.$delivery->newsletter_id.'-'.$delivery->tracking_token.'@'.$host.'>',
         ]);
     }
 

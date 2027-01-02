@@ -5,6 +5,7 @@ namespace Escalated\Laravel\Http\Controllers\Webhooks;
 use Escalated\Laravel\Mail\Adapters\MailgunAdapter;
 use Escalated\Laravel\Mail\Adapters\PostmarkAdapter;
 use Escalated\Laravel\Mail\Adapters\SesAdapter;
+use Escalated\Laravel\Mail\NewsletterMail;
 use Escalated\Laravel\Services\Newsletter\NewsletterTrackerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,9 @@ class NewsletterEspWebhookController extends Controller
         }
 
         $type = (string) $request->input('RecordType');
-        $token = $this->tokenFromMessageId((string) $request->input('MessageID'));
+        // MessageID is Postmark's own ID, not the one the mail was sent with.
+        $metadata = $request->input('Metadata.'.NewsletterMail::TOKEN_METADATA);
+        $token = $this->tokenFromMessageId((string) $request->input('MessageID')) ?: (is_string($metadata) ? $metadata : '');
         match ($type) {
             'Open' => $this->tracker->recordOpen($token),
             'Click' => $this->tracker->recordClick($token, (string) $request->input('OriginalLink', '')),
@@ -83,8 +86,7 @@ class NewsletterEspWebhookController extends Controller
             $body = json_decode($body, true);
         }
         $eventType = $body['eventType'] ?? null;
-        $messageId = $body['mail']['messageId'] ?? '';
-        $token = $this->tokenFromMessageId($messageId);
+        $token = $this->sesToken(is_array($body['mail'] ?? null) ? $body['mail'] : []);
         match ($eventType) {
             'Open' => $this->tracker->recordOpen($token),
             'Click' => $this->tracker->recordClick($token, $body['click']['link'] ?? ''),
@@ -112,7 +114,8 @@ class NewsletterEspWebhookController extends Controller
                 'click' => $this->tracker->recordClick($token, $event['url'] ?? ''),
                 'bounce' => $this->tracker->recordBounce(
                     $token,
-                    ($event['type'] ?? '') === 'blocked' ? 'hard' : 'soft',
+                    // "blocked" is a refusal for now; every other bounce is permanent.
+                    ($event['type'] ?? '') === 'blocked' ? 'soft' : 'hard',
                     $event['reason'] ?? null,
                 ),
                 'dropped' => $this->tracker->recordBounce($token, 'hard', $event['reason'] ?? null),
@@ -150,6 +153,25 @@ class NewsletterEspWebhookController extends Controller
     private function isHardBounce(?string $postmarkType): bool
     {
         return in_array($postmarkType, ['HardBounce', 'BadEmailAddress', 'BlockedRecipient'], true);
+    }
+
+    /** `messageId` is the ID SES gave the mail. The headers keep the one it was sent with. */
+    private function sesToken(array $mail): string
+    {
+        $ids = [$mail['commonHeaders']['messageId'] ?? null, $mail['messageId'] ?? null];
+        foreach ((array) ($mail['headers'] ?? []) as $header) {
+            if (is_array($header) && is_string($header['name'] ?? null) && strcasecmp($header['name'], 'Message-ID') === 0) {
+                $ids[] = $header['value'] ?? null;
+            }
+        }
+
+        foreach ($ids as $id) {
+            if (is_string($id) && ($token = $this->tokenFromMessageId($id)) !== '') {
+                return $token;
+            }
+        }
+
+        return '';
     }
 
     private function tokenFromMessageId(string $messageId): string

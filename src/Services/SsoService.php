@@ -468,9 +468,7 @@ class SsoService
             throw new SsoException('OAuth refused: '.$e->getMessage(), 0, $e);
         }
 
-        if (array_key_exists('email_verified', $profile) && in_array($profile['email_verified'], [false, 'false', 0, '0'], true)) {
-            throw new SsoException('OAuth refused: the provider says the email is not verified.');
-        }
+        $this->refuseUnverifiedEmail($profile, 'OAuth');
 
         $claim = fn (string $name, string $fallback = '') => trim((string) (data_get($profile, $name) ?? data_get($profile, $fallback) ?? ''));
 
@@ -520,6 +518,8 @@ class SsoService
             throw new SsoException('JWT refused: no exp claim.');
         }
 
+        $this->refuseUnverifiedEmail($claims, 'JWT');
+
         $audience = (string) (config('escalated.sso.jwt_audience') ?: config('app.url'));
         $tokenAudiences = array_map('strval', (array) ($claims['aud'] ?? []));
         if ($audience === '' || ! in_array($audience, $tokenAudiences, true)) {
@@ -541,6 +541,19 @@ class SsoService
             $claim((string) $config['sso_attr_name'], 'name'),
             $claim((string) $config['sso_attr_role']),
         );
+    }
+
+    /**
+     * `email_verified` is optional, and many providers leave it out. When it is
+     * there it must say yes.
+     *
+     * @throws SsoException
+     */
+    protected function refuseUnverifiedEmail(array $claims, string $kind): void
+    {
+        if (array_key_exists('email_verified', $claims) && ! filter_var($claims['email_verified'], FILTER_VALIDATE_BOOLEAN)) {
+            throw new SsoException("{$kind} refused: the provider says the email is not verified.");
+        }
     }
 
     public function clockSkew(): int

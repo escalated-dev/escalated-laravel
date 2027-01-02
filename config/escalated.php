@@ -60,6 +60,11 @@ return [
     'user_model' => env('ESCALATED_USER_MODEL', 'App\\Models\\User'),
     'user_display_column' => env('ESCALATED_USER_DISPLAY_COLUMN', 'name'),
 
+    // The fields of a user (requester, author, assignee, ...) that Escalated's
+    // pages send to the browser, besides the key and the display column. Add
+    // the ones your own versions of the pages read.
+    'page_user_fields' => ['name', 'email', 'avatar'],
+
     /*
     |--------------------------------------------------------------------------
     | User Key Type

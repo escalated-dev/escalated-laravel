@@ -427,6 +427,19 @@ it('deletes the user\'s mobile tokens on a password reset and keeps the others',
     expect(ApiToken::orderBy('id')->pluck('id')->all())->toBe($kept);
 });
 
+it('deletes the user\'s mobile tokens when their password changes, and only then', function () {
+    $user = mobileRefreshUser();
+    $headers = mobileProfileHeaders($user);
+    $staff = ApiToken::createToken($user, 'Staff token', ['*'])['token']->id;
+
+    $user->update(['name' => 'New name']);
+    $this->getJson('/support/api/v1/mobile/auth/me', $headers)->assertOk();
+
+    $user->update(['password' => bcrypt('new-password')]);
+    $this->getJson('/support/api/v1/mobile/auth/me', $headers)->assertUnauthorized();
+    expect(ApiToken::pluck('id')->all())->toBe([$staff]);
+});
+
 it('does not refresh a token deleted by a password reset during the request', function () {
     $user = mobileRefreshUser();
     $headers = mobileProfileHeaders($user);

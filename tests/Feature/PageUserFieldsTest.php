@@ -1,0 +1,58 @@
+<?php
+
+use Escalated\Laravel\Models\ChatSession;
+use Escalated\Laravel\Models\SideConversation;
+use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\PageUsers;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
+
+beforeEach(function () {
+    Gate::define('escalated-agent', fn ($user) => $user->is_agent || $user->is_admin);
+    Gate::define('escalated-admin', fn ($user) => $user->is_admin);
+    Schema::table('users', fn ($table) => $table->string('billing_reference')->nullable());
+
+    $this->customer = $this->createTestUser(['email' => 'customer@example.com', 'billing_reference' => 'cus_private']);
+    $this->admin = $this->createAdmin(['billing_reference' => 'cus_private']);
+    $this->ticket = Ticket::factory()->create([
+        'requester_type' => $this->customer->getMorphClass(), 'requester_id' => $this->customer->id, 'assigned_to' => $this->admin->id,
+    ]);
+    $this->ticket->addReply($this->customer, 'Hello');
+});
+
+it('sends only the user fields the screens show', function (string $route) {
+    $response = $this->actingAs($this->admin)->withHeaders(['X-Inertia' => 'true'])->get(route($route, $this->ticket->reference))->assertOk();
+
+    expect($response->getContent())->not->toContain('cus_private')->not->toContain('"email_verified_at"');
+    $response->assertJsonPath('props.ticket.requester', ['id' => $this->customer->id, 'name' => 'Test User', 'email' => 'customer@example.com'])
+        ->assertJsonPath('props.ticket.assignee.name', 'Admin')
+        ->assertJsonPath('props.ticket.replies.0.author.name', 'Test User');
+})->with(['escalated.agent.tickets.show', 'escalated.admin.tickets.show']);
+
+it('limits users in ticket lists and in the panel\'s JSON', function () {
+    $conversation = SideConversation::create(['ticket_id' => $this->ticket->id, 'subject' => 'S', 'channel' => 'internal', 'created_by' => $this->admin->id]);
+    $conversation->replies()->create(['body' => 'B', 'author_id' => $this->admin->id]);
+    ChatSession::create(['ticket_id' => $this->ticket->id, 'customer_session_id' => 'c1', 'agent_id' => $this->admin->id, 'status' => 'active', 'started_at' => now()]);
+    $this->actingAs($this->admin);
+
+    $list = $this->withHeaders(['X-Inertia' => 'true'])->get(route('escalated.agent.tickets.index'))->assertOk();
+    $conversations = $this->getJson(route('escalated.admin.tickets.side-conversations.index', $this->ticket->reference))->assertOk()
+        ->assertJsonPath('conversations.0.creator.name', 'Admin');
+    $chats = $this->getJson(route('escalated.admin.chat.active'))->assertOk()->assertJsonPath('sessions.0.agent.name', 'Admin');
+
+    foreach ([$list, $conversations, $chats] as $response) {
+        expect($response->getContent())->not->toContain('cus_private');
+    }
+});
+
+it('sends the fields the host adds, and leaves the models it was given alone', function () {
+    config(['escalated.page_user_fields' => ['billing_reference']]);
+    $ticket = $this->ticket->load('requester');
+
+    $page = PageUsers::limit(['tickets' => new LengthAwarePaginator(collect([$ticket]), 1, 10), 'n' => 1]);
+
+    expect($page['tickets']->toArray()['data'][0]['requester'])->toBe(['id' => $this->customer->id, 'name' => 'Test User', 'billing_reference' => 'cus_private'])
+        ->and($page['n'])->toBe(1)
+        ->and($ticket->toArray()['requester'])->toHaveKey('email');
+});

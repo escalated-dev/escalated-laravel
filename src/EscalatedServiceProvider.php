@@ -797,6 +797,8 @@ class EscalatedServiceProvider extends ServiceProvider
             }
         });
         Event::listen(PasswordReset::class, Listeners\DeleteMobileTokens::class);
+        // By name: calling the model's updated() would boot it this early.
+        Event::listen('eloquent.updated: '.ltrim(Escalated::userModel(), '\\'), [Listeners\DeleteMobileTokens::class, 'userUpdated']);
         Event::listen(RequestHandled::class, [WidgetCors::class, 'decorateEarlyResponse']);
         if (config('escalated.api.enabled', false)) {
             Event::listen(RequestHandled::class, [DenyFraming::class, 'decorateEarlyResponse']);
