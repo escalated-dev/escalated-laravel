@@ -297,7 +297,7 @@ class InstallCommand extends Command
         $json = rescue(fn () => file_get_contents(base_path('package.json')), '', false);
         $manifest = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', (string) $json), true);
 
-        foreach (['dependencies', 'devDependencies', 'optionalDependencies'] as $group) {
+        foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as $group) {
             if (isset($manifest[$group][$scoped])) {
                 return $scoped;
             }
@@ -314,7 +314,7 @@ class InstallCommand extends Command
                 // routinely exceeds Laravel's default 60s Process timeout. Give it
                 // headroom, and catch the timeout (and a missing/offline npm) so the
                 // whole installer degrades to manual instructions instead of aborting.
-                $result = Process::timeout(300)->run('npm install '.$this->uiPackage());
+                $result = Process::path(base_path())->timeout(300)->run('npm install '.$this->uiPackage());
 
                 if ($result->successful()) {
                     return true;

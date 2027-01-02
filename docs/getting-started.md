@@ -17,12 +17,11 @@ with Pest 4 selected for Laravel 13.
 
 ```bash
 composer require escalated-dev/escalated-laravel tightenco/ziggy
-npm install escalated
 php artisan escalated:install
 php artisan migrate
 ```
 
-The install command will offer to automatically configure your User model with the `Ticketable` interface and `HasTickets` trait. If you prefer to do this manually, or if you use a custom user model, add the following:
+The install command runs `npm install escalated` for you, or keeps `@escalated-dev/escalated` if your app already has it. It will also offer to automatically configure your User model with the `Ticketable` interface and `HasTickets` trait. If you prefer to do this manually, or if you use a custom user model, add the following:
 
 ```php
 use Escalated\Laravel\Contracts\HasTickets;

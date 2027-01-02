@@ -493,13 +493,14 @@ it('installs the short name, and keeps the scoped one where the app has it', fun
         callMethod(makeCommand(true), 'installNpmPackage');
     });
 
-    Process::assertRan('npm install '.$package);
+    Process::assertRan(fn ($process) => $process->command === 'npm install '.$package && str_contains((string) $process->path, 'escalated-install-'));
 })->with([
     'no package.json' => [null, 'escalated'],
     'a new app' => ['{"devDependencies":{"vite":"^7.0.7"}}', 'escalated'],
     'the scoped package' => ['{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'the scoped package in devDependencies' => ['{"devDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'the scoped package in optionalDependencies' => ['{"optionalDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in peerDependencies' => ['{"peerDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'the scoped package after a byte order mark' => ["\xEF\xBB\xBF".'{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'a package.json that is not JSON' => ['{', 'escalated'],
 ]);
