@@ -48,7 +48,8 @@ class NewsletterDispatcherService
                 // have sent it, or the newsletter may have been paused, since
                 // the list was read.
                 $claimed = $this->dueDeliveries()->whereKey($id)->update(['status' => 'queued', 'claimed_at' => now()]);
-                if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
+                // From the write connection: an older copy has no claim to clear.
+                if ($claimed === 0 || ! $delivery = NewsletterDelivery::query()->useWritePdo()->find($id)) {
                     continue;
                 }
                 // Deliveries are planned for the whole list at once, and the
