@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- `escalated:install` installs the shared UI as `escalated`. `@escalated-dev/escalated` is still published with the same files, and an app that has it keeps it.
+
+### Fixed
+
+- The setup steps say that the pages need Ziggy. Without it the agent dashboard failed.
+
 ## [1.9.30] - 2027-01-01
 
 ### Security

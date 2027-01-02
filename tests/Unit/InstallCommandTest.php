@@ -482,6 +482,26 @@ it('shows manual instructions when npm install exits non-zero', function () {
     expect($thrown)->toBeNull();
 });
 
+it('installs the short name, and keeps the scoped one where the app has it', function (?string $manifest, string $package) {
+    Process::preventStrayProcesses();
+    Process::fake();
+
+    withScratchApp(null, function () use ($manifest) {
+        if ($manifest !== null) {
+            file_put_contents(base_path('package.json'), $manifest);
+        }
+        callMethod(makeCommand(true), 'installNpmPackage');
+    });
+
+    Process::assertRan('npm install '.$package);
+})->with([
+    'no package.json' => [null, 'escalated'],
+    'a new app' => ['{"devDependencies":{"vite":"^7.0.7"}}', 'escalated'],
+    'the scoped package' => ['{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in devDependencies' => ['{"devDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'a package.json that is not JSON' => ['{', 'escalated'],
+]);
+
 // --- enableScheduleAutoRegister ---
 
 /**
@@ -589,6 +609,8 @@ it('prints the Tailwind setup for v3 and for v4', function () {
     callMethod($command, 'outputSetupInstructions');
 
     expect($buffer->fetch())
-        ->toContain("'./node_modules/@escalated-dev/escalated/src/**/*.{vue,js}',")
-        ->toContain("@source '../../node_modules/@escalated-dev/escalated/src';");
+        ->toContain("'./node_modules/escalated/src/**/*.{vue,js}',")
+        ->toContain("@source '../../node_modules/escalated/src';")
+        ->toContain("resolve: { alias: { '@escalated-dev/escalated': 'escalated' } },")
+        ->toContain('composer require tightenco/ziggy');
 });
