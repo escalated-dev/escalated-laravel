@@ -199,3 +199,25 @@ it('does not mail an address that opted out as another contact, in another lette
     expect($planned->fresh()->status)->toBe('suppressed')
         ->and($other->fresh()->status)->toBe('sent');
 })->skip(fn () => in_array(DB::getDriverName(), ['mysql', 'mariadb'], true), 'MySQL and MariaDB keep such addresses unique');
+
+it('looks for opted-out addresses once per batch, and for the contact before each mail', function () {
+    $first = makePendingDelivery();
+    $second = makePendingDelivery();
+    $third = makePendingDelivery();
+    NewsletterDelivery::updated(function (NewsletterDelivery $delivery) use ($first, $second) {
+        if ($delivery->is($first) && $delivery->status === 'sent') {
+            $second->contact->update(['marketing_opt_out_at' => now()]);
+        }
+    });
+    $lookups = 0;
+    DB::listen(function ($query) use (&$lookups) {
+        $lookups += str_contains($query->sql, 'LOWER(email)') ? 1 : 0;
+    });
+
+    $this->dispatcher->dispatchBatch();
+
+    expect($lookups)->toBe(1)
+        ->and($first->fresh()->status)->toBe('sent')
+        ->and($second->fresh()->status)->toBe('suppressed')
+        ->and($third->fresh()->status)->toBe('sent');
+});
