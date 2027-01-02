@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.9.30] - 2027-01-01
+
 ### Security
 
 - Changing a password on the user model signs the user out of the mobile API, as a password reset already did.
