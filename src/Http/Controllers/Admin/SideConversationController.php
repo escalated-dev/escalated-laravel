@@ -6,6 +6,7 @@ use Escalated\Laravel\Http\Controllers\Concerns\AuthorizesTickets;
 use Escalated\Laravel\Models\SideConversation;
 use Escalated\Laravel\Models\SideConversationReply;
 use Escalated\Laravel\Models\Ticket;
+use Escalated\Laravel\Support\PageUsers;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -26,7 +27,7 @@ class SideConversationController extends Controller
             ->latest()
             ->get();
 
-        return response()->json(['conversations' => $conversations]);
+        return response()->json(['conversations' => PageUsers::limit($conversations)]);
     }
 
     /**

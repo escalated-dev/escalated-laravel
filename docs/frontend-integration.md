@@ -121,6 +121,14 @@ app.use(EscalatedPlugin, {
 | `TicketList` | Paginated ticket table |
 | `TicketSidebar` | Ticket metadata sidebar |
 
+### User fields
+
+Requesters, authors, assignees and other users in Escalated's pages carry only
+their key, `user_display_column` and the fields in `escalated.page_user_fields`
+(`name`, `email` and `avatar`). If your own versions of the pages read another
+column or appended attribute, add its name there. A renderer of your own
+(`EscalatedUiRenderer`) still receives the full models.
+
 ### Shared Inertia Props
 
 Escalated automatically shares data to all Inertia pages via `page.props.escalated`:

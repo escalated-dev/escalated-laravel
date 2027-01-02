@@ -110,8 +110,11 @@ feedback, and one that is not valid is ignored.
   public ones, token refreshes and refused tokens (401 or 403) count per IP.
   Over that limit, refused tokens are no longer logged. In tenant mode,
   tokens refused while the tenant is resolved count too.
-- Laravel's `PasswordReset` event deletes the user's mobile tokens. If your
-  app changes passwords another way, fire that event or delete them yourself.
+- Laravel's `PasswordReset` event deletes the user's mobile tokens, and so does
+  saving the configured user model with a changed `password`. That includes the
+  one time Laravel replaces a hash made with older settings at web sign-in. If
+  your app changes passwords without model events (a query builder update,
+  `saveQuietly()`), fire `PasswordReset` or delete the tokens yourself.
   Browser extension, MCP and staff tokens are kept.
 
 ## Scheduling

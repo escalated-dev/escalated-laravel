@@ -17,6 +17,8 @@ class NewsletterDispatcherService
     /** Retry backoff per attempt number (minutes): 1m, 5m, 30m. */
     private const BACKOFF_MINUTES = [1, 5, 30];
 
+    public function __construct(private readonly BounceSuppressionStore $bounces) {}
+
     public function dispatchBatch(): void
     {
         if (! config('escalated.enable_newsletters', false)) {
@@ -45,6 +47,13 @@ class NewsletterDispatcherService
                 if ($claimed === 0 || ! $delivery = NewsletterDelivery::find($id)) {
                     continue;
                 }
+                // Deliveries are planned for the whole list at once, and the
+                // last may go out much later.
+                if ($this->mustNotMail($delivery)) {
+                    $delivery->update(['status' => 'suppressed', 'claimed_at' => null, 'next_attempt_at' => null]);
+
+                    continue;
+                }
                 // Overlapping runs share the rate of the current minute.
                 if (RateLimiter::increment($minute(), 120) > $rateLimit) {
                     $delivery->update(['status' => 'pending', 'claimed_at' => null]);
@@ -69,6 +78,12 @@ class NewsletterDispatcherService
             ->where(function ($q) {
                 $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now());
             });
+    }
+
+    /** Whether the contact has opted out, or the address bounced or complained, since planning. */
+    private function mustNotMail(NewsletterDelivery $delivery): bool
+    {
+        return $delivery->contact?->marketing_opt_out_at !== null || $this->bounces->isBounced($delivery->email_at_send);
     }
 
     private function dispatchOne(NewsletterDelivery $delivery): void
