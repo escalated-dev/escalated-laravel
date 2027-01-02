@@ -2,7 +2,21 @@
 
 ## Frontend Integration
 
-Escalated ships a Vue component library and default pages via the [`@escalated-dev/escalated`](https://github.com/escalated-dev/escalated) npm package.
+Escalated ships a Vue component library and default pages via the [`escalated`](https://github.com/escalated-dev/escalated) npm package.
+
+The same package is published as `@escalated-dev/escalated`, and both names get every release. An app that uses the scoped name can keep it; read `@escalated-dev/escalated` for `escalated` in the paths and imports below. Install only one of them: two copies would not share their state.
+
+The pages build their links with the `route()` helper of [Ziggy](https://github.com/tighten/ziggy). Install it with `composer require tightenco/ziggy`, add `@routes` to your root view before `@vite`, and register its Vue plugin:
+
+```ts
+import { ZiggyVue } from '../../vendor/tightenco/ziggy';
+
+// in setup() of createInertiaApp()
+createApp({ render: () => h(App, props) })
+    .use(plugin)
+    .use(ZiggyVue)
+    .mount(el);
+```
 
 ### 1. Tailwind Content
 
@@ -14,7 +28,7 @@ For Tailwind CSS v3 and earlier, add the Escalated package to your Tailwind `con
 // tailwind.config.js
 content: [
     // ... your existing paths
-    './node_modules/@escalated-dev/escalated/src/**/*.{vue,js}',
+    './node_modules/escalated/src/**/*.{vue,js}',
 ],
 ```
 
@@ -23,7 +37,7 @@ Tailwind CSS v4 has no `content` array, and its automatic source detection skips
 ```css
 /* resources/css/app.css */
 @import 'tailwindcss';
-@source '../../node_modules/@escalated-dev/escalated/src';
+@source '../../node_modules/escalated/src';
 ```
 
 The path is relative to the CSS file; adjust it if yours lives somewhere else. Both snippets include the `.js` files as well as the `.vue` files: some badge colours are defined there.
@@ -37,7 +51,7 @@ import { createInertiaApp } from '@inertiajs/vue3';
 import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 
 const escalatedPages = import.meta.glob(
-    '../../node_modules/@escalated-dev/escalated/src/pages/**/*.vue',
+    '../../node_modules/escalated/src/pages/**/*.vue',
 );
 
 createInertiaApp({
@@ -45,7 +59,7 @@ createInertiaApp({
         if (name.startsWith('Escalated/')) {
             const path = name.replace('Escalated/', '');
             return resolvePageComponent(
-                `../../node_modules/@escalated-dev/escalated/src/pages/${path}.vue`,
+                `../../node_modules/escalated/src/pages/${path}.vue`,
                 escalatedPages,
             );
         }
@@ -56,18 +70,35 @@ createInertiaApp({
 });
 ```
 
-### 3. Theming (Optional)
+### 3. Plugins
+
+Plugins import the package by its scoped name. Point that name at the one you installed:
+
+```js
+// vite.config.js
+export default defineConfig({
+    // ...
+    resolve: { alias: { '@escalated-dev/escalated': 'escalated' } },
+});
+```
+
+### Moving from the scoped name (Optional)
+
+Run `npm uninstall @escalated-dev/escalated && npm install escalated`, add the alias above, and change the Tailwind and page resolver paths and your own imports to `escalated`.
+
+### 4. Theming (Optional)
 
 Register the `EscalatedPlugin` to render Escalated pages inside your app's layout — no page duplication needed:
 
 ```ts
-import { EscalatedPlugin } from '@escalated-dev/escalated';
+import { EscalatedPlugin } from 'escalated';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 
 createInertiaApp({
     setup({ el, App, props, plugin }) {
         createApp({ render: () => h(App, props) })
             .use(plugin)
+            .use(ZiggyVue)
             .use(EscalatedPlugin, {
                 layout: AuthenticatedLayout,
             })

@@ -4,7 +4,7 @@
 
 - PHP 8.2+ for Laravel 11/12; PHP 8.3+ for Laravel 13
 - Laravel 11.39+, 12.x, or 13.x
-- `@escalated-dev/escalated` 0.12.16 or later for the agent and admin pages
+- `escalated` from npm, 0.12.18 or later, and [Ziggy](https://github.com/tighten/ziggy) for the agent and admin pages
 
 CI covers Laravel 11/12 on PHP 8.2/8.3, current Laravel 13 on PHP 8.3/8.5,
 and the exact Laravel 13.8.0 merchant-host compatibility target on PHP 8.3.
@@ -16,13 +16,12 @@ with Pest 4 selected for Laravel 13.
 ## Quick Start
 
 ```bash
-composer require escalated-dev/escalated-laravel
-npm install @escalated-dev/escalated
+composer require escalated-dev/escalated-laravel tightenco/ziggy
 php artisan escalated:install
 php artisan migrate
 ```
 
-The install command will offer to automatically configure your User model with the `Ticketable` interface and `HasTickets` trait. If you prefer to do this manually, or if you use a custom user model, add the following:
+The install command runs `npm install escalated` for you, or keeps `@escalated-dev/escalated` if your app already has it. It will also offer to automatically configure your User model with the `Ticketable` interface and `HasTickets` trait. If you prefer to do this manually, or if you use a custom user model, add the following:
 
 ```php
 use Escalated\Laravel\Contracts\HasTickets;

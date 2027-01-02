@@ -287,6 +287,25 @@ class InstallCommand extends Command
         return true;
     }
 
+    /**
+     * The name to install the shared UI under. Both names hold the same files. An app
+     * that has the scoped one keeps it: two copies would not share their state.
+     */
+    protected function uiPackage(): string
+    {
+        $scoped = '@escalated-dev/escalated';
+        $json = rescue(fn () => file_get_contents(base_path('package.json')), '', false);
+        $manifest = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', (string) $json), true);
+
+        foreach (['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'] as $group) {
+            if (isset($manifest[$group][$scoped])) {
+                return $scoped;
+            }
+        }
+
+        return 'escalated';
+    }
+
     protected function installNpmPackage(): void
     {
         $this->components->task(__('escalated::commands.install.installingNpm'), function () {
@@ -295,7 +314,7 @@ class InstallCommand extends Command
                 // routinely exceeds Laravel's default 60s Process timeout. Give it
                 // headroom, and catch the timeout (and a missing/offline npm) so the
                 // whole installer degrades to manual instructions instead of aborting.
-                $result = Process::timeout(300)->run('npm install @escalated-dev/escalated');
+                $result = Process::path(base_path())->timeout(300)->run('npm install '.$this->uiPackage());
 
                 if ($result->successful()) {
                     return true;
@@ -305,7 +324,7 @@ class InstallCommand extends Command
             }
 
             $this->components->warn(__('escalated::commands.install.npmManual'));
-            $this->line('  npm install @escalated-dev/escalated');
+            $this->line('  npm install '.$this->uiPackage());
 
             return false;
         });
@@ -612,14 +631,15 @@ class InstallCommand extends Command
 
         $this->line('  '.$step.'. '.__('escalated::commands.install.stepTailwind'));
         $this->newLine();
+        $ui = $this->uiPackage();
         $this->line('     // Tailwind CSS v3 and earlier: tailwind.config.js');
         $this->line('     content: [');
         $this->line('         // ...existing paths,');
-        $this->line('         \'./node_modules/@escalated-dev/escalated/src/**/*.{vue,js}\',');
+        $this->line('         \'./node_modules/'.$ui.'/src/**/*.{vue,js}\',');
         $this->line('     ]');
         $this->newLine();
         $this->line('     // Tailwind CSS v4+: resources/css/app.css (v4 does not scan node_modules by itself)');
-        $this->line('     @source \'../../node_modules/@escalated-dev/escalated/src\';');
+        $this->line('     @source \'../../node_modules/'.$ui.'/src\';');
         $this->newLine();
         $step++;
 
@@ -628,6 +648,13 @@ class InstallCommand extends Command
         $this->line('     This assumes Inertia and Vue are already installed and configured.');
         $this->line('     Merge the resolver from the README Frontend Integration section into your existing app.ts.');
         $this->line('     Optionally register EscalatedPlugin there to render Escalated inside your app layout.');
+        $this->line('     The pages need the route() helper of Ziggy: composer require tightenco/ziggy, add @routes to your root view');
+        $this->line('     before @vite, and register ZiggyVue in app.ts.');
+        if ($ui === 'escalated') {
+            $this->newLine();
+            $this->line('     // vite.config.js: plugins import the package by its scoped name');
+            $this->line('     resolve: { alias: { \'@escalated-dev/escalated\': \'escalated\' } },');
+        }
         $this->newLine();
         $step++;
 

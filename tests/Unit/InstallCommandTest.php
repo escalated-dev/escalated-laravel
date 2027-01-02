@@ -482,6 +482,29 @@ it('shows manual instructions when npm install exits non-zero', function () {
     expect($thrown)->toBeNull();
 });
 
+it('installs the short name, and keeps the scoped one where the app has it', function (?string $manifest, string $package) {
+    Process::preventStrayProcesses();
+    Process::fake();
+
+    withScratchApp(null, function () use ($manifest) {
+        if ($manifest !== null) {
+            file_put_contents(base_path('package.json'), $manifest);
+        }
+        callMethod(makeCommand(true), 'installNpmPackage');
+    });
+
+    Process::assertRan(fn ($process) => $process->command === 'npm install '.$package && str_contains((string) $process->path, 'escalated-install-'));
+})->with([
+    'no package.json' => [null, 'escalated'],
+    'a new app' => ['{"devDependencies":{"vite":"^7.0.7"}}', 'escalated'],
+    'the scoped package' => ['{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in devDependencies' => ['{"devDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in optionalDependencies' => ['{"optionalDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in peerDependencies' => ['{"peerDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package after a byte order mark' => ["\xEF\xBB\xBF".'{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'a package.json that is not JSON' => ['{', 'escalated'],
+]);
+
 // --- enableScheduleAutoRegister ---
 
 /**
@@ -509,6 +532,7 @@ function withScratchApp(?string $env, Closure $callback, ?string $publishedConfi
 
     $after = is_file($dir.DIRECTORY_SEPARATOR.'.env') ? file_get_contents($dir.DIRECTORY_SEPARATOR.'.env') : null;
     @unlink($dir.DIRECTORY_SEPARATOR.'.env');
+    @unlink($dir.DIRECTORY_SEPARATOR.'package.json');
     @unlink($dir.DIRECTORY_SEPARATOR.'config'.DIRECTORY_SEPARATOR.'escalated.php');
     @rmdir($dir.DIRECTORY_SEPARATOR.'config');
     @rmdir($dir);
@@ -589,6 +613,8 @@ it('prints the Tailwind setup for v3 and for v4', function () {
     callMethod($command, 'outputSetupInstructions');
 
     expect($buffer->fetch())
-        ->toContain("'./node_modules/@escalated-dev/escalated/src/**/*.{vue,js}',")
-        ->toContain("@source '../../node_modules/@escalated-dev/escalated/src';");
+        ->toContain("'./node_modules/escalated/src/**/*.{vue,js}',")
+        ->toContain("@source '../../node_modules/escalated/src';")
+        ->toContain("resolve: { alias: { '@escalated-dev/escalated': 'escalated' } },")
+        ->toContain('composer require tightenco/ziggy');
 });
