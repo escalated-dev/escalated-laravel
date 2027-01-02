@@ -294,12 +294,16 @@ class InstallCommand extends Command
     protected function uiPackage(): string
     {
         $scoped = '@escalated-dev/escalated';
-        $file = base_path('package.json');
-        $manifest = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $json = rescue(fn () => file_get_contents(base_path('package.json')), '', false);
+        $manifest = json_decode(preg_replace('/^\xEF\xBB\xBF/', '', (string) $json), true);
 
-        return isset($manifest['dependencies'][$scoped]) || isset($manifest['devDependencies'][$scoped])
-            ? $scoped
-            : 'escalated';
+        foreach (['dependencies', 'devDependencies', 'optionalDependencies'] as $group) {
+            if (isset($manifest[$group][$scoped])) {
+                return $scoped;
+            }
+        }
+
+        return 'escalated';
     }
 
     protected function installNpmPackage(): void
@@ -644,7 +648,8 @@ class InstallCommand extends Command
         $this->line('     This assumes Inertia and Vue are already installed and configured.');
         $this->line('     Merge the resolver from the README Frontend Integration section into your existing app.ts.');
         $this->line('     Optionally register EscalatedPlugin there to render Escalated inside your app layout.');
-        $this->line('     The pages need the route() helper of Ziggy: composer require tightenco/ziggy, then add @routes to your root view.');
+        $this->line('     The pages need the route() helper of Ziggy: composer require tightenco/ziggy, add @routes to your root view');
+        $this->line('     before @vite, and register ZiggyVue in app.ts.');
         if ($ui === 'escalated') {
             $this->newLine();
             $this->line('     // vite.config.js: plugins import the package by its scoped name');

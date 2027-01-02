@@ -6,7 +6,17 @@ Escalated ships a Vue component library and default pages via the [`escalated`](
 
 The same package is published as `@escalated-dev/escalated`, and both names get every release. An app that uses the scoped name can keep it; read `@escalated-dev/escalated` for `escalated` in the paths and imports below. Install only one of them: two copies would not share their state.
 
-The pages build their links with the `route()` helper of [Ziggy](https://github.com/tighten/ziggy). Install it with `composer require tightenco/ziggy` and add `@routes` to your root view, before `@vite`.
+The pages build their links with the `route()` helper of [Ziggy](https://github.com/tighten/ziggy). Install it with `composer require tightenco/ziggy`, add `@routes` to your root view before `@vite`, and register its Vue plugin:
+
+```ts
+import { ZiggyVue } from '../../vendor/tightenco/ziggy';
+
+// in setup() of createInertiaApp()
+createApp({ render: () => h(App, props) })
+    .use(plugin)
+    .use(ZiggyVue)
+    .mount(el);
+```
 
 ### 1. Tailwind Content
 
@@ -74,7 +84,7 @@ export default defineConfig({
 
 ### Moving from the scoped name (Optional)
 
-Run `npm uninstall @escalated-dev/escalated && npm install escalated`, add the alias above, and change the Tailwind and page resolver paths. With the alias, your own imports can stay as they are.
+Run `npm uninstall @escalated-dev/escalated && npm install escalated`, add the alias above, and change the Tailwind and page resolver paths and your own imports to `escalated`.
 
 ### 4. Theming (Optional)
 
@@ -88,6 +98,7 @@ createInertiaApp({
     setup({ el, App, props, plugin }) {
         createApp({ render: () => h(App, props) })
             .use(plugin)
+            .use(ZiggyVue)
             .use(EscalatedPlugin, {
                 layout: AuthenticatedLayout,
             })

@@ -499,6 +499,8 @@ it('installs the short name, and keeps the scoped one where the app has it', fun
     'a new app' => ['{"devDependencies":{"vite":"^7.0.7"}}', 'escalated'],
     'the scoped package' => ['{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'the scoped package in devDependencies' => ['{"devDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package in optionalDependencies' => ['{"optionalDependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
+    'the scoped package after a byte order mark' => ["\xEF\xBB\xBF".'{"dependencies":{"@escalated-dev/escalated":"^0.12.18"}}', '@escalated-dev/escalated'],
     'a package.json that is not JSON' => ['{', 'escalated'],
 ]);
 
@@ -529,6 +531,7 @@ function withScratchApp(?string $env, Closure $callback, ?string $publishedConfi
 
     $after = is_file($dir.DIRECTORY_SEPARATOR.'.env') ? file_get_contents($dir.DIRECTORY_SEPARATOR.'.env') : null;
     @unlink($dir.DIRECTORY_SEPARATOR.'.env');
+    @unlink($dir.DIRECTORY_SEPARATOR.'package.json');
     @unlink($dir.DIRECTORY_SEPARATOR.'config'.DIRECTORY_SEPARATOR.'escalated.php');
     @rmdir($dir.DIRECTORY_SEPARATOR.'config');
     @rmdir($dir);
