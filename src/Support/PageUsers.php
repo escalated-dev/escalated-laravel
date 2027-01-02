@@ -68,17 +68,28 @@ final class PageUsers
     private function organization(Model $user): ?string
     {
         foreach (['organization', 'company'] as $key) {
-            $shown = ! in_array($key, $user->getHidden(), true)
-                && ($user->getVisible() === [] || in_array($key, $user->getVisible(), true))
-                && (array_key_exists($key, $user->getAttributes()) || $user->relationLoaded($key) || $user->hasAppended($key));
-            $value = $shown ? $user->getAttribute($key) : null;
-            $name = is_string($value) ? $value : data_get($value, 'name');
+            $value = $this->serialized($user, $key);
+            $name = match (true) {
+                is_string($value) => $value,
+                $value instanceof Model => $this->serialized($value, 'name'),
+                default => data_get($value, 'name'),
+            };
             if (is_string($name) && $name !== '') {
                 return $name;
             }
         }
 
         return null;
+    }
+
+    /** A value the model serializes, or null when it hides it or does not have it loaded. */
+    private function serialized(Model $model, string $key): mixed
+    {
+        $shown = ! in_array($key, $model->getHidden(), true)
+            && ($model->getVisible() === [] || in_array($key, $model->getVisible(), true))
+            && (array_key_exists($key, $model->getAttributes()) || $model->relationLoaded($key) || $model->hasAppended($key));
+
+        return $shown ? $model->getAttribute($key) : null;
     }
 
     private function model(Model $model): Model
